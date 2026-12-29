@@ -1,0 +1,521 @@
+use crate::{
+    crypto::*,
+    record::{array, decode, encode},
+    repository::{publish, required},
+    *,
+};
+use libsodium_rs::{crypto_generichash::State, utils::bin2hex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+use zeroize::Zeroizing;
+#[path = "file_parallel.rs"]
+pub(crate) mod parallel;
+pub use parallel::{ParallelInput, Parallelism};
+
+pub(crate) const MAX_METADATA: usize = 32 * 1024;
+pub(crate) fn object(id: &Id) -> String {
+    format!("o{}", bin2hex(id))
+}
+pub(crate) fn put(store: &impl WriteStore, bytes: &[u8]) -> Result<Id> {
+    let id = hash(bytes, None)?;
+    publish(store, &object(&id), bytes)?;
+    Ok(id)
+}
+pub(crate) fn fetch(store: &impl ReadStore, id: &Id) -> Result<Vec<u8>> {
+    let bytes = required(store, &object(id))?;
+    if hash(&bytes, None)? != *id {
+        return Err(invalid("object digest mismatch"));
+    }
+    Ok(bytes)
+}
+pub struct FileInfo {
+    pub version: Id,
+    pub size: u64,
+    pub metadata: Vec<u8>,
+}
+
+use crate::{
+    index::*,
+    pack::{self, BLOCK, MANIFEST, Pack, Parts, Segment},
+};
+
+/// Keep the authenticated manifest alive while borrowing its extent table.
+pub(crate) struct Manifest {
+    pub info: FileInfo,
+    pub digest: Digest,
+    pub depth: u8,
+    raw: std::sync::Arc<Plain>,
+    offset: usize,
+}
+impl Manifest {
+    pub fn load(
+        store: &impl ReadStore,
+        repo: &Id,
+        version: Id,
+        cap: &[u8],
+        cache: Option<&session::Cache>,
+    ) -> Result<Self> {
+        if pack::version(cap)? != version {
+            return Err(invalid("wrong manifest"));
+        }
+        let raw = session::cached(cache, MANIFEST, cap, || {
+            pack::read(store, repo, MANIFEST, cap, None)
+        })?;
+        let [metadata, size, digest, depth, refs] = decode(&raw, 9)?;
+        let [depth] = array(depth)?;
+        let size = u64::from_be_bytes(array(size)?);
+        if metadata.len() > MAX_METADATA {
+            return Err(invalid("invalid metadata size"));
+        }
+        pack::entries(refs, depth, (0, size))?;
+        Ok(Self {
+            info: FileInfo {
+                version,
+                size,
+                metadata: metadata.to_vec(),
+            },
+            digest: Digest(array(digest)?),
+            depth,
+            offset: raw.len() - refs.len(),
+            raw,
+        })
+    }
+    pub fn refs(&self) -> &[u8] {
+        &self.raw[self.offset..]
+    }
+}
+pub(crate) fn chunk(
+    store: &impl ReadStore,
+    repo: &Id,
+    part: &[u8],
+    pending: Option<&Pack>,
+) -> Result<Plain> {
+    codec::decompress(&pack::read(store, repo, BLOCK, part, pending)?)
+}
+pub(crate) fn restore(
+    store: &impl ReadStore,
+    repo: &Id,
+    version: Id,
+    r: &[u8],
+    mut out: impl Write,
+    limits: Parallelism,
+    mut observe: impl FnMut(&[u8], &[u8]) -> Result<()>,
+) -> Result<FileInfo> {
+    let manifest = Manifest::load(store, repo, version, r, None)?;
+    let mut total = 0u64;
+    let mut state = State::new(None, 32).map_err(failure)?;
+    let slots = limits.slots()?;
+    type Stripe = (Vec<(Plain, u64)>, Vec<Plain>);
+    let length = manifest.info.size;
+    let decode = |send: &mut dyn FnMut(Stripe) -> Result<()>| -> Result<()> {
+        let mut pending = Vec::with_capacity(slots);
+        parallel::with_decoders(
+            repo,
+            if length > codec::MAX as u64 { slots } else { 1 },
+            |workers| {
+                let mut decoder = None;
+                let mut drain = |pending: &mut Vec<(Plain, u64)>| -> Result<()> {
+                    if pending.is_empty() {
+                        return Ok(());
+                    }
+                    let data =
+                        parallel::decode_stripe(store, repo, pending, workers, &mut decoder)?;
+                    send((std::mem::take(pending), data))
+                };
+                pack::walk(
+                    store,
+                    repo,
+                    manifest.depth,
+                    manifest.refs(),
+                    (0, length),
+                    &mut |part, len| {
+                        pending.push((Zeroizing::new(part.to_vec()), len));
+                        if pending.len() == slots {
+                            drain(&mut pending)?
+                        }
+                        Ok(())
+                    },
+                )?;
+                drain(&mut pending)
+            },
+        )
+    };
+    let mut consume = |(refs, data): Stripe| -> Result<()> {
+        for ((part, len), bytes) in refs.into_iter().zip(data) {
+            if bytes.len() as u64 != len {
+                return Err(invalid("wrong block size"));
+            }
+            observe(&part, &bytes)?;
+            state.update(&bytes);
+            total = total
+                .checked_add(len)
+                .ok_or_else(|| invalid("size overflow"))?;
+            out.write_all(&bytes)?;
+        }
+        Ok(())
+    };
+    if slots > 1 && length > codec::MAX as u64 {
+        // A rendezvous holds at most the stripe in use and one being prepared.
+        std::thread::scope(|scope| -> Result<()> {
+            let (tx, rx) = std::sync::mpsc::sync_channel(0);
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+                decode(&mut |jobs| tx.send(jobs).map_err(|_| invalid("reader stopped")))
+            })?;
+            for jobs in rx {
+                consume(jobs)?
+            }
+            worker.join().map_err(|_| invalid("read worker failed"))?
+        })?;
+    } else {
+        decode(&mut consume)?;
+    }
+    if manifest.digest.0.as_slice() != state.finalize() || length != total {
+        return Err(invalid("content mismatch"));
+    }
+    out.flush()?;
+    Ok(manifest.info)
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Stats {
+    pub new_blocks: u64,
+    pub reused_blocks: u64,
+}
+fn encode_block(
+    repo: &Id,
+    c: &mut Option<zstd_native::Compressor>,
+    data: &[u8],
+) -> Result<Segment> {
+    Segment::new(repo, BLOCK, &codec::compress(c, data)?)
+}
+fn find_block(
+    repo: &Repository<impl ReadStore>,
+    blocks: &Tree,
+    pack: &Pack,
+    id: &Id,
+    data: &[u8],
+) -> Result<Option<Plain>> {
+    let candidate = blocks.get(&repo.store, id)?;
+    if let Some(r) = &candidate
+        && chunk(&repo.store, &repo.head.repository, r, Some(pack))?.as_slice() != data
+    {
+        return Err(invalid("deduplication candidate mismatch"));
+    }
+    Ok(candidate)
+}
+/// One publication for many streams. A failed operation poisons the batch.
+pub struct Batch<'a, S> {
+    pub(crate) repo: &'a Repository<S>,
+    roots: Roots,
+    versions: Tree,
+    blocks: Tree,
+    pack: Pack,
+    stats: Stats,
+    seed: u64,
+    dedup: Key,
+    failed: bool,
+    pub(crate) progress: Option<resume::Progress>,
+    expected: Option<(u64, Digest)>,
+    compression: Compression,
+    compressors: Vec<Option<zstd_native::Compressor>>,
+}
+impl<'a, S: WriteStore> Batch<'a, S> {
+    pub(crate) fn new(repo: &'a Repository<S>, compression: Compression) -> Result<Self> {
+        let mut roots = Roots::parse(&repo.state)?;
+        Ok(Self {
+            repo,
+            versions: roots.take_tree(&repo.owner, VERSIONS)?,
+            blocks: roots.take_tree(&repo.owner, BLOCKS)?,
+            roots,
+            pack: Pack::new(),
+            stats: Stats::default(),
+            seed: repo.owner.chunk_seed()?,
+            dedup: repo.owner.derive(b"DEDUP001")?,
+            failed: false,
+            progress: None,
+            expected: None,
+            compression,
+            compressors: vec![compression.compressor()?],
+        })
+    }
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+    fn intern(&mut self, data: &[u8]) -> Result<Plain> {
+        self.intern_hashed(data, hash(data, Some(self.dedup.as_ref()))?)
+    }
+    fn intern_hashed(&mut self, data: &[u8], id: Id) -> Result<Plain> {
+        let store = &self.repo.store;
+        let repo = &self.repo.head.repository;
+        if let Some(r) = find_block(self.repo, &self.blocks, &self.pack, &id, data)? {
+            self.stats.reused_blocks += 1;
+            return Ok(r);
+        }
+        if let Some(progress) = &self.progress
+            && let Some(r) = progress.candidate()?
+        {
+            if chunk(store, repo, &r, None)?.as_slice() != data {
+                return Err(invalid("progress mismatch"));
+            }
+            self.pack.adopt(store, &r)?;
+            self.blocks.insert(store, id, r.clone())?;
+            self.stats.reused_blocks += 1;
+            return Ok(r);
+        }
+        let segment = encode_block(repo, &mut self.compressors[0], data)?;
+        self.append_block(id, segment)
+    }
+    fn append_block(&mut self, id: Id, segment: Segment) -> Result<Plain> {
+        let r = self.pack.append(&self.repo.store, segment)?;
+        self.blocks.insert(&self.repo.store, id, r.clone())?;
+        self.stats.new_blocks += 1;
+        Ok(r)
+    }
+    pub fn add(&mut self, input: impl Read, metadata: &[u8]) -> Result<Id> {
+        self.add_cancellable(input, metadata, &AtomicBool::new(false))
+    }
+    pub fn add_checked(
+        &mut self,
+        input: impl Read,
+        metadata: &[u8],
+        size: u64,
+        digest: Digest,
+    ) -> Result<Id> {
+        self.expected = Some((size, digest));
+        self.add(input, metadata)
+    }
+    /// Cooperatively cancel at chunk boundaries. Always aborts the whole batch on error.
+    pub fn add_cancellable(
+        &mut self,
+        input: impl Read,
+        metadata: &[u8],
+        cancel: &AtomicBool,
+    ) -> Result<Id> {
+        if self.failed || metadata.len() > MAX_METADATA {
+            self.failed = true;
+            return Err(invalid("batch aborted or invalid metadata"));
+        }
+        self.failed = true;
+        let mut state = State::new(None, 32).map_err(failure)?;
+        let mut size = 0u64;
+        let mut parts = Parts::default();
+        let mut inputs = Vec::with_capacity(self.compressors.len());
+        let check = || {
+            if cancel.load(Ordering::Relaxed) {
+                Err(io::Error::other("cancelled"))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        codec::split(input, self.seed, |data| {
+            check()?;
+            state.update(&data);
+            size = size
+                .checked_add(data.len() as u64)
+                .ok_or_else(|| invalid("size overflow"))?;
+            inputs.push(data);
+            if inputs.len() == self.compressors.len() {
+                self.stripe(&mut inputs, &mut parts)?
+            }
+            Ok(())
+        })?;
+        self.stripe(&mut inputs, &mut parts)?;
+        check()?;
+        let store = &self.repo.store;
+        let digest = state.finalize();
+        if self
+            .expected
+            .take()
+            .is_some_and(|(len, expected)| size != len || digest.as_slice() != expected.0)
+        {
+            return Err(invalid("source changed during backup"));
+        }
+        if let Some(p) = &mut self.progress {
+            p.finish(store, &mut self.pack)?;
+        }
+        self.manifest(parts, size, &digest, metadata)
+    }
+    fn manifest(&mut self, parts: Parts, size: u64, digest: &[u8], metadata: &[u8]) -> Result<Id> {
+        let repo = self.repo.head.repository;
+        let store = &self.repo.store;
+        let (depth, refs) = parts.finish(store, &mut self.pack, &repo)?;
+        let manifest = Zeroizing::new(encode(
+            9,
+            &[metadata, &size.to_be_bytes(), digest, &[depth], &refs],
+        ));
+        let r = self
+            .pack
+            .append(store, Segment::new(&repo, MANIFEST, &manifest)?)?;
+        let id = pack::version(&r)?;
+        self.versions.insert(store, id, r)?;
+        self.failed = false;
+        Ok(id)
+    }
+    pub(crate) fn finish(mut self) -> Result<Roots> {
+        if self.failed {
+            return Err(invalid("batch aborted"));
+        }
+        let store = &self.repo.store;
+        self.pack.flush(store)?;
+        self.roots.1 = self.pack.inventory();
+        self.versions.flush(store)?;
+        self.blocks.flush(store)?;
+        self.roots.0[VERSIONS] = self.versions.root;
+        self.roots.0[BLOCKS] = self.blocks.root;
+        Ok(self.roots)
+    }
+}
+
+impl<S: WriteStore> RepositoryWriter<S> {
+    pub fn batch<T>(
+        &mut self,
+        compression: Compression,
+        write: impl FnOnce(&mut Batch<'_, S>) -> Result<T>,
+    ) -> Result<T> {
+        self.ready()?;
+        let mut batch = Batch::new(self, compression)?;
+        batch.set_parallelism(4, 4 * codec::MAX)?;
+        let result = write(&mut batch)?;
+        let roots = batch.finish()?;
+        self.commit(roots.bytes())?;
+        Ok(result)
+    }
+    pub fn add(&mut self, input: impl Read, metadata: &[u8]) -> Result<Id> {
+        self.add_with(input, metadata, Compression::default())
+    }
+    pub fn add_with(
+        &mut self,
+        input: impl Read,
+        metadata: &[u8],
+        compression: Compression,
+    ) -> Result<Id> {
+        self.batch(compression, |b| b.add(input, metadata))
+    }
+}
+impl<S: ReadStore> Repository<S> {
+    pub(crate) fn key_for(&self, version: &Id) -> Result<Plain> {
+        Tree::new(self, VERSIONS)?
+            .get(&self.store, version)?
+            .ok_or_else(|| invalid("unknown version"))
+    }
+    /// Only a successful return authenticates the complete stream.
+    pub fn restore(&self, version: Id, out: impl Write) -> Result<FileInfo> {
+        self.restore_with(version, out, Parallelism::default())
+    }
+    pub fn restore_with(
+        &self,
+        version: Id,
+        out: impl Write,
+        limits: Parallelism,
+    ) -> Result<FileInfo> {
+        restore(
+            &self.store,
+            &self.head.repository,
+            version,
+            &self.key_for(&version)?,
+            out,
+            limits,
+            |_, _| Ok(()),
+        )
+    }
+    pub fn restore_file(&self, version: Id, path: impl AsRef<Path>) -> Result<FileInfo> {
+        disk::atomic(path.as_ref(), |f| self.restore(version, f))
+    }
+    /// Visit versions in ascending order, resuming after an optional identifier.
+    /// Use the same snapshot between calls. Return false to stop.
+    pub fn versions(
+        &self,
+        after: Option<Id>,
+        mut visit: impl FnMut(Id) -> Result<bool>,
+    ) -> Result<()> {
+        Tree::new(self, VERSIONS)?.scan(&self.store, after, |id, _| visit(id))
+    }
+    pub fn verify(&self) -> Result<u64> {
+        self.verify_batches(4096, |_| Ok(()))
+    }
+    /// Verify this snapshot without changing it. The callback receives the
+    /// cumulative version count. Only the return value means completion.
+    pub fn verify_batches(&self, limit: u64, report: impl FnMut(u64) -> Result<()>) -> Result<u64> {
+        Ok(self.verify_all(limit, report)?.versions())
+    }
+}
+impl<S: WriteStore> RepositoryWriter<S> {
+    /// Rebuild the private accelerator from authenticated manifests.
+    pub fn rebuild_block_index(&mut self) -> Result<Snapshot> {
+        self.ready()?;
+        let mut tree = Tree::with_root(&self.owner, BLOCKS, Table::default())?;
+        let key = self.owner.derive(b"DEDUP001")?;
+        Tree::new(self, VERSIONS)?.scan(&self.store, None, |id, r| {
+            restore(
+                &self.store,
+                &self.head.repository,
+                id,
+                r,
+                io::sink(),
+                Parallelism::default(),
+                |part, data| {
+                    let k = hash(data, Some(key.as_ref()))?;
+                    if let Some(old) = tree.get(&self.store, &k)?
+                        && old.as_slice() != part
+                    {
+                        return Err(invalid("conflicting block references"));
+                    }
+                    tree.insert(&self.store, k, Zeroizing::new(part.to_vec()))
+                },
+            )?;
+            Ok(true)
+        })?;
+        tree.flush(&self.store)?;
+        let mut roots = Roots::parse(&self.state)?;
+        roots.0[BLOCKS] = tree.root;
+        self.commit(roots.bytes())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wrong_candidate_is_fatal() -> Result<()> {
+        struct Empty;
+        impl WriteStore for Empty {
+            fn is_empty(&self) -> Result<bool> {
+                Ok(true)
+            }
+            fn create(&self, _: &str, _: &[u8]) -> Result<()> {
+                unreachable!()
+            }
+        }
+        impl ReadStore for Empty {
+            fn location(&self) -> Result<Id> {
+                Ok([1; 32])
+            }
+
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>> {
+                unreachable!()
+            }
+        }
+        let owner = Owner::generate()?;
+        let r = Repository {
+            head: Snapshot {
+                repository: owner.identity()?,
+                sequence: 1,
+                digest: [0; 32],
+            },
+            state: Zeroizing::new(vec![]),
+            delivery: Zeroizing::new(vec![]),
+            owner: owner.view_key()?,
+            store: Empty,
+        };
+        let mut tx = Batch::new(&r, Compression::Raw)?;
+        let wrong = tx.intern(b"wrong")?;
+        let target = hash(b"right", Some(tx.dedup.as_ref()))?;
+        tx.blocks.insert(&r.store, target, wrong)?;
+        assert!(tx.add(&b"right"[..], b"").is_err());
+        assert!(tx.finish().is_err());
+        Ok(())
+    }
+}

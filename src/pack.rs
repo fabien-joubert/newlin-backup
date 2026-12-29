@@ -1,0 +1,346 @@
+use crate::{
+    crypto::*,
+    record::{array, encode},
+    repository::publish,
+    *,
+};
+use libsodium_rs::utils::bin2hex;
+use zeroize::Zeroizing;
+
+// Each independent segment carries its own digest, bounds and secret.
+pub(crate) const WIDTH: usize = 112;
+const FANOUT: usize = 512;
+pub(crate) const BLOCK: u16 = 7;
+pub(crate) const MANIFEST: u16 = 8;
+pub(crate) const PAGE: u16 = 11;
+pub(crate) fn name(id: &Id) -> String {
+    format!("p{}", bin2hex(id))
+}
+pub(crate) fn digest(reference: &[u8]) -> Result<Id> {
+    if reference.len() != WIDTH {
+        return Err(invalid("invalid reference"));
+    }
+    array(&reference[..32])
+}
+// A version is an opaque lookup handle, never an integrity proof.
+// Keep manifests in the same pack close in the ordered index. Verification
+// always checks the full, independent 256-bit digest from the signed tree.
+pub(crate) fn version(reference: &[u8]) -> Result<Id> {
+    let mut id = digest(reference)?;
+    id[..4].copy_from_slice(&reference[32..36]);
+    Ok(id)
+}
+pub(crate) struct Pack {
+    id: Id,
+    data: Vec<u8>,
+    inventory: Vec<u8>,
+    last: Option<Id>,
+}
+impl Pack {
+    pub fn new() -> Self {
+        Self {
+            id: random_id(),
+            data: Vec::new(),
+            inventory: Vec::new(),
+            last: None,
+        }
+    }
+    pub fn flush(&mut self, store: &impl WriteStore) -> Result<()> {
+        if !self.data.is_empty() {
+            publish(store, &name(&self.id), &self.data)?;
+            let digest = hash(&self.data, None)?;
+            self.track(store, self.id, digest, self.data.len())?;
+            self.data.clear();
+            self.id = random_id();
+        }
+        Ok(())
+    }
+    fn track(&mut self, store: &impl WriteStore, id: Id, digest: Id, size: usize) -> Result<()> {
+        if self.inventory.is_empty() {
+            self.inventory.extend([0; 32])
+        }
+        if self.inventory.len() >= 64 * 1024 {
+            let previous = file::put(store, &self.inventory)?;
+            self.inventory.clear();
+            self.inventory.extend(previous);
+        }
+        self.inventory.extend(id);
+        self.inventory.extend(digest);
+        self.inventory.extend((size as u64).to_be_bytes());
+        self.last = Some(id);
+        Ok(())
+    }
+    pub fn adopt(&mut self, store: &impl WriteStore, r: &[u8]) -> Result<()> {
+        let id = Reference::parse(r)?.id;
+        if self.last != Some(id) {
+            let data = repository::required(store, &name(&id))?;
+            self.track(store, id, hash(&data, None)?, data.len())?;
+        }
+        Ok(())
+    }
+    pub fn inventory(self) -> Vec<u8> {
+        self.inventory
+    }
+    pub fn append(&mut self, store: &impl WriteStore, segment: Segment) -> Result<Plain> {
+        let Segment { bytes, key } = segment;
+        if bytes.len() > MAX_OBJECT {
+            return Err(invalid("segment size limit"));
+        }
+        if self.data.len() + bytes.len() > MAX_OBJECT {
+            self.flush(store)?
+        }
+        let mut r = Zeroizing::new(Vec::with_capacity(WIDTH));
+        r.extend(hash(&bytes, None)?);
+        r.extend(self.id);
+        r.extend((self.data.len() as u64).to_be_bytes());
+        r.extend((bytes.len() as u64).to_be_bytes());
+        r.extend_from_slice(key.as_ref());
+        self.data.extend(bytes);
+        Ok(r)
+    }
+}
+pub(crate) struct Segment {
+    bytes: Vec<u8>,
+    key: Key,
+}
+impl Segment {
+    pub fn new(repo: &Id, kind: u16, plain: &[u8]) -> Result<Self> {
+        let key = Zeroizing::new(random_id());
+        let bytes = seal(&key, &encode(kind, &[repo]), plain)?;
+        Ok(Self { bytes, key })
+    }
+}
+
+pub(crate) fn read(
+    store: &impl ReadStore,
+    repo: &Id,
+    kind: u16,
+    r: &[u8],
+    pending: Option<&Pack>,
+) -> Result<Plain> {
+    let part = Reference::parse(r)?;
+    if let Some(p) = pending.filter(|p| p.id == part.id) {
+        let data = p
+            .data
+            .get(part.offset..part.offset + part.len)
+            .ok_or_else(|| invalid("missing staged block"))?;
+        part.unseal(repo, kind, data)
+    } else {
+        part.unseal(
+            repo,
+            kind,
+            &store.range(&name(&part.id), part.offset, part.len)?,
+        )
+    }
+}
+pub(crate) struct Reference<'a> {
+    pub id: Id,
+    pub offset: usize,
+    pub len: usize,
+    digest: Id,
+    secret: &'a Id,
+}
+impl<'a> Reference<'a> {
+    pub fn parse(r: &'a [u8]) -> Result<Self> {
+        let digest = digest(r)?;
+        let off = u64::from_be_bytes(array(&r[64..72])?);
+        let len = u64::from_be_bytes(array(&r[72..80])?);
+        if len < 40 || off.checked_add(len).is_none_or(|n| n > MAX_OBJECT as u64) {
+            return Err(invalid("invalid extent"));
+        }
+        Ok(Self {
+            digest,
+            id: array(&r[32..64])?,
+            offset: off as usize,
+            len: len as usize,
+            secret: r[80..]
+                .try_into()
+                .map_err(|_| invalid("invalid segment key"))?,
+        })
+    }
+    pub fn unseal(&self, repo: &Id, kind: u16, bytes: &[u8]) -> Result<Plain> {
+        if bytes.len() != self.len || hash(bytes, None)? != self.digest {
+            return Err(invalid("segment digest mismatch"));
+        }
+        open(self.secret, &encode(kind, &[repo]), bytes)
+    }
+}
+
+// Small manifests inline their references. Large streams spill encrypted pages
+// from bottom to top, retaining at most one unfinished page per level.
+#[derive(Default)]
+pub(crate) struct Parts(Vec<Plain>, u64);
+impl Parts {
+    pub fn push(
+        &mut self,
+        store: &impl WriteStore,
+        pack: &mut Pack,
+        repo: &Id,
+        mut r: Plain,
+        len: u64,
+    ) -> Result<()> {
+        self.1 = self
+            .1
+            .checked_add(len)
+            .ok_or_else(|| invalid("size overflow"))?;
+        for depth in 0..=8 {
+            if depth == self.0.len() {
+                self.0.push(Zeroizing::new(vec![]))
+            }
+            self.0[depth].extend(self.1.to_be_bytes());
+            self.0[depth].extend_from_slice(&r);
+            if self.0[depth].len() < FANOUT * ENTRY {
+                return Ok(());
+            }
+            let page = std::mem::take(&mut self.0[depth]);
+            r = pack.append(store, Segment::new(repo, PAGE, &page)?)?;
+        }
+        Err(invalid("manifest depth exceeded"))
+    }
+    pub fn finish(
+        mut self,
+        store: &impl WriteStore,
+        pack: &mut Pack,
+        repo: &Id,
+    ) -> Result<(u8, Plain)> {
+        let mut tail = Zeroizing::new(vec![]);
+        let depth = self.0.len().saturating_sub(1);
+        for (i, page) in self.0.iter_mut().enumerate() {
+            if !tail.is_empty() {
+                page.extend(self.1.to_be_bytes());
+                page.extend_from_slice(&tail);
+            }
+            tail = if i == depth || page.is_empty() {
+                std::mem::take(page)
+            } else {
+                pack.append(store, Segment::new(repo, PAGE, page)?)?
+            };
+        }
+        Ok((depth as u8, tail))
+    }
+}
+pub(crate) const ENTRY: usize = WIDTH + 8;
+pub(crate) fn end(row: &[u8; ENTRY]) -> u64 {
+    u64::from_be_bytes(row[..8].try_into().expect("fixed entry width"))
+}
+pub(crate) fn entries(
+    refs: &[u8],
+    depth: u8,
+    (start, limit): (u64, u64),
+) -> Result<&[[u8; ENTRY]]> {
+    let (rows, tail) = refs.as_chunks::<ENTRY>();
+    if depth > 8
+        || !tail.is_empty()
+        || rows.len() > FANOUT
+        || (rows.is_empty() && (depth != 0 || start != 0 || limit != 0))
+    {
+        return Err(invalid("invalid reference count"));
+    }
+    let mut pos = start;
+    for row in rows {
+        let next = end(row);
+        if next <= pos || next > limit || (depth == 0 && next - pos > codec::MAX as u64) {
+            return Err(invalid("invalid logical extent"));
+        }
+        pos = next;
+    }
+    if pos != limit {
+        return Err(invalid("incomplete logical extents"));
+    }
+    Ok(rows)
+}
+pub(crate) fn walk(
+    store: &impl ReadStore,
+    repo: &Id,
+    depth: u8,
+    refs: &[u8],
+    bounds: (u64, u64),
+    visit: &mut impl FnMut(&[u8], u64) -> Result<()>,
+) -> Result<()> {
+    let mut start = bounds.0;
+    for row in entries(refs, depth, bounds)? {
+        let r = &row[8..];
+        let limit = end(row);
+        if depth == 0 {
+            visit(r, limit - start)?
+        } else {
+            let page = read(store, repo, PAGE, r, None)?;
+            walk(store, repo, depth - 1, &page, (start, limit), visit)?;
+        }
+        start = limit;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{collections::HashMap, sync::Mutex};
+    #[derive(Default)]
+    struct Ram(Mutex<HashMap<String, Vec<u8>>>);
+    impl WriteStore for Ram {
+        fn is_empty(&self) -> Result<bool> {
+            Ok(true)
+        }
+        fn create(&self, key: &str, b: &[u8]) -> Result<()> {
+            assert!(
+                self.0
+                    .lock()
+                    .unwrap()
+                    .insert(key.into(), b.to_vec())
+                    .is_none()
+            );
+            Ok(())
+        }
+    }
+    impl ReadStore for Ram {
+        fn location(&self) -> Result<Id> {
+            Ok([1; 32])
+        }
+        fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+
+        fn range(&self, key: &str, a: usize, n: usize) -> Result<Vec<u8>> {
+            Ok(self.0.lock().unwrap()[key][a..a + n].to_vec())
+        }
+    }
+    #[test]
+    fn large_manifest_boundaries() -> Result<()> {
+        init()?;
+        let repo = random_id();
+        let store = Ram::default();
+        for n in [FANOUT - 1, FANOUT, FANOUT + 1, FANOUT * FANOUT + 17] {
+            let mut writer = Pack::new();
+            let mut parts = Parts::default();
+            for i in 0..n {
+                let mut reference = Zeroizing::new(vec![0; WIDTH]);
+                reference[..8].copy_from_slice(&(i as u64).to_be_bytes());
+                parts.push(&store, &mut writer, &repo, reference, 1)?;
+            }
+            let (depth, refs) = parts.finish(&store, &mut writer, &repo)?;
+            writer.flush(&store)?;
+            let mut seen = 0u64;
+            walk(
+                &store,
+                &repo,
+                depth,
+                &refs,
+                (0, n as u64),
+                &mut |part, len| {
+                    assert_eq!(len, 1);
+                    assert_eq!(seen.to_be_bytes(), &part[..8]);
+                    seen += 1;
+                    Ok(())
+                },
+            )?;
+            assert_eq!(seen, n as u64);
+        }
+        // Worst case for a file over 100 TiB at the minimum cut size.
+        let bytes = 101u64 << 40;
+        let blocks = bytes.div_ceil(256 * 1024);
+        assert!(blocks > 100_000_000);
+        assert!(blocks < (FANOUT as u64).pow(4));
+        assert_eq!(u64::from_be_bytes(bytes.to_be_bytes()), bytes);
+        Ok(())
+    }
+}

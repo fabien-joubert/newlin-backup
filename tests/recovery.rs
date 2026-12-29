@@ -1,0 +1,270 @@
+mod common;
+use common::Memory;
+use std::io::{self, Cursor, Result};
+use steady_backup::*;
+
+struct Fault(Memory, u8, bool);
+impl WriteStore for Fault {
+    fn is_empty(&self) -> Result<bool> {
+        self.0.is_empty()
+    }
+    fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        if key.as_bytes()[0] == self.1 && key != "c0000000000000001" {
+            if self.2 {
+                self.0.create(key, bytes)?
+            }
+            return Err(io::Error::other("connection lost"));
+        }
+        self.0.create(key, bytes)
+    }
+}
+impl ReadStore for Fault {
+    fn location(&self) -> Result<Id> {
+        self.0.location()
+    }
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.0.get(key)
+    }
+}
+fn attempt(cut: u8, lost: bool) -> Result<()> {
+    let mem = Memory::default();
+    let owner = Owner::generate()?;
+    let key = *owner.secret();
+    let anchor = common::TestAnchor::default();
+    let mut repo = RepositoryWriter::create(Fault(mem.clone(), cut, lost), owner, anchor.clone())?;
+
+    let op = [7; 32];
+    let input = vec![42; 65536];
+    let mode = Compression::Raw;
+    assert!(repo.resume(op, Cursor::new(&input), b"meta", mode).is_err());
+    drop(repo);
+    let mut r = RepositoryWriter::open(mem.clone(), Owner::from_secret(&key)?, anchor)?;
+
+    assert_eq!(r.completed(op)?.is_some(), cut == b'c');
+    if cut != b'r' || lost {
+        assert!(
+            r.resume(op, Cursor::new(b"changed"), b"meta", mode)
+                .is_err()
+        )
+    }
+    let id = r.resume(op, Cursor::new(&input), b"meta", mode)?;
+    let count = mem.0.lock().unwrap().len();
+    assert_eq!(r.resume(op, Cursor::new(&input), b"meta", mode)?, id);
+    assert_eq!(r.completed(op)?, Some(id));
+    assert!(
+        r.resume(op, Cursor::new(&input), b"different", mode)
+            .is_err()
+    );
+    assert_eq!(r.snapshot().sequence, 2);
+    assert_eq!(r.verify()?, 1);
+    let map = mem.0.lock().unwrap();
+    assert_eq!(map.len(), count);
+    if cut == b'o' || cut == b'c' {
+        assert_eq!(
+            map.iter()
+                .filter(|(k, v)| k.starts_with('p') && v.len() >= 65536)
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}
+#[test]
+fn retry_before_and_after_publication() -> Result<()> {
+    for cut in *b"rpoc" {
+        for lost in [false, true] {
+            attempt(cut, lost)?
+        }
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "repeat publication boundary fault injection"]
+fn repeated_faults() -> Result<()> {
+    for i in 0..100 {
+        attempt(b"rpoc"[i % 4], (i / 4) % 2 == 0)?
+    }
+    Ok(())
+}
+
+#[test]
+fn checked_batch_and_new_attempt() -> Result<()> {
+    let mem = Memory::default();
+    let mut repo = RepositoryWriter::create(
+        mem.clone(),
+        Owner::generate()?,
+        common::TestAnchor::default(),
+    )?;
+    let op = OperationId::generate()?;
+    let mut add = |bytes: &[u8]| {
+        repo.batch_once(
+            op,
+            &mut [Source {
+                input: &mut Cursor::new(bytes),
+                size: 5,
+                digest: Digest::of(b"valid")?,
+                metadata: b"id",
+            }],
+            Compression::Raw,
+        )
+    };
+    assert!(add(b"val").is_err());
+    assert!(add(b"wrong").is_err());
+    let versions = add(b"valid")?;
+    assert_eq!(add(b"valid")?, versions);
+    assert_eq!(repo.verify()?, 1);
+    assert!(
+        repo.resume(op, Cursor::new(b"valid"), b"id", Compression::Raw)
+            .is_err()
+    );
+    Ok(())
+}
+#[test]
+fn retry_ignores_broken_staging() -> Result<()> {
+    let mem = Memory::default();
+    let anchor = common::TestAnchor::default();
+    let owner = Owner::generate()?;
+    let seed = *owner.secret();
+    let op = OperationId::generate()?;
+    let mut repo =
+        RepositoryWriter::create(Fault(mem.clone(), b'o', false), owner, anchor.clone())?;
+    assert!(
+        repo.resume(op, Cursor::new(b"x"), b"", Compression::Raw)
+            .is_err()
+    );
+    drop(repo);
+    let mut repo = RepositoryWriter::open(mem.clone(), Owner::from_secret(&seed)?, anchor)?;
+    for (name, row) in mem.0.lock().unwrap().iter_mut() {
+        if name.starts_with('r') && row.len() > 100 {
+            row[0] ^= 1
+        }
+    }
+    assert!(
+        repo.resume(op, Cursor::new(b"x"), b"", Compression::Raw)
+            .is_err()
+    );
+    let version = repo.resume_attempt(op, 1, Cursor::new(b"x"), b"", Compression::Raw)?;
+    assert_eq!(repo.completed(op.0)?, Some(version));
+    Ok(())
+}
+
+#[test]
+fn recover_from_complementary_copies() -> Result<()> {
+    let first = Memory::default();
+    let second = Memory::default();
+    let owner = Owner::generate()?;
+    let secret = *owner.secret();
+    let view = || Owner::from_secret(&secret)?.view_key();
+    let mut repo = RepositoryWriter::create(first.clone(), owner, common::TestAnchor::default())?;
+    let key = ReaderKey::generate(repo.snapshot().repository)?;
+    let v = repo.resume([91; 32], Cursor::new(b"first"), b"meta", Compression::Raw)?;
+    repo.grant(&key.recipient()?, &[v])?;
+    repo.revoke(&key.recipient()?)?;
+    for n in 0u8..16 {
+        repo.add(&[n][..], b"")?;
+    }
+    repo.rebuild_indexes()?;
+    assert_eq!(repo.completed([91; 32])?, Some(v));
+    assert!(repo.grant(&key.recipient()?, &[v]).is_err());
+    let pin = repo.snapshot();
+    let target = Memory::default();
+    *second.0.lock().unwrap() = first.0.lock().unwrap().clone();
+    for (name, row) in first.0.lock().unwrap().iter_mut() {
+        if name.starts_with('p') {
+            row[0] ^= 1
+        }
+    }
+    second.0.lock().unwrap().retain(|n, _| !n.starts_with('o'));
+    let result = recover_to(&[&first, &second], target.clone(), view()?, pin)?;
+    assert_eq!(result.verify()?, 17);
+    Reader::open(target.clone(), key)?.restore(1, v, io::sink())?;
+    assert!(recover_to(&[&first], Memory::default(), view()?, pin).is_err());
+    assert!(recover_to(&[&first, &second], target, view()?, pin).is_err());
+    assert!(repo.verify().is_err());
+    Ok(())
+}
+
+#[test]
+fn one_way_copy_retries_without_publishing_new_history() -> Result<()> {
+    let mem = Memory::default();
+    let owner = Owner::generate()?;
+    let seed = *owner.secret();
+    let mut repo = RepositoryWriter::create(mem.clone(), owner, common::TestAnchor::default())?;
+    let mut copy = Memory::default();
+    let checkpoint = repo.snapshot();
+    recover_to(
+        &[&mem],
+        copy.clone(),
+        Owner::from_secret(&seed)?.view_key()?,
+        checkpoint,
+    )?;
+    for n in 0u8..10 {
+        repo.add(&[n][..], b"")?;
+    }
+    let v = repo.add(&b"copy"[..], b"copy")?;
+    let reader = ReaderKey::generate(checkpoint.repository)?;
+    repo.grant(&reader.recipient()?, &[v])?;
+    assert!(
+        repo.copy_since(&mut Fault(copy.clone(), b'p', true), checkpoint)
+            .is_err()
+    );
+    let last = repo.copy_since(&mut copy, checkpoint)?;
+    assert_eq!(last, repo.snapshot());
+    let count = copy.0.lock().unwrap().len();
+    assert_eq!(repo.copy_since(&mut copy, checkpoint)?, last);
+    assert_eq!(copy.0.lock().unwrap().len(), count);
+    let restored = Repository::open(copy.clone(), Owner::from_secret(&seed)?.view_key()?, last)?;
+    assert_eq!(restored.verify()?, 11);
+    Reader::open(copy, reader)?.restore(1, v, io::sink())?;
+    let mut wrong = checkpoint;
+    wrong.digest[0] ^= 1;
+    assert!(repo.copy_since(&mut mem.clone(), wrong).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "two-pass mutation after a full progress group"]
+fn changed_during_second_pass() -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    struct Changing {
+        cursor: Cursor<Vec<u8>>,
+        rewinds: usize,
+    }
+    impl Seek for Changing {
+        fn seek(&mut self, to: SeekFrom) -> Result<u64> {
+            if to == SeekFrom::Start(0) {
+                self.rewinds += 1;
+            }
+            self.cursor.seek(to)
+        }
+    }
+    impl Read for Changing {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            let first = self.cursor.position() == 0;
+            let n = self.cursor.read(buf)?;
+            if self.rewinds == 2 && first && n > 0 {
+                buf[0] ^= 1
+            }
+            Ok(n)
+        }
+    }
+    let mut repo = RepositoryWriter::create(
+        Memory::default(),
+        Owner::generate()?,
+        common::TestAnchor::default(),
+    )?;
+    let op = OperationId::generate()?;
+    let mut source = Changing {
+        cursor: Cursor::new(vec![77; 68 << 20]),
+        rewinds: 0,
+    };
+    assert!(
+        repo.resume(op, &mut source, b"", Compression::Zstd(1))
+            .is_err()
+    );
+    assert_eq!(repo.snapshot().sequence, 1);
+    let version = repo.resume_attempt(op, 1, &mut source, b"", Compression::Zstd(1))?;
+    assert_eq!(repo.completed(op.0)?, Some(version));
+    assert_eq!(repo.verify()?, 1);
+    Ok(())
+}

@@ -1,0 +1,372 @@
+use crate::{Id, MAX_OBJECT, ReadStore, WriteStore, crypto, invalid};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind, Read, Result, Seek, Write},
+    path::{Path, PathBuf},
+};
+
+/// Private, application-controlled directory on one local volume.
+/// The caller controls access to the directory and all its ancestors.
+pub struct Disk(PathBuf, Id);
+pub(crate) fn dir(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || linked(&meta) {
+        return Err(invalid("expected a private directory"));
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn linked(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    m.file_attributes() & 0x400 != 0
+}
+#[cfg(unix)]
+fn linked(m: &fs::Metadata) -> bool {
+    m.file_type().is_symlink()
+}
+pub(crate) fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
+}
+
+fn directory(path: &Path) -> Result<File> {
+    let mut opt = OpenOptions::new();
+    opt.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opt.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_DIRECTORY);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        opt.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let file = opt.open(path)?;
+    let m = file.metadata()?;
+    if linked(&m) || !m.is_dir() {
+        return Err(invalid("unexpected directory handle"));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn win_info(
+    f: &File,
+) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
+    let mut info = MaybeUninit::uninit();
+    // SAFETY: the live file handle and output buffer are valid for this call.
+    if unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
+            f.as_raw_handle(),
+            info.as_mut_ptr(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the preceding call initialized the structure on success.
+    Ok(unsafe { info.assume_init() })
+}
+fn identity(path: &Path, f: &File) -> Result<Id> {
+    #[cfg(unix)]
+    let ids = {
+        use std::os::unix::fs::MetadataExt;
+        let m = f.metadata()?;
+        [m.dev(), m.ino()]
+    };
+    #[cfg(windows)]
+    let ids = {
+        let m = win_info(f)?;
+        [
+            u64::from(m.dwVolumeSerialNumber),
+            (u64::from(m.nFileIndexHigh) << 32) | u64::from(m.nFileIndexLow),
+        ]
+    };
+    crypto::hash(
+        &crate::record::encode(
+            36,
+            &[
+                path.as_os_str().as_encoded_bytes(),
+                &ids[0].to_be_bytes(),
+                &ids[1].to_be_bytes(),
+            ],
+        ),
+        None,
+    )
+}
+pub(crate) fn checked_file(path: &Path) -> Result<File> {
+    let mut opt = OpenOptions::new();
+    opt.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opt.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opt.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let before = fs::symlink_metadata(path)?;
+    if linked(&before) || !before.is_file() {
+        return Err(invalid("unexpected object path"));
+    }
+    let file = opt.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || linked(&meta) || meta.len() > MAX_OBJECT as u64 {
+        return Err(invalid("invalid object handle"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 || meta.dev() != before.dev() || meta.ino() != before.ino() {
+            return Err(invalid("linked or replaced object"));
+        }
+    }
+    #[cfg(windows)]
+    if win_info(&file)?.nNumberOfLinks != 1 {
+        return Err(invalid("unexpected hard link"));
+    }
+    Ok(file)
+}
+
+#[cfg(target_os = "macos")]
+fn atomic_in<T>(
+    parent: &File,
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    use std::{
+        ffi::CString,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::OsStrExt,
+        },
+    };
+    let dst = CString::new(
+        path.file_name()
+            .ok_or_else(|| invalid("missing destination"))?
+            .as_bytes(),
+    )?;
+    let tmp = CString::new(format!(
+        ".stage-{}",
+        libsodium_rs::utils::bin2hex(&crypto::random_id())
+    ))?;
+    let fd = parent.as_raw_fd();
+    // SAFETY: both names are single components. The directory stays open throughout.
+    let raw = unsafe {
+        libc::openat(
+            fd,
+            tmp.as_ptr(),
+            libc::O_CREAT | libc::O_WRONLY | libc::O_EXCL | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            0o600 as libc::c_int,
+        )
+    };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a new descriptor, transferred to this File once.
+    let mut file = unsafe { File::from_raw_fd(raw) };
+    let result = (|| {
+        let value = write(&mut file)?;
+        file.flush()?;
+        file.sync_all()?;
+        // SAFETY: F_FULLFSYNC has no additional argument.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both strings and the directory descriptor are live.
+        if unsafe { libc::renameatx_np(fd, tmp.as_ptr(), fd, dst.as_ptr(), libc::RENAME_EXCL) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(value)
+    })();
+    if result.is_err() {
+        // SAFETY: only the unpublished staging name in this pinned directory.
+        unsafe { libc::unlinkat(fd, tmp.as_ptr(), 0) };
+    }
+    let value = result?;
+    parent.sync_all()?;
+    Ok(value)
+}
+#[cfg(windows)]
+fn exclusive(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    fn wide(p: &Path) -> Result<Vec<u16>> {
+        let mut v: Vec<_> = p.as_os_str().encode_wide().collect();
+        if v.contains(&0) {
+            return Err(invalid("invalid path"));
+        }
+        v.push(0);
+        Ok(v)
+    }
+    let from = wide(src)?;
+    let to = wide(dst)?;
+    // SAFETY: both UTF-16 buffers are terminated and live through the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn exclusive(src: &Path, dst: &Path) -> Result<()> {
+    fs::hard_link(src, dst)?;
+    fs::remove_file(src)
+}
+
+pub(crate) fn atomic<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>) -> Result<T> {
+    crypto::init()?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    dir(parent)?;
+    let _pinned = directory(&parent.canonicalize()?)?;
+    #[cfg(target_os = "macos")]
+    {
+        atomic_in(&_pinned, path, write)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let tmp = parent.join(format!(
+            ".stage-{}",
+            libsodium_rs::utils::bin2hex(&crypto::random_id())
+        ));
+        let mut opts = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.create_new(true).write(true).open(&tmp)?;
+        let stage = (|| {
+            let value = write(&mut file)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(value)
+        })();
+        drop(file);
+        let result = stage.and_then(|v| exclusive(&tmp, path).map(|_| v));
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        let value = result?;
+        sync_dir(parent)?;
+        Ok(value)
+    }
+}
+pub(crate) fn check_name(name: &str) -> Result<()> {
+    if !matches!(name.len(), 17 | 65)
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    {
+        return Err(invalid("invalid storage key"));
+    }
+    Ok(())
+}
+impl Disk {
+    pub fn new(path: impl AsRef<Path>) -> Result<Self> {
+        dir(path.as_ref())?;
+        crypto::init()?;
+        let path = path.as_ref().canonicalize()?;
+        let id = identity(&path, &directory(&path)?)?;
+        Ok(Self(path, id))
+    }
+    fn root(&self) -> Result<File> {
+        let dir = directory(&self.0)?;
+        if identity(&self.0, &dir)? != self.1 {
+            return Err(invalid("storage root replaced"));
+        }
+        Ok(dir)
+    }
+    fn path(&self, name: &str, create: bool) -> Result<PathBuf> {
+        check_name(name)?;
+        dir(&self.0)?;
+        let shard = self.0.join(&name[name.len() - 2..]);
+        if create {
+            match fs::create_dir(&shard) {
+                Ok(()) => sync_dir(&self.0)?,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
+            }
+        }
+        dir(&shard)?;
+        Ok(shard.join(name))
+    }
+    fn file(&self, name: &str) -> Result<File> {
+        let path = self.path(name, false)?;
+        let _shard = directory(path.parent().unwrap())?;
+        checked_file(&path)
+    }
+}
+impl WriteStore for Disk {
+    fn confirm_existing(&self, name: &str) -> Result<()> {
+        let _root = self.root()?;
+        let path = self.path(name, false)?;
+        let _parent = directory(path.parent().unwrap())?;
+        // Directory durability can be uncertain after an exclusive rename.
+        // On Windows publication itself uses MOVEFILE_WRITE_THROUGH.
+        #[cfg(unix)]
+        {
+            checked_file(&path)?.sync_all()?;
+            _parent.sync_all()?;
+            _root.sync_all()?;
+        }
+        Ok(())
+    }
+    fn is_empty(&self) -> Result<bool> {
+        let _root = self.root()?;
+        Ok(fs::read_dir(&self.0)?.next().transpose()?.is_none())
+    }
+    fn create(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > MAX_OBJECT {
+            return Err(invalid("oversized object"));
+        }
+        let _root = self.root()?;
+        atomic(&self.path(name, true)?, |file| file.write_all(bytes))
+    }
+}
+impl ReadStore for Disk {
+    fn location(&self) -> Result<Id> {
+        self.root()?;
+        Ok(self.1)
+    }
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let _root = self.root()?;
+        let f = match self.file(name) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                self.root()?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let mut buf = Vec::new();
+        f.take(MAX_OBJECT as u64 + 1).read_to_end(&mut buf)?;
+        if buf.len() > MAX_OBJECT {
+            return Err(invalid("oversized object"));
+        }
+        Ok(Some(buf))
+    }
+    fn range(&self, name: &str, offset: usize, length: usize) -> Result<Vec<u8>> {
+        if offset.checked_add(length).is_none_or(|n| n > MAX_OBJECT) {
+            return Err(invalid("invalid range"));
+        }
+        let _root = self.root()?;
+        let mut f = self.file(name)?;
+        f.seek(io::SeekFrom::Start(offset as u64))?;
+        let mut bytes = vec![0; length];
+        f.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+}

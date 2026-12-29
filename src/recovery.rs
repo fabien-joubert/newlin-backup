@@ -1,0 +1,429 @@
+//! Restore authenticated bytes into a fresh namespace. Source handles are read-only.
+use crate::{
+    crypto::hash,
+    index::{Roots, Table, Tree},
+    record::array,
+    repository::{commit_name, ensure, private_root, publish, required},
+    *,
+};
+
+pub(crate) fn inventory(
+    store: &impl ReadStore,
+    mut page: Vec<u8>,
+    mut visit: impl FnMut(Id, Id, usize) -> Result<()>,
+) -> Result<()> {
+    while !page.is_empty() {
+        if page.len() < 104 || page.len() > 65536 + 72 || !(page.len() - 32).is_multiple_of(72) {
+            return Err(invalid("invalid pack inventory"));
+        }
+        for entry in page[32..].chunks_exact(72) {
+            let size = u64::from_be_bytes(array(&entry[64..])?);
+            if size == 0 || size > MAX_OBJECT as u64 {
+                return Err(invalid("invalid pack length"));
+            }
+            visit(array(&entry[..32])?, array(&entry[32..64])?, size as usize)?;
+        }
+        let prev = array(&page[..32])?;
+        if prev == [0; 32] {
+            break;
+        }
+        page = file::fetch(store, &prev)?;
+    }
+    Ok(())
+}
+
+impl<S: WriteStore> RepositoryWriter<S> {
+    /// Rebuild all search checkpoints, including permissions and operation outcomes,
+    /// without trusting the old checkpoints or altering historical objects.
+    pub fn rebuild_indexes(&mut self) -> Result<Snapshot> {
+        self.ready()?;
+        let mut indexes = Tree::all(&self.owner, Roots::default())?;
+        let mut previous = [0; 32];
+        for sequence in 1..=self.head.sequence {
+            let raw = required(&self.store, &commit_name(sequence))?;
+            let head = Snapshot::for_root(self.head.repository, sequence, &raw)?;
+            let root = private_root(&self.owner, head, &raw)?;
+            if root.previous != previous {
+                return Err(invalid("discontinuous history"));
+            }
+            previous = head.digest;
+            for (index, t) in indexes.iter_mut().zip(root.indexes.0) {
+                for change in t.changes {
+                    index.visit_pages(&self.store, change, &mut |_, _| Ok(()))?;
+                    index.append_run(&self.store, change)?;
+                }
+            }
+        }
+        if previous != self.head.digest {
+            return Err(invalid("wrong replay head"));
+        }
+        let mut roots = Roots::default();
+        for (t, index) in roots.0.iter_mut().zip(indexes) {
+            *t = index.root;
+        }
+        self.commit(roots.bytes())
+    }
+}
+/// A missing source can be tolerated only for a superseded derived index.
+/// Destination failures and malformed authenticated data are always fatal.
+#[derive(Debug)]
+struct Unavailable(String);
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no authenticated copy of {}", self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+struct Copying<'a, T> {
+    sources: &'a [&'a dyn ReadStore],
+    target: &'a T,
+}
+impl<T: WriteStore> Copying<'_, T> {
+    fn root(&self, owner: &ViewKey, pin: Snapshot) -> Result<(Vec<u8>, repository::Root)> {
+        let name = commit_name(pin.sequence);
+        let raw = match self.target.get(&name)? {
+            Some(raw) => raw,
+            None => self.find(&name, pin.digest)?,
+        };
+        let root = private_root(owner, pin, &raw)?;
+        Ok((raw, root))
+    }
+    fn packs(&self, inventory_page: Vec<u8>) -> Result<()> {
+        inventory(self, inventory_page, |id, digest, size| {
+            if self.exact(&pack::name(&id), digest)?.len() != size {
+                return Err(invalid("wrong pack size"));
+            }
+            Ok(())
+        })
+    }
+    fn exact(&self, name: &str, digest: Id) -> Result<Vec<u8>> {
+        if let Some(raw) = self.target.get(name)? {
+            if hash(&raw, None)? != digest {
+                return Err(invalid("conflicting destination"));
+            }
+            self.target.confirm_existing(name)?;
+            return Ok(raw);
+        }
+        let bytes = self.find(name, digest)?;
+        publish(self.target, name, &bytes)?;
+        Ok(bytes)
+    }
+    fn find(&self, name: &str, digest: Id) -> Result<Vec<u8>> {
+        for src in self.sources {
+            if let Ok(Some(bytes)) = src.get(name)
+                && bytes.len() <= MAX_OBJECT
+                && hash(&bytes, None)? == digest
+            {
+                return Ok(bytes);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            Unavailable(name.to_owned()),
+        ))
+    }
+}
+impl<T: WriteStore> ReadStore for Copying<'_, T> {
+    fn location(&self) -> Result<Id> {
+        self.target.location()
+    }
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let hex = name
+            .strip_prefix('o')
+            .ok_or_else(|| invalid("expected metadata"))?;
+        let digest = libsodium_rs::utils::hex2bin(hex).map_err(crypto::failure)?;
+        Ok(Some(self.exact(name, array(&digest)?)?))
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecoveryMode {
+    /// Preserve the pinned view and journal. Report inaccessible older views.
+    #[default]
+    Snapshot,
+    /// Require every historical search checkpoint.
+    FullHistory,
+}
+#[derive(Debug)]
+pub struct RecoveryReport {
+    pub receipt: VerificationReceipt,
+    /// Ascending, inclusive sequence ranges missing a historical search index.
+    pub unavailable_views: Vec<std::ops::RangeInclusive<u64>>,
+}
+
+/// Reconstruct the entire history in an empty namespace.
+pub fn recover_to<T: WriteStore>(
+    sources: &[&dyn ReadStore],
+    target: T,
+    owner: ViewKey,
+    head: Snapshot,
+) -> Result<Repository<T>> {
+    recover_with_options(sources, target, owner, head, RecoveryMode::FullHistory)
+        .map(|(repo, _)| repo)
+}
+
+/// Always authenticate the exact externally supplied pin. Genesis is published last.
+pub fn recover_with_options<T: WriteStore>(
+    sources: &[&dyn ReadStore],
+    target: T,
+    owner: ViewKey,
+    head: Snapshot,
+    mode: RecoveryMode,
+) -> Result<(Repository<T>, RecoveryReport)> {
+    recover(sources, target, owner, head, mode, None)
+}
+
+/// Start or resume a single recovery using a dedicated, exclusive external
+/// record. Never supply the publisher's anchor. Keep the record until success.
+pub fn recover_resumable<T: WriteStore>(
+    sources: &[&dyn ReadStore],
+    target: T,
+    owner: ViewKey,
+    head: Snapshot,
+    mode: RecoveryMode,
+    state: &mut dyn AnchorStore,
+) -> Result<(Repository<T>, RecoveryReport)> {
+    recover(sources, target, owner, head, mode, Some(state))
+}
+
+/// Only a validated external recovery record can authorize resuming into an
+/// incomplete namespace. The marker contains no authority or plaintext keys.
+pub struct RecoveryPermit {
+    location: Id,
+    marker: String,
+    digest: Id,
+}
+impl RecoveryPermit {
+    fn load(
+        state: &mut dyn AnchorStore,
+        owner: &ViewKey,
+        head: Snapshot,
+        location: Id,
+        mode: RecoveryMode,
+        empty: bool,
+    ) -> Result<Self> {
+        const AAD: &[u8] = b"steady-recovery-v2";
+        let key = owner.derive(b"RECVRY02")?;
+        let policy = match mode {
+            RecoveryMode::Snapshot => 0,
+            RecoveryMode::FullHistory => 1,
+        };
+        let binding = record::encode(38, &[&head.to_bytes(), &location, &[policy]]);
+        let ticket = match state.load()? {
+            Some(data) => {
+                if data.len() != binding.len() + 40 || *crypto::open(&key, AAD, &data)? != binding {
+                    return Err(invalid("wrong recovery record"));
+                }
+                data
+            }
+            None if empty => {
+                let bytes = crypto::seal(&key, AAD, &binding)?;
+                state.save(&bytes)?;
+                if state.load()?.as_deref() != Some(&bytes) {
+                    return Err(invalid("recovery readback mismatch"));
+                }
+                bytes
+            }
+            None => return Err(invalid("unclaimed recovery destination")),
+        };
+        let digest = hash(&ticket, None)?;
+        let marker = format!("r{}", libsodium_rs::utils::bin2hex(&hash(&digest, None)?));
+        Ok(Self {
+            location,
+            marker,
+            digest,
+        })
+    }
+    /// Check the location and exclusive claim before enabling conditional writes.
+    pub fn check(&self, target: &impl ReadStore) -> Result<()> {
+        if target.location()? != self.location
+            || target.get(&self.marker)?.as_deref() != Some(&self.digest)
+        {
+            return Err(invalid("missing recovery marker or changed destination"));
+        }
+        Ok(())
+    }
+}
+
+fn recover<T: WriteStore>(
+    sources: &[&dyn ReadStore],
+    mut target: T,
+    owner: ViewKey,
+    head: Snapshot,
+    mode: RecoveryMode,
+    state: Option<&mut dyn AnchorStore>,
+) -> Result<(Repository<T>, RecoveryReport)> {
+    let location = target.location()?;
+    if sources.is_empty()
+        || owner.repository() != head.repository
+        || head.sequence == 0
+        || sources.iter().any(|s| s.location().ok() == Some(location))
+    {
+        return Err(invalid("invalid recovery identity"));
+    }
+    let genesis = repository::probe(&target)?;
+    let empty = genesis.is_none() && target.is_empty()?;
+    if genesis.is_some_and(|id| id != head.repository)
+        || (!empty && state.is_none())
+        || target.get(&commit_name(head.next_sequence()?))?.is_some()
+    {
+        return Err(invalid("foreign or occupied recovery destination"));
+    }
+    let first = Copying {
+        sources,
+        target: &target,
+    }
+    .root(&owner, head)?;
+    if let Some(record) = state {
+        let permit = RecoveryPermit::load(record, &owner, head, location, mode, empty)?;
+        if empty {
+            target.prepare()?;
+            publish(&target, &permit.marker, &permit.digest)?;
+        } else {
+            permit.check(&target)?;
+            target.prepare_resume(&permit)?;
+            target.confirm_existing(&permit.marker)?;
+        }
+    } else {
+        target.prepare()?;
+    }
+    let transfer = Copying {
+        sources,
+        target: &target,
+    };
+    let indexes = Tree::all(&owner, Roots::default())?;
+    let mut current = head;
+    let mut unavailable: Vec<std::ops::RangeInclusive<u64>> = Vec::new();
+    // Only the adjacent run directory is memoized. A root alone does not
+    // prove the presence of its descendants after a partial copy.
+    let mut known = std::collections::BTreeMap::new();
+    let mut initial = Some(first);
+    while current.sequence > 0 {
+        let (raw, root) = match initial.take() {
+            Some(first) => first,
+            None => transfer.root(&owner, current)?,
+        };
+        transfer.packs(root.indexes.1)?;
+        let mut available = true;
+        let mut runs = std::collections::BTreeMap::new();
+        for (i, t) in root.indexes.0.into_iter().enumerate() {
+            let visit = |page| indexes[i].visit_pages(&transfer, page, &mut |_, _| Ok(()));
+            // Deltas are part of the journal, including those superseded by a merge.
+            for page in t.changes {
+                if known.get(&(i, page)) != Some(&true) {
+                    visit(page)?;
+                }
+                runs.insert((i, page), true);
+            }
+            for (height, page) in t.runs {
+                let key = (i, page);
+                let present = match runs.get(&key).or_else(|| known.get(&key)) {
+                    Some(ok) => *ok,
+                    None => match visit(page) {
+                        Ok(()) => true,
+                        Err(e)
+                            if mode == RecoveryMode::Snapshot
+                                && current != head
+                                && height > 0
+                                && e.get_ref().is_some_and(|inner| inner.is::<Unavailable>()) =>
+                        {
+                            false
+                        }
+                        Err(e) => return Err(e),
+                    },
+                };
+                available &= present;
+                runs.insert(key, present);
+            }
+        }
+        known = runs;
+        if !available {
+            let seq = current.sequence;
+            match unavailable.last_mut() {
+                Some(span) if seq.checked_add(1) == Some(*span.start()) => {
+                    *span = seq..=*span.end()
+                }
+                _ => unavailable.push(seq..=seq),
+            }
+        }
+        if !root.delivery.is_empty() {
+            ensure(&target, &access::mailbox(&root.delivery)?, &root.delivery)?;
+        }
+        ensure(&target, &commit_name(current.sequence), &raw)?;
+        current.sequence -= 1;
+        current.digest = root.previous;
+    }
+    unavailable.reverse();
+    let repo = Repository::open(target, owner, head)?;
+    let receipt = repo.verify_all(4096, |_| Ok(()))?;
+    if receipt.location() != location {
+        return Err(invalid("recovery destination changed"));
+    }
+    Ok((
+        repo,
+        RecoveryReport {
+            receipt,
+            unavailable_views: unavailable,
+        },
+    ))
+}
+
+impl<S: ReadStore> Repository<S> {
+    /// Push only signed successors to an existing copy. The caller retains
+    /// the last acknowledged pin. Replaying a lost response is safe. This
+    /// returns a copied pin, never a full verification receipt.
+    pub fn copy_since<T: WriteStore>(&self, target: &mut T, after: Snapshot) -> Result<Snapshot> {
+        if self.store.location()? == target.location()?
+            || after.repository != self.head.repository
+            || after.sequence == 0
+            || after.sequence > self.head.sequence
+            || repository::probe(target)? != Some(after.repository)
+        {
+            return Err(invalid("invalid replica or starting pin"));
+        }
+        let raw = required(target, &commit_name(after.sequence))?;
+        let mut old = private_root(&self.owner, after, &raw)?.indexes.0;
+        if self.publication_at(after.sequence)?.map(|(pin, _)| pin) != Some(after) {
+            return Err(invalid("unrelated replica history"));
+        }
+        if after == self.head {
+            return Ok(after);
+        }
+        target.prepare()?;
+        let sources: [&dyn ReadStore; 1] = [&self.store];
+        let transfer = Copying {
+            sources: &sources,
+            target,
+        };
+        let mut current = after;
+        for sequence in after.sequence + 1..=self.head.sequence {
+            let name = commit_name(sequence);
+            let raw = required(&self.store, &name)?;
+            let next = Snapshot::for_root(after.repository, sequence, &raw)?;
+            let root = private_root(&self.owner, next, &raw)?;
+            if root.previous != current.digest
+                || (sequence == self.head.sequence && next != self.head)
+            {
+                return Err(invalid("source changed during copy"));
+            }
+            transfer.packs(root.indexes.1)?;
+            for (i, t) in root.indexes.0.iter().enumerate() {
+                let tree = Tree::with_root(&self.owner, i, Table::default())?;
+                for page in t.changes.iter().copied().chain(
+                    t.runs
+                        .iter()
+                        .filter(|r| !old[i].runs.contains(r) && !t.changes.contains(&r.1))
+                        .map(|r| r.1),
+                ) {
+                    tree.visit_pages(&transfer, page, &mut |_, _| Ok(()))?;
+                }
+            }
+            ensure(target, &name, &raw)?;
+            if !root.delivery.is_empty() {
+                ensure(target, &access::mailbox(&root.delivery)?, &root.delivery)?;
+            }
+            current = next;
+            old = root.indexes.0;
+        }
+        Ok(current)
+    }
+}
