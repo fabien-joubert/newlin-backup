@@ -74,6 +74,9 @@ pub struct BackupReceipt {
     pub snapshot: SnapshotInfo,
     /// A receipt for this operation only. None when parity was disabled.
     pub protection: Option<ProtectionReceipt>,
+    /// Signed coverage of the previous backup if it requested parity. No physical scan.
+    /// An error here is an inconclusive observation, not a failed new publication.
+    pub previous: std::result::Result<Option<crate::ProtectionCoverage>, io::ErrorKind>,
 }
 impl std::ops::Deref for BackupReceipt {
     type Target = SnapshotInfo;
@@ -191,6 +194,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         options: BackupOptions,
         mut callback: IntegrityCallback<'_>,
     ) -> std::result::Result<BackupReceipt, BackupError> {
+        let previous = self.previous_coverage().map_err(|e| e.kind());
         let snapshot = self
             .transaction(
                 source.into(),
@@ -215,6 +219,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             }
         })?;
         Ok(BackupReceipt {
+            previous,
             snapshot,
             protection,
         })

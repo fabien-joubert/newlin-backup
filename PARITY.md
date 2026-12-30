@@ -2,8 +2,6 @@
 
 Steady Backup can reconstruct missing, truncated or corrupt objects in a format 3 repository. Enable `Parity::RECOMMENDED` (10%) especially when the filesystem does not checksum file contents end to end. Metadata-only checksums do not cover the bytes in a pack.
 
-Check the actual deployment. A [ZFS scrub](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) can repair damaged blocks with healthy redundancy. [Btrfs scrub](https://btrfs.readthedocs.io/en/latest/Scrub.html) also needs a valid replica to repair a damaged block. In particular, Btrfs files with `NOCOW` can lack data checksums. A single device may detect errors it cannot repair.
-
 **Keep another independent copy and your credentials.** The repository holds the parity objects, redundant bootstrap copies and protection catalog. A resumable transfer also uses a separate private recovery record and a marker at the destination. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
 
 ## Turn it on
@@ -31,6 +29,21 @@ A new repository starts with protection disabled. A staged change via `set_parit
 
 `last_protection()` is the last successful receipt on this writer. Compare its request to the intended snapshot. An older receipt does not certify the latest backup. `SnapshotInfo::requested_parity` records intent only.
 
+## Read the receipt
+
+The publication, its signed protection and the current condition of the medium answer three different questions.
+
+| Question | Evidence | What to do next |
+| --- | --- | --- |
+| Did the backup commit? | `BackupReceipt.snapshot` or the committed position in `ProtectionIncomplete` | Keep its ID. Resume only missing protection |
+| What did the writer request? | `snapshot.requested_parity` | Compare with signed coverage |
+| What was finalized? | `receipt.protection` for this operation and its exact request | Treat `inherited` as an older prefix without a fresh physical inspection |
+| What survived? | Completed groups in `inspect_versions` or `check` | Read the remaining margins and all incidents |
+
+Newly published objects are read back. An earlier protection failure alone does not block a new publication. `BackupReceipt.previous` describes the latest user backup before this call. `Ok(None)` means there was no previous backup or it requested no parity. An error means the observation was inconclusive. The convenience methods return only the snapshot. Use `backup` for the full receipt.
+
+For example, A asked for 20% and stopped after publication. B then commits at 5%. Its receipt can show A's original gap. Reopening and calling `protection_gaps()` now finds 5% confirmed for A, below its 20% request. Turning protection off does not clear a gap. Resume the original request when available or call `protect` at the required level on the current tip. Neither operation creates another user snapshot. Later coverage cannot prove when an earlier request first succeeded.
+
 ## Budget for incomplete groups
 
 The unit of repair is a stored object or a bundle of small metadata objects. A pack can contain many encrypted segments. Packing follows compression and deduplication. Parity is calculated over the stored bytes. Only one physical copy of shared data enters the groups.
@@ -56,7 +69,7 @@ For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil
 | 20 | 2 | 10% |
 | 28 across two groups | 3 | 10.71% |
 
-**The isolated addition matters.** One new 16 MiB pack adds 16 MiB of parity at every active level, plus metadata and catalog costs. Ten successive single-pack backups each pay this cost. The previous groups are already sealed. To regroup them later, use [offline compaction](README.md#retention-and-compaction) into a separate repository. When practical, put related files or streams in one backup. An incomplete group can still be worth protecting immediately if its newest data exists nowhere else.
+**The isolated addition matters.** One new 16 MiB pack adds 16 MiB of parity at every active level, plus metadata and catalog costs. Ten successive single-pack backups each pay this cost. The previous groups are already sealed. To regroup them later, use offline compaction into a separate repository. When practical, put related files or streams in one backup. An incomplete group can still be worth protecting immediately if its newest data exists nowhere else.
 
 `writer.estimate_protection(level)?` performs the read and encoding work for the current pin without writing. It cannot predict the next backup's deduplication. A receipt uses the same accounting.
 
@@ -64,8 +77,6 @@ For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil
 - `parity_bytes` includes `retained_parity_bytes` above a lowered target. `catalog_bytes` includes active page, bootstrap and signed directory copies.
 - `overhead_percent()` divides the sum of those two overheads by the sum of protected input bytes. It returns `None` for zero input. Group percentages are never averaged.
 - `added_bytes` includes only newly created payloads for this successful call. `added_parity_bytes` is the parity share. Objects already present during a retry do not count as new. Obsolete directories, abandoned attempts, provider versions, billing minimums, directory entries and filesystem allocation can increase the actual bill.
-
-See [measured examples](QUALIFICATION-v3.md#parity-measurements) including a tiny repository where the catalog dominates.
 
 ## Resume after a protection failure
 
@@ -108,6 +119,26 @@ The request binds the repository, exact signed journal pin, optional user snapsh
 
 No source stream, new snapshot or extra input read is necessary for `resume_protection`. An older request still targets its original pin. Use `protect` to request a different level. If a process stops before returning a request, reopen and inspect the snapshot history. `protect` can complete protection at the current pin. Repeating `backup_once` with the same operation ID also completes protection after validating the original ordered inputs. An ordinary new backup expresses new intent.
 
+## Inspect physical protection
+
+Use `repo.inspect_versions(&[version], None)` to check groups containing the selected manifest, reference pages and blocks. This requires a readable version index, manifest and reference path. It reads all neighboring members and check objects of those groups. Use `repo.check()` to inspect the active catalog, replicas and repository. A scoped recipient can verify an authorized file but cannot inspect owner parity.
+
+For each completed group, `remaining() = valid_checks − missing_units`. Several missing objects in one bundled data unit count once. Missing or corrupt checks already reduce `valid_checks`.
+
+| Data units missing | Valid checks | Remaining margin | Consequence |
+| ---: | ---: | ---: | --- |
+| 0 | 2 | 2 | Two further position losses fit |
+| 1 | 1 | 0 | Recovery consumes the last available check |
+| 2 | 1 | −1 | This group alone cannot recover both losses |
+
+A zero margin is possible with fully readable data. An uninspected group has an unknown margin. The report records location and inspection start time. If a read is inconclusive or a callback cancels, keep the completed margins in the error report and leave the rest unknown. Rerunning the inspection requires no source files and publishes nothing.
+
+## Search older protection
+
+Consider a block shared by A and B. Both the original pack and all five copies of B's newest protection page disappear. A's directory still covers the pack. Restoring B uses A's protection to reconstruct the pack and B's manifest to verify the file. The report retains B's position and records the recovery source.
+
+After confirmed damage, the default search continues until verified recovery or exhaustion of eligible protection. A normal restore checks ancestry. If a gap prevents this, use [salvage](SALVAGE.md) to examine independently attested versions. For an optional position budget use `restore_with_search(version, output, Some(100), callback)`. A callback can cancel on `IntegrityEvent::Searching`. Check `searched_positions` and `search_incomplete`. An interrupted search cannot establish permanent loss.
+
 ## Diagnose and restore
 
 A local media read failure (including EIO), a truncated object and a failed integrity check can all trigger reconstruction. The reader tries intact recovery copies and verifies each reconstructed object before use. An access denial or a transport outage interrupts a direct restore. Resolve the cause and retry. A complete integrity scan also reports unreadable replicas when the original data remains usable.
@@ -115,6 +146,8 @@ A local media read failure (including EIO), a truncated object and a failed inte
 A historical restore may use parity created later when the adapter advertises it through `last_protection`. The signed catalog must contain the exact digest of the requested journal position. Recovery to an older position never publishes a newer directory or later versions. Inspect the destination coverage and generate fresh parity there when necessary.
 
 `check_integrity(None)` inspects the active catalog, bootstrap copies, original protected data and metadata, and the parity itself. It also checks the logical history with a fresh view. An intact file can coexist with degraded parity. Inspect `healthy()`, `incidents` and `protected_through` separately. No coverage pin means the operation did not establish coverage. This can be normal for a direct, healthy file restore.
+
+Use `scope_clean()` for the completed scope. `healthy()` requires a completed repository check with no reported incident or outstanding gap. A successfully reconstructed file can have a clean final digest while its source needs repair.
 
 `check_file(version, callback)` checks a single version without writing its plaintext. Use a known version for a targeted restore when an unrelated entry in the same backup cannot be read. Restoring by stream name requires resolving that snapshot's entries.
 
@@ -140,10 +173,26 @@ Use `restore_with_report` for a version to a writer, `restore_stream_with_report
 
 Ordinary owner restores also recover automatically. A scoped `Reader` keeps only its existing grants. The private repair catalog requires an owner-wide view. Ask the owner to recover a damaged repository without handing a reader the owner key.
 
+## Configure the writer cache
+
+An open writer defaults to a 64 MiB limit on the object index. To change it, call `writer.configure_protection_cache(8 << 20, None)?`. Pass zero with `None` to disable caching. At saturation the writer discards the incomplete index and scans the repository. It creates no temporary cache files.
+
+To opt into persistence, pass `Some(private_directory)` for an existing private directory outside the repository. It holds encrypted descriptor pages bound to the repository, location and page identity. A fresh writer can rebuild the index from these pages after checking the signed directory and its tail. Delete the cache independently when no writer is using it. Missing, stale or corrupt entries fall back to repository reads.
+
+Use `protection_cache_stats()` for index allocation, saturation and cumulative counters for historical pages on the stable-rate append path. Cache hits do not verify older media. A missing historical page can go undetected until an inspection. See [the precise cost model](ALGORITHMS.md#incremental-protection).
+
 ## Repair a separate copy
 
 Use `recover_with_options` with an empty target, the same owner view key and the trusted journal pin. Choose `FullHistory` to require every historical checkpoint. Recovery prefers a healthy authorized source, then tries parity. It validates reconstructed objects against independent expected digests. The report separates `incidents`, `protected_through`, `unavailable_views` and the destination verification `receipt`.
 
 The damaged source remains unchanged. If opening required reconstructing the journal, recover to a fresh destination before writing. Run `verify_all` on an actual copy to obtain a strict source receipt. It never uses the automatic repair view. Run `check_integrity` there as well to test redundancy.
 
-`copy_since_with_protection` returns both the copied journal pin and the confirmed parity pin. Repeat it after a rate increase or a resumed finalization even when the journal has not advanced. An incremental transfer can inherit a previously accepted catalog suffix and skip unchanged packs. Full checks remain necessary to detect later damage on the destination. A complete copy does not require the publisher's retry token. Keep a trusted pin outside the repository when freshness matters. A fully hidden suffix cannot always be detected by discovery.
+`copy_since_with_protection` returns both the copied journal pin and the confirmed parity pin. Repeat it after a rate increase or a resumed finalization even when the journal has not advanced. An incremental transfer can inherit a previously accepted catalog suffix and skip unchanged packs. Full checks remain necessary to detect later damage on the destination. A complete copy does not require the publisher's retry token. A fully hidden suffix cannot always be detected by discovery.
+
+<!-- end of offline chapter -->
+
+## Deployment references
+
+Check the actual deployment. A [ZFS scrub](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) can repair damaged blocks with healthy redundancy. [Btrfs scrub](https://btrfs.readthedocs.io/en/latest/Scrub.html) also needs a valid replica to repair a damaged block. In particular, Btrfs files with `NOCOW` can lack data checksums. A single device may detect errors it cannot repair.
+
+See [measured examples](QUALIFICATION-v3.md#parity-measurements) including a tiny repository where the catalog dominates.

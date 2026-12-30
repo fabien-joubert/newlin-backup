@@ -90,6 +90,7 @@ pre code { color: inherit; padding: 0; background: transparent; font-size: .825r
 table { border-collapse: collapse; width: 100%; font-size: .93rem; line-height: 1.55 }
 th, td { padding: .85rem .82rem; text-align: left; vertical-align: top; min-width: 6rem }
 th { background: #edf1ed; font-size: .7rem }
+.numeric { text-align: right; font-variant-numeric: tabular-nums }
 td { border-top: 1px solid var(--rule) }
 td:first-child { font-weight: 550; color: var(--ink) }
 aside { padding: 3.3rem 0 1rem; font-size: .82rem }

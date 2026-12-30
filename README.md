@@ -8,7 +8,7 @@ A Rust library for encrypted, self-contained backups. Use a private local direct
 
 ## Offline V3 manual
 
-Start with [Restore a backup](RESTORE.md). See [architecture and bitwise restoration](ARCHITECTURE.md), [format 3](FORMAT.md), [implementing a reader](READER.md), [reference vectors](VECTORS.md), [algorithms and complexity](ALGORITHMS.md), [threat scenarios](GUARANTEES.md#threat-scenarios) and the [compatibility policy](COMPATIBILITY.md).
+Start with [Restore a backup](RESTORE.md). If journal or catalog damage blocks normal access, [inventory and salvage individual files](SALVAGE.md). Use [protection and inspection](PARITY.md#read-the-receipt) to interpret receipts and measure the remaining tolerance of a group. See [architecture and bitwise restoration](ARCHITECTURE.md), [format 3](FORMAT.md), [implementing a reader](READER.md), [reference vectors](VECTORS.md), [algorithms and complexity](ALGORITHMS.md), [threat scenarios](GUARANTEES.md#threat-scenarios) and the [compatibility policy](COMPATIBILITY.md).
 
 The manual uses the same Markdown as this repository. Download the `steady-backup-v3` artifact from a successful CI run, extract it and open `index.html`. The archive includes the text chapters, license and public test objects. No server, scripts or network connection are needed to read it. Never use the example credentials for real data.
 

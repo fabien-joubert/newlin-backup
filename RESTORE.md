@@ -8,6 +8,7 @@ On a fresh machine, start with the repository objects and the original owner pas
 | --- | --- |
 | An intact copy and the owner's secret | [Open read-only](#open-read-only) and select a backup |
 | Missing or damaged objects | [Check recovery coverage](#if-objects-are-damaged) before retiring any copy |
+| A broken journal, damaged catalog or missing delivery | [Inventory and salvage individual versions](SALVAGE.md) |
 | A reader secret and authenticated repository identity | [Open a restricted grant](READER.md#read-a-restricted-grant) |
 | The objects and credentials, but no original program | [Implement a reader](READER.md) and check it against the [reference vectors](VECTORS.md) |
 
@@ -43,7 +44,9 @@ A successful full restore verifies the bytes captured for the selected version. 
 
 ## If objects are damaged
 
-Owner reads can reconstruct covered objects in memory. An operation can return the exact original bytes and report damaged storage at the same time. Inspect the incidents even after a successful restore.
+Owner reads can reconstruct covered objects in memory. An operation can return the exact original bytes and report damaged storage at the same time. Inspect the incidents even after a successful restore. The reader automatically tries [historical protection](PARITY.md#search-older-protection) when current protection cannot supply the bytes.
+
+If strict discovery fails, start a [read-only inventory](SALVAGE.md#build-the-inventory). You can do this with a global or restricted key. The following steps apply when the repository opens normally.
 
 1. Preserve every available copy. Use `check()` to diagnose the source and inspect protection coverage. A failed or interrupted diagnostic is incomplete.
 2. If sufficient data survives, call `repair(empty_store)` to build a separate copy. A scoped reader needs the owner's help. If the owner key or required bootstrap information is lost, parity alone cannot unlock the repository.

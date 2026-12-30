@@ -11,15 +11,22 @@ use std::{
     sync::Mutex,
 };
 
+mod cache;
 mod catalog;
+pub(crate) use cache::Cache;
+pub use cache::ProtectionCacheStats;
 mod codec;
 mod generate;
+mod inspect;
+pub use inspect::{GroupMargin, ProtectionCoverage};
 mod read;
 mod repair;
+mod search;
+pub(crate) use catalog::signed_hint;
 use catalog::*;
 pub(crate) use catalog::{bootstrap, last_hint, root_sequence};
 use codec::*;
-pub(crate) use read::{genesis_bytes, open_root};
+pub(crate) use read::{genesis_bytes, open_root, salvage_read};
 pub(crate) use repair::Rescue;
 
 #[doc = include_str!("../../PARITY.md")]
@@ -142,6 +149,8 @@ impl ProtectionCost {
 pub struct ProtectionReceipt {
     pub request: ProtectionRequest,
     pub cost: ProtectionCost,
+    /// Prefix reused without a physical inspection. New objects are read back.
+    pub inherited: Option<Snapshot>,
 }
 /// Downcast the inner error of an io::Error to recover the committed pin.
 #[derive(Debug)]
@@ -200,6 +209,7 @@ pub struct Incident {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckScope {
+    Groups,
     File,
     Tree,
     Repository,
@@ -216,12 +226,25 @@ pub enum ProtectionStatus {
     RepairRequired,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoverySource {
+    pub object: String,
+    pub directory: Snapshot,
+    pub level: Parity,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrityReport {
     pub scope: CheckScope,
     pub snapshot: Snapshot,
     pub protected_through: Option<Snapshot>,
     pub incidents: Vec<Incident>,
     pub checked_groups: usize,
+    /// Only groups fully examined during this call, even on interruption.
+    pub margins: Vec<GroupMargin>,
+    pub inspection: Option<(Id, std::time::SystemTime)>,
+    pub gaps: Vec<ProtectionCoverage>,
+    pub recoveries: Vec<RecoverySource>,
+    pub searched_positions: u64,
+    pub search_incomplete: bool,
     pub configured: Option<Parity>,
     pub active: Option<Parity>,
     pub protection: ProtectionStatus,
@@ -230,7 +253,12 @@ pub struct IntegrityReport {
 impl IntegrityReport {
     /// A successful reconstruction never makes the original source healthy.
     pub fn healthy(&self) -> bool {
+        self.scope == CheckScope::Repository && self.scope_clean()
+    }
+    /// True only for the selected scope. A file check cannot certify the repository.
+    pub fn scope_clean(&self) -> bool {
         self.complete
+            && self.gaps.is_empty()
             && self.incidents.is_empty()
             && !matches!(
                 self.protection,
@@ -246,6 +274,12 @@ impl IntegrityReport {
             protected_through: None,
             incidents: vec![],
             checked_groups: 0,
+            margins: vec![],
+            inspection: None,
+            gaps: vec![],
+            recoveries: vec![],
+            searched_positions: 0,
+            search_incomplete: false,
             configured: None,
             active: None,
             protection: ProtectionStatus::Unchecked,
@@ -291,6 +325,9 @@ pub enum IntegrityEvent {
     },
     Incident(Incident),
     GroupChecked(usize),
+    Searching {
+        sequence: u64,
+    },
     Verification {
         phase: VerificationPhase,
         publications: u64,
@@ -307,10 +344,12 @@ pub type IntegrityCallback<'a> =
 struct Observer<'a> {
     report: IntegrityReport,
     callback: IntegrityCallback<'a>,
+    budget: Option<u64>,
 }
 impl<'a> Observer<'a> {
     fn new(head: Snapshot, scope: CheckScope, callback: IntegrityCallback<'a>) -> Self {
         Self {
+            budget: None,
             report: IntegrityReport::new(head, scope),
             callback,
         }

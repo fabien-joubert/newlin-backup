@@ -2,6 +2,19 @@
 
 A V3 repository is a collection of immutable objects. Publication order comes from a signed journal. A user snapshot selects an ordered set of file or stream versions. A new journal entry can also change permissions or indexes without creating a user snapshot.
 
+## Recover every verifiable file
+
+The architectural goal is to recover every accessible, authorized file version whose complete contents can still be authenticated. Damage to one manifest, catalog row or journal link should have the smallest possible effect on unrelated files. Keep the source immutable throughout diagnosis and recovery.
+
+| Operation | Evidence required | Result |
+| --- | --- | --- |
+| Ordinary restore | A trusted view, an exact version and all its authenticated references | Verified bytes in the selected view |
+| [Historical recovery](PARITY.md#search-older-protection) | A signed protection directory on the selected history and a matching object | Reconstructed bytes without moving the selected position |
+| [Salvage](SALVAGE.md) | An independently verified publication or grant, the exact capability and all content checks | A separate file per selected version, with journal gaps recorded |
+| Resume publication | The normal writer checks and exclusive authority | A new signed decision. Salvage results confer no authority |
+
+A normal reader can use an older directory to reconstruct a shared block while preserving the metadata of the requested version. A salvage reader can verify a disconnected publication and its supporting protection separately. Neither can prove that a provider disclosed the latest backup.
+
 ## From input to publication
 
 ```text
@@ -42,6 +55,8 @@ The directory contains five tables. Versions resolve handles to manifests. Block
 Publish dependencies first, then exclusively create the next root. The prior published state remains usable after an interrupted preparation. Reopen after an uncertain result. An operation ID saved before a retryable request lets the publisher distinguish a retry with identical input from a new request. An ordinary new backup expresses new intent.
 
 A protection failure after commit leaves a real snapshot. With a returned retry request, `resume_protection` can finish that step without reading the original input. Never infer coverage from the configured percentage alone. A grant likewise has two separate outcomes, the signed decision and delivery to a mailbox.
+
+A receipt identifies what was published. A [physical inspection](PARITY.md#inspect-physical-protection) measures the remaining tolerance of the groups actually read. Reusing an old descriptor or an authenticated writer cache cannot establish the continued presence of the referenced object.
 
 ## Bitwise restoration
 

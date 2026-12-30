@@ -85,23 +85,7 @@ pub(crate) fn open_root(
         observer.resolve(&name, Resolution::Replica)?;
         bytes
     } else {
-        let catalog = if let Some(head) = pin {
-            Catalog::for_restore(store, owner, head)?
-        } else {
-            let mut found = None;
-            for seq in (sequence..=last).rev() {
-                if let Some(dir) = Directory::at(store, owner, seq)? {
-                    found = Some(Catalog::load(store, owner, dir)?);
-                    break;
-                }
-            }
-            found
-        }
-        .ok_or_else(|| invalid("no protection for missing journal entry"))?;
-        let (g, o) = catalog
-            .member(&name)
-            .ok_or_else(|| invalid("missing journal descriptor"))?;
-        reconstruct(&[store], g, o, &mut observer)?
+        search::journal(store, owner, sequence, last, pin, &mut observer)?
     };
     incidents.extend(observer.report.incidents);
     read(&replacement)
@@ -172,7 +156,7 @@ pub(crate) struct Healing<'a, 'b> {
     owner: &'a ViewKey,
     head: Snapshot,
     checked: Option<&'a Catalog>,
-    lazy: std::sync::OnceLock<Option<Directory>>,
+    salvage: Option<u64>,
     observer: Mutex<&'a mut Observer<'b>>,
     pack: Mutex<Option<(String, Vec<u8>)>>,
 }
@@ -183,64 +167,63 @@ impl Healing<'_, '_> {
             .lock()
             .map_err(|_| invalid("observer poisoned"))?;
         if damage_kind(&error).is_none() {
+            observer.report.search_incomplete = true;
             observer.damage(name, Damage::Unreadable)?;
             return Err(error);
         }
-        let loaded;
-        let member = if let Some(c) = self.checked {
-            c.member(name)
-        } else {
-            if self.lazy.get().is_none() {
-                let found = match Directory::for_read(self.store, self.owner, self.head) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        observer.damage(
-                            "q",
-                            if e.kind() == io::ErrorKind::InvalidData {
-                                Damage::Corrupt
-                            } else {
-                                Damage::Unreadable
-                            },
-                        )?;
-                        return Err(e);
-                    }
-                };
-                observer.report.protected_through = found.as_ref().map(|c| {
-                    if c.head.sequence > self.head.sequence {
-                        self.head
-                    } else {
-                        c.head
-                    }
-                });
-                let _ = self.lazy.set(found);
-            }
-            loaded = match self.lazy.get().and_then(Option::as_ref) {
-                Some(dir) => dir
-                    .group_for(self.store, self.owner, name)
-                    .inspect_err(|_| {
-                        let _ = observer.damage("k", Damage::Unreadable);
-                    })?,
-                None => None,
-            };
-            loaded
-                .as_ref()
-                .and_then(|g| g.objects().find(|o| o.name == name).map(|o| (g, o)))
+        let Some(c) = self.checked else {
+            observer.damage(name, damage_kind(&error).unwrap_or(Damage::Unreadable))?;
+            return search::object(
+                self.store,
+                self.owner,
+                self.head,
+                self.salvage,
+                name,
+                &mut observer,
+            )
+            .inspect_err(|_| {
+                observer.report.search_incomplete = true;
+                if let Some(item) = observer
+                    .report
+                    .incidents
+                    .iter_mut()
+                    .find(|i| i.object == name && i.resolution == Resolution::Unrecoverable)
+                {
+                    item.resolution = Resolution::Pending;
+                }
+            })?
+            .ok_or(error);
         };
-        let Some((group, object)) = member else {
+        let Some((group, object)) = c.member(name) else {
             observer.damage(name, damage_kind(&error).unwrap_or(Damage::Unreadable))?;
             return Err(error);
         };
         if let Some(raw) = available(&[self.store], object, &mut observer)? {
-            // A faulty range response can coexist with a healthy whole
-            // object. Notify the caller even when no parity was needed.
-            if self.checked.is_none() {
-                observer.damage(name, Damage::Corrupt)?;
-                observer.resolve(name, Resolution::Reread)?;
-            }
             return Ok(raw);
         }
         reconstruct(&[self.store], group, object, &mut observer)
     }
+}
+pub(crate) fn salvage_read<T>(
+    store: &dyn ReadStore,
+    owner: &ViewKey,
+    head: Snapshot,
+    last: u64,
+    sources: &mut Vec<RecoverySource>,
+    read: impl FnOnce(&Healing<'_, '_>) -> Result<T>,
+) -> Result<T> {
+    let mut observer = Observer::new(head, CheckScope::File, None);
+    let result = read(&Healing {
+        store,
+        owner,
+        head,
+        checked: None,
+        salvage: Some(last),
+        observer: Mutex::new(&mut observer),
+        pack: Mutex::default(),
+    });
+    sources.extend(observer.report.recoveries);
+    result
 }
 impl ReadStore for Healing<'_, '_> {
     fn local_root(&self) -> Option<&Path> {
@@ -322,7 +305,7 @@ impl<S: ReadStore> Repository<S> {
                 checked: catalog,
                 owner: &self.owner,
                 head: self.head,
-                lazy: Default::default(),
+                salvage: None,
                 observer: Mutex::new(observer),
                 pack: Mutex::default(),
             },
@@ -339,7 +322,18 @@ impl<S: ReadStore> Repository<S> {
         callback: IntegrityCallback<'_>,
         restore: impl FnOnce(&Repository<Healing<'_, '_>>) -> Result<T>,
     ) -> IntegrityResult<T> {
+        self.with_search_budget(scope, None, callback, restore)
+    }
+
+    fn with_search_budget<T>(
+        &self,
+        scope: CheckScope,
+        budget: Option<u64>,
+        callback: IntegrityCallback<'_>,
+        restore: impl FnOnce(&Repository<Healing<'_, '_>>) -> Result<T>,
+    ) -> IntegrityResult<T> {
         let mut observer = Observer::new(self.head, scope, callback);
+        observer.budget = budget;
         let result = (|| {
             for i in &self.opening {
                 observer.damage(&i.object, i.damage)?;
@@ -377,6 +371,19 @@ impl<S: ReadStore> Repository<S> {
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<FileInfo> {
         self.with_recovery(CheckScope::File, callback, |repo| {
+            repo.restore_raw(version, out, Parallelism::default())
+        })
+    }
+    /// Optional total position budget across this file. None searches exhaustively.
+    /// Returning an error from a Searching event also stops the search.
+    pub fn restore_with_search(
+        &self,
+        version: Id,
+        out: impl Write,
+        positions: Option<u64>,
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<FileInfo> {
+        self.with_search_budget(CheckScope::File, positions, callback, |repo| {
             repo.restore_raw(version, out, Parallelism::default())
         })
     }
@@ -440,6 +447,8 @@ impl<S: ReadStore> Repository<S> {
     ) -> std::result::Result<IntegrityReport, IntegrityError> {
         let mut observer = Observer::new(self.head, CheckScope::Repository, callback);
         let result = (|| {
+            observer.report.inspection =
+                Some((self.store.location()?, std::time::SystemTime::now()));
             let catalog = Catalog::find(&self.store, &self.owner, self.head).inspect_err(|e| {
                 let _ = observer.damage(
                     "q",
@@ -455,16 +464,8 @@ impl<S: ReadStore> Repository<S> {
                 observer.report.active = Some(c.dir.level);
                 c.check_copies(&self.store, &self.owner, &mut observer)?;
                 let mut failed = false;
-                for g in &c.groups {
-                    let mut missing = Vec::new();
-                    for o in g.objects() {
-                        if available(&[&self.store], o, &mut observer)?.is_none() {
-                            missing.push(o);
-                        }
-                    }
-                    for o in g.check_shards() {
-                        available(&[&self.store], &o, &mut observer)?;
-                    }
+                for (index, g) in c.groups.iter().enumerate() {
+                    let missing = inspect::group(&self.store, g, index, &mut observer)?;
                     for o in missing {
                         match reconstruct(&[&self.store], g, o, &mut observer) {
                             Ok(_) => {}
@@ -472,8 +473,6 @@ impl<S: ReadStore> Repository<S> {
                             Err(e) => return Err(e),
                         }
                     }
-                    observer.report.checked_groups += 1;
-                    observer.send(IntegrityEvent::GroupChecked(observer.report.checked_groups))?;
                 }
                 if failed {
                     return Err(invalid("unrecoverable protected objects"));
@@ -496,10 +495,15 @@ impl<S: ReadStore> Repository<S> {
             })?;
             let covered = catalog.as_ref().map_or(0, |c| c.dir.head.sequence);
             let configured = view.policy_raw()?;
-            let gap = covered < self.head.sequence
-                && view.snapshots_raw()?.iter().any(|info| {
-                    info.id.sequence() > covered && info.requested_parity != Parity::Off
-                });
+            let snapshots = view.snapshots_raw()?;
+            if snapshots.iter().any(|b| {
+                b.requested_parity != Parity::Off
+                    && (b.id.sequence() > covered
+                        || Some(b.requested_parity) > catalog.as_ref().map(|c| c.dir.level))
+            }) {
+                observer.report.gaps = view.coverage(&self.store, snapshots, true)?;
+            }
+            let gap = !observer.report.gaps.is_empty();
             observer.report.configured = Some(configured);
             observer.report.protection = if gap
                 || (configured != Parity::Off

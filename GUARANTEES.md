@@ -11,7 +11,11 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | Storage operator reads the objects | File data, paths and private index values require the appropriate keys | Sizes, names of storage objects, history length, reuse, timing and access patterns can leak information |
 | A range is altered or truncated | The expected extent, digest and authenticated decryption must all pass | Recovery requires enough surviving authenticated information |
 | One shared block is lost | Every referencing version checks it when read | Deduplication can concentrate loss across many logical files |
-| A middle publication disappears | A gap or broken predecessor link requires reconstruction or failure | Withholding the entire suffix can leave a valid older view |
+| A middle publication disappears | Normal discovery requires a continuous chain. Salvage checks later signed versions independently | A verified file cannot certify chronology, freshness or snapshot completeness |
+| Every copy of a recent parity page disappears | Earlier signed directories can still cover shared objects | A new object may have no earlier protection |
+| An inherited check disappears | A physical inspection detects the loss and counts the remaining valid checks | A new backup receipt can coexist with zero remaining margin |
+| A cache is lost, corrupted or copied | An intact repository can rebuild the index. Cached pages must authenticate for this location and page ID | Old media damage can remain hidden until reread. File count, sizes and access patterns can leak locally |
+| One mailbox delivery disappears | Salvage can validate later deliveries separately against their signed decisions | Missing or unauthorized capabilities cannot be inferred from common content |
 | Ransomware deletes all copies | Missing data can prevent opening or verification | Parity in the same namespace can disappear with the originals |
 | A process stops during backup | The signed root separates a committed snapshot from abandoned writes | A lost acknowledgement can hide a successful commit. Parity may still be pending |
 | Two writable copies diverge | Each branch may have a valid signed chain | No global ordering, conflict resolution or automatic merge exists |
@@ -61,9 +65,11 @@ Loss tolerance is per group of stored bytes. Losing a parity position consumes o
 
 Owner restores can recover in memory without modifying their source. A writer opened through journal recovery must recover to a new store before publishing. Scoped grants contain no owner-wide parity catalog key. Ordinary read sessions, virtual file operations and strict verification do not silently substitute repaired content. A full integrity report can describe successfully reconstructed data while still marking the source unhealthy. A failed or cancelled check gives an incomplete report. A successful diagnostic is distinct from a strict verification receipt.
 
-Catalog descriptions and the map of covered objects occupy memory proportional to the protected physical object count. A targeted restore and an incremental backup at the same or a lower rate decode one descriptor page at a time, retaining page addresses for cycle detection. New inventory is proportional to the change. Full diagnostics, recovery, rate increases and some retries still materialize the corresponding groups. A group can require four full 16 MiB check buffers plus input, readback and codec buffers. Recovery validates the contributing objects, then rereads the required inputs in order to keep only one reconstructed unit and bounded input buffers. S3 request count and latency can therefore be significant. There is no background repair or storage reclamation.
+Full inspection retains catalog descriptions and a map of covered objects. A targeted restore follows page addresses and tracks visited pages. The [writer index](PARITY.md#configure-the-writer-cache) has a separate allocation limit. A full traversal still uses working memory for cycle detection and the inventory of new objects. See [incremental protection costs](ALGORITHMS.md#incremental-protection).
 
 ## Recovery modes
+
+[File salvage](SALVAGE.md) and repository recovery have different acceptance rules. Salvage checks a signed reference and all bytes of each selected version. It allows unrelated gaps and records provenance. A partial inventory cannot make a repository writable or justify discarding a source. Separate outputs by version ID even if two branches reuse a name or ordinal.
 
 `recover_to` remains strict. Like `recover_with_options`, it starts with an empty destination. All modes require the signed chain to genesis, every journal delta, the pinned search indexes, the recorded packs and the information needed to reconstruct deliveries. Conflicting destination bytes and invalid authenticated structures abort recovery. The final verification reads the reconstructed copy independently.
 

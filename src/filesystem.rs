@@ -144,7 +144,7 @@ fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, '_, S>
     Ok(())
 }
 
-fn make_dir(path: &Path) -> Result<()> {
+pub(crate) fn make_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

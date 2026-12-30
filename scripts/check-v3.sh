@@ -3,35 +3,67 @@
 # also appends a snapshot, so give it a private disposable copy.
 set -eu
 cd "$(dirname "$0")/.."
-base=ca5246c76d0ba52f13f8c73ee9067db9c251460f # v0.6.0
-if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-    echo "Missing v0.6.0 history. Fetch the v0.6.0 tag before running this check." >&2
-    exit 1
-fi
 work=$(mktemp -d)
 work=$(cd "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/base"
-git archive --output="$work/base.tar" "$base"
-tar -xf "$work/base.tar" -C "$work/base"
-run() (
-    # Keep the reference binary isolated even with a shared Cargo target.
-    if [ "$1" = "$work/base" ]; then
-        export CARGO_TARGET_DIR="$work/base/target"
+# Append the exact commit of every supported release to this list.
+releases="ca5246c76d0ba52f13f8c73ee9067db9c251460f" # v0.6.0
+for base in $releases; do
+    echo "Checking V3 release $base against $(git rev-parse HEAD)"
+    if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        echo "Missing $base. Fetch the full release history before running this check." >&2
+        exit 1
     fi
-    cd "$1"
-    cargo run --locked --release --example roundtrip -- "$2" "$3"
-)
-for direction in older-writes newer-writes; do
-    echo "V3: $direction"
-    if [ "$direction" = older-writes ]; then
-        from="$work/base"
-        to=.
-    else
-        from=.
-        to="$work/base"
-    fi
-    run "$from" write "$work/$direction"
-    run "$to" read "$work/$direction"
-    run "$to" reader "$work/$direction"
+    root="$work/$base"
+    mkdir -p "$root/base"
+    git archive --output="$root/base.tar" "$base"
+    tar -xf "$root/base.tar" -C "$root/base"
+    cp examples/alternate.rs "$root/base/examples/"
+    run() (
+        # Keep the reference binary isolated even with a shared Cargo target.
+        if [ "$1" = "$root/base" ]; then
+            export CARGO_TARGET_DIR="$root/base/target"
+        fi
+        cd "$1"
+        shift
+        example=$1
+        shift
+        cargo run --locked --quiet --release --example "$example" -- "$@"
+    )
+    for direction in older-writes newer-writes; do
+        echo "V3: $direction"
+        if [ "$direction" = older-writes ]; then
+            from="$root/base"
+            to=.
+        else
+            from=.
+            to="$root/base"
+        fi
+        run "$from" roundtrip write "$root/$direction"
+        run "$to" roundtrip read "$root/$direction"
+        run "$to" roundtrip reader "$root/$direction"
+        for secret in key password; do
+            for step in 0 1 2 3 4 5; do
+                case "$step" in
+                    0|2|4) side=$from ;;
+                    *) side=$to ;;
+                esac
+                echo "$base $direction $secret step=$step writer/reader=$side"
+                run "$side" alternate "$root/$direction-$secret" "$step" "$secret"
+            done
+        done
+    done
+done
+
+# Exercise the read-only examples and the new sources in the distributable crate.
+cargo build --locked --release --lib
+release_dir="${CARGO_TARGET_DIR:-target}/release"
+rustdoc --edition 2024 --test SALVAGE.md -L "dependency=$release_dir/deps" \
+    --extern "steady_backup=$release_dir/libsteady_backup.rlib"
+cargo package --locked --list --allow-dirty > "$work/package-files"
+for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs; do
+    grep -Fx "$source" "$work/package-files" >/dev/null || {
+        echo "Missing from package: $source" >&2
+        exit 1
+    }
 done

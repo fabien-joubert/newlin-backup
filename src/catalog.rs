@@ -70,7 +70,7 @@ impl SnapshotInfo {
             )),
         )
     }
-    fn parse(key: Id, value: &[u8], head: u64) -> Result<Self> {
+    pub(crate) fn parse(key: Id, value: &[u8], head: u64) -> Result<Self> {
         let [id, kind, created, entries] = decode(value, 43)?;
         let id = SnapshotId(array(id)?);
         if id.sequence() < 2 || id.sequence() > head || key != row(0, id.sequence()) {
@@ -313,7 +313,7 @@ impl<S: ReadStore> Repository<S> {
     pub fn latest(&self) -> Result<Option<SnapshotInfo>> {
         self.read_recovering(|repo| repo.latest_raw())
     }
-    fn latest_raw(&self) -> Result<Option<SnapshotInfo>> {
+    pub(crate) fn latest_raw(&self) -> Result<Option<SnapshotInfo>> {
         let mut latest = None;
         self.headers(|info| latest = Some(info))?;
         Ok(latest)

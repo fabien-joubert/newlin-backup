@@ -91,7 +91,8 @@ fn cancellable_backup_has_unambiguous_outcomes_and_can_resume_after_restart() ->
     let (_, report) = repo
         .restore_reported((id, "one"), &mut bytes, None)
         .unwrap();
-    assert!(report.healthy());
+    assert!(report.scope_clean());
+    assert!(!report.healthy());
     assert_eq!(bytes, b"first");
     assert_eq!(repo.snapshots()?.len(), 1);
     assert!(repo.check().unwrap().healthy());

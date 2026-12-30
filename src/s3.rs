@@ -443,6 +443,22 @@ impl ReadStore for S3 {
         })?;
         Ok(last)
     }
+    fn salvage_candidates(&self) -> Result<Box<dyn Iterator<Item = u64>>> {
+        let mut positions = std::collections::BTreeSet::new();
+        for prefix in ["c", "q"] {
+            self.pages(prefix, 1_000_000, |page| {
+                for name in &page.names {
+                    if let Ok(n) =
+                        repository::sequence(name).or_else(|_| parity::root_sequence(name))
+                    {
+                        positions.insert(n);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(Box::new(positions.into_iter().rev()))
+    }
     fn last_publication(&self) -> Result<u64> {
         let mut last = 0u64;
         self.pages("c", 1_000_000, |page| {

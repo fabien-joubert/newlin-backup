@@ -107,7 +107,7 @@ fn checked_delivery<'a>(
     rid: Id,
     n: u64,
     bytes: &'a [u8],
-) -> Result<[&'a [u8]; 3]> {
+) -> Result<([&'a [u8]; 3], Snapshot)> {
     let [aad, ct, cipher] = decode(bytes, 23)?;
     let [repo, id, ordinal, seq] = decode(aad, 22)?;
     if repo != repository || id != rid || ordinal != n.to_be_bytes() {
@@ -119,7 +119,7 @@ fn checked_delivery<'a>(
     if signed_root(head, &root)?.decision != hash(bytes, None)? {
         return Err(invalid("uncommitted grant"));
     }
-    Ok([aad, ct, cipher])
+    Ok(([aad, ct, cipher], head))
 }
 
 impl<S: WriteStore> RepositoryWriter<S> {
@@ -317,14 +317,21 @@ impl<S: ReadStore> Reader<S> {
         if crate::repository::probe(&store)? != Some(key.repo) {
             return Err(invalid("foreign repository"));
         }
+        Self::for_salvage(store, key)
+    }
+    pub(crate) fn for_salvage(store: S, key: ReaderKey) -> Result<Self> {
         let rid = key.recipient()?.identity()?;
         Ok(Self { store, key, rid })
     }
     pub(crate) fn envelope(&self, n: u64) -> Result<Option<Plain>> {
+        Ok(self.signed_envelope(n)?.map(|(caps, _)| caps))
+    }
+    pub(crate) fn signed_envelope(&self, n: u64) -> Result<Option<(Plain, Snapshot)>> {
         let Some(bytes) = self.store.get(&name(&self.rid, n)?)? else {
             return Ok(None);
         };
-        let [aad, ct, cipher] = checked_delivery(&self.store, self.key.repo, self.rid, n, &bytes)?;
+        let ([aad, ct, cipher], head) =
+            checked_delivery(&self.store, self.key.repo, self.rid, n, &bytes)?;
         let ct = kem::Ciphertext::from_bytes(ct).map_err(failure)?;
         let secret = kem::decapsulate(&ct, &self.key.kem()?.secret_key).map_err(failure)?;
         let capabilities = open(
@@ -338,7 +345,7 @@ impl<S: ReadStore> Reader<S> {
         {
             return Err(invalid("invalid grant length"));
         }
-        Ok(Some(capabilities))
+        Ok(Some((capabilities, head)))
     }
     /// Check the authenticated prefix promised by an independently saved ordinal.
     /// No listing can prove the absence of a withheld suffix.

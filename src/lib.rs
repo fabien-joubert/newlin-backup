@@ -39,6 +39,12 @@ pub trait ReadStore: Send + Sync {
             "store cannot enumerate publications",
         ))
     }
+    /// Descending hints for read-only salvage. Native stores also enumerate
+    /// sparse histories. The caller must authenticate every candidate.
+    fn salvage_candidates(&self) -> Result<Box<dyn Iterator<Item = u64>>> {
+        let last = self.last_publication()?.max(self.last_protection()?);
+        Ok(Box::new((1..=last).rev()))
+    }
     /// Optional discovery hint for a protected tail with missing publications.
     /// Exact pins do not require enumeration of protection records.
     fn last_protection(&self) -> Result<u64> {
@@ -105,12 +111,15 @@ pub use recovery::{
     RecoveryMode, RecoveryPermit, RecoveryReport, recover_resumable, recover_to,
     recover_with_options,
 };
+mod salvage;
+pub use salvage::{Extraction, Salvage, SalvageEntry, SalvageIssue};
 mod parity;
 mod repository;
 pub use parity::{
-    CheckScope, Damage, Incident, IntegrityCallback, IntegrityError, IntegrityEvent,
-    IntegrityReport, IntegrityResult, ObjectKind, Parity, Phase, ProtectionCost, ProtectionError,
-    ProtectionReceipt, ProtectionRequest, ProtectionStatus, Resolution,
+    CheckScope, Damage, GroupMargin, Incident, IntegrityCallback, IntegrityError, IntegrityEvent,
+    IntegrityReport, IntegrityResult, ObjectKind, Parity, Phase, ProtectionCacheStats,
+    ProtectionCost, ProtectionCoverage, ProtectionError, ProtectionReceipt, ProtectionRequest,
+    ProtectionStatus, RecoverySource, Resolution,
 };
 pub use repository::{Repository, RepositoryWriter};
 mod disk;

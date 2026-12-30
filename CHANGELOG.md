@@ -2,6 +2,14 @@
 
 Headings name package versions. The release workflow takes the matching section directly from the tested source package.
 
+## Unreleased
+
+- Recover a requested V3 version through older signed protection when recent catalog pages fail. Report its provenance and keep the original position.
+- Inventory surviving versions and export selected files to a private directory with `Salvage`. Honor each recipient's original decisions across mailbox gaps.
+- Distinguish publication, signed coverage and physical tolerance. Use `scope_clean()` for a targeted read. `healthy()` now requires repository scope.
+- Limit the writer's incremental protection index in memory. An encrypted page cache on disk is optional.
+- Test alternating writers since 0.6.0 and ship the offline recovery and reader manual. The V3 wire format is unchanged.
+
 ## 0.6.0
 
 This experimental build includes the changes since 0.2.0.

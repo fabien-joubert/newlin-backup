@@ -31,6 +31,7 @@ const OMIT_SIZES: usize = 11;
 const OVERLAP: usize = 12;
 const PARITY_FULL: usize = 13;
 const STORED_WITH_ERROR: usize = 14;
+const LOST_MIDDLE: usize = 15;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -88,7 +89,10 @@ impl Server {
                         .map(|k: &String| k.strip_prefix("/bucket/").unwrap())
                         .filter(|s| !commits || s.starts_with("lab/data/c"))
                         .filter(|s| !protections || s.starts_with("lab/data/q"))
-                        .filter(|s| scenario != HIDE_SECOND || !s.ends_with("c0000000000000002"))
+                        .filter(|s| {
+                            !matches!(scenario, HIDE_SECOND | LOST_MIDDLE)
+                                || !s.ends_with("c0000000000000002")
+                        })
                         .filter(|s| scenario != LOST_TIP || !s.ends_with("c0000000000000003"))
                         .collect();
                     let start = if scenario == OVERLAP {
@@ -171,6 +175,7 @@ impl Server {
                             } else if (scenario == LOST_PACK
                                 && path.starts_with("/bucket/lab/data/p"))
                                 || (scenario == LOST_TIP && path.ends_with("c0000000000000003"))
+                                || (scenario == LOST_MIDDLE && path.ends_with("c0000000000000002"))
                             {
                                 status = 404;
                             } else if scenario == UNCONFIRMED
@@ -255,7 +260,8 @@ fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
             .restore_stream_with_report(info.id, "two", &mut out, None)
             .unwrap();
         assert_eq!(out, b"new");
-        assert_eq!(report.healthy(), scenario == HIDE_SECOND);
+        assert_eq!(report.scope_clean(), scenario == HIDE_SECOND);
+        assert!(!report.healthy());
         assert_eq!(server.2.load(Ordering::SeqCst), before);
     }
     Ok(())
@@ -620,6 +626,27 @@ fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
         }
         assert_eq!(server.2.load(Ordering::SeqCst), before);
     }
+    Ok(())
+}
+
+#[test]
+fn salvage_s3_scans_beyond_a_missing_publication_without_writes() -> Result<()> {
+    let server = Server::new(true)?;
+    let key = crate::Credentials::Key(&[43; 32]);
+    let mut repo = Repository::init(server.store()?, key)?;
+    repo.backup_streams(&mut [Stream::new("one", &mut &b"first"[..])])?;
+    let b = repo.backup_streams(&mut [Stream::new("two", &mut &b"second"[..])])?;
+    let version = repo.entries(b.id)?[0].version;
+    let before = server.2.load(Ordering::SeqCst);
+    server.3.store(LOST_MIDDLE, Ordering::SeqCst);
+    assert!(Repository::open_read_only(server.store()?, key).is_err());
+    let inv = Salvage::open(server.store()?, key)?;
+    assert!(
+        inv.entries()
+            .any(|e| e.version == version && e.manifest.is_some())
+    );
+    assert!(inv.issues().contains(&SalvageIssue::Disconnected(3)));
+    assert_eq!(server.2.load(Ordering::SeqCst), before);
     Ok(())
 }
 

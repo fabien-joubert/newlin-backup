@@ -15,6 +15,8 @@ NAME = "steady-backup-v3"
 OUTPUT = ROOT / "dist" / NAME
 CHAPTERS = {
     "RESTORE.md": ("Guide", "Restore a backup"),
+    "SALVAGE.md": ("Guide", "Salvage files"),
+    "PARITY.md": ("Guide", "Protection & inspection"),
     "ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
     "GUARANTEES.md": ("Guide", "Threats & guarantees"),
     "FORMAT.md": ("Specification", "Storage format"),
@@ -63,6 +65,8 @@ class Links(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         for key, value in attrs:
+            if key == "style":
+                raise ValueError(f"inline CSS on {tag} violates the offline policy")
             if key == "id":
                 if value in self.ids:
                     raise ValueError(f"duplicate anchor {value}")
@@ -104,7 +108,9 @@ def navigation(current):
 def render(source, markdown):
     renderer = Chapter()
     convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
-    body = convert(markdown)
+    # Mistune emits inline styles for aligned table cells. Keep the offline
+    # policy strict and put the corresponding rules in the local stylesheet.
+    body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
     body = body.replace("<table>", '<div class="table" tabindex="0"><table>').replace(
         "</table>", "</table></div>"
     )
@@ -134,7 +140,7 @@ def render(source, markdown):
 </svg>Steady Backup</a>
 <nav class="chapters" aria-label="Chapters">{nav}</nav>
 <details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}</nav></details>
-<div class="edition"><b>Offline manual</b><br>Format 3 / v0.6.0 · ca5246c</div>
+<div class="edition"><b>Offline manual</b><br>Format 3 · 0.6.0 baseline</div>
 </header>
 <main id="main">
 <div class="overline"><span>{index + 1:02} / {len(CHAPTERS):02}</span> {group}</div>

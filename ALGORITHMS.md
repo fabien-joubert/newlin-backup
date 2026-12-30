@@ -1,6 +1,6 @@
 # Algorithms and complexity
 
-The number of files alone cannot predict the cost of a backup. A million references to one block require one indexed block but a million logical block visits during full restoration. The bounds below describe the v0.6.0 algorithms on valid inputs. They separate format limits from implementation choices.
+The number of files alone cannot predict the cost of a backup. A million references to one block require one indexed block but a million logical block visits during full restoration. The bounds below describe the V3 implementation on valid inputs and the stated failure scenarios. They separate format limits from implementation choices.
 
 ## Cost model
 
@@ -71,3 +71,31 @@ A dense construction or inversion of a k by k matrix costs O(k³) field operatio
 At 10 percent, one data unit requires one equally long check. Twenty equal data units require two. Unequal lengths increase the relative overhead. For multiple groups divide the sum of check bytes by the sum of data bytes. Do not average percentages. Retained stronger protection, immutable prior pages, catalog copies and abandoned writes all affect occupied space.
 
 Finding a group can cost more than decoding it. A targeted lookup may scan every protection page, retaining visited IDs for cycle detection. For Z pages and T descriptor bytes this costs O(T + Z log(Z + 1)) work with an ordered set, and O(Z) IDs plus one decoded page. A complete catalog also holds a map of protected members, with O(n log(n + 1)) insertion work and O(n) entries for n objects. Constructing new groups sorts units by length. A backup with no damage need not decode the entire protection catalog to restore a healthy file.
+
+## Historical protection search
+
+Consider one damaged object, J journal positions and Z distinct protection pages on an authenticated history. A position has four rates and five directory replicas per rate. Try at most 20 directory names per position. Each page has five replicas. The reader remembers page IDs by rate to avoid revisiting shared suffixes while enforcing the correct threshold.
+
+For an intact journal, the main backward search takes O(J + Z) logical discovery reads, excluding object reconstruction and auxiliary listing operations. Retaining visited IDs costs O(Z) space. Ordered sets add logarithmic lookup work. Add the bytes parsed, the cost of proving any later catalog covers an older pin, prior incidents and any recovery needed for the journal itself. Searching for multiple damaged objects can repeat the walk. The default has no arbitrary depth limit.
+
+## Inventory and extraction
+
+Let V count distinct candidate versions, P authenticated index pages, E visited index rows and S retained metadata bytes. The inventory stores O(V + P) entries plus S, capabilities, position hints, provenance and diagnostics. With ordered maps the row work is O(E log(V + P + 2)) plus page decoding, manifest reads, journal discovery and reconstruction. Missing pages or links can cause repeated searches. A scoped inventory through position J probes at most J mailbox names, including holes, plus the checks on delivered capabilities.
+
+For selected versions with total logical size B, successful extraction writes B bytes and requires at least Ω(B) work. Add the restore cost of each version, including repeated decoding of shared blocks. A single file is staged at a time. Installed files still occupy their full individual lengths. Do not size the destination from the compressed or deduplicated repository size.
+
+## Incremental protection
+
+Assume one new protection page per backup, a stable rate, no retries and an intact history. Count only successful reads of pre-existing protection pages. A complete walk before each of n appends reads 0 + 1 + … + (n − 1) = n(n − 1)/2 pages. A complete warm index checks the previous tail once per append after the first.
+
+| Protected appends | Full walks | Complete warm index |
+| ---: | ---: | ---: |
+| 10 | 45 | 9 |
+| 1,000 | 499,500 | 999 |
+| 10,000 | 49,995,000 | 9,999 |
+
+These are theoretical counts. They exclude directory probes, journal reads, listing, fresh page publication and readback, retries, local cache I/O, data processing and parity encoding. The reduction from Θ(n²) to Θ(n) applies to these historical page reads. Reopening from scratch after each backup can still cost Θ(n²) cumulative journal validations.
+
+The index retains one fixed-size row per protected object and a summary of costs, genesis and signed directory identity. For U protected objects it needs O(U) slots. Hash lookup is expected constant time under uniform hashing. Resizing reindexes existing rows and counts both arrays against the configured allocation limit. If the limit precludes a complete index, scan all Z historical pages once for the pending set of new objects. Count the O(Z) visited IDs and the new inventory separately from the index budget.
+
+An explicitly enabled local cache can serve encrypted historical pages during a rebuild. A cold process may still read O(Z) local pages. Rechecking a tail, changing rates or retrying a prior position can require repository reads. A higher rate can also require encoding more checks for old groups. See [writer configuration](PARITY.md#configure-the-writer-cache) and [inspection scope](PARITY.md#inspect-physical-protection).

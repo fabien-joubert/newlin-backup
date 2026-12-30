@@ -18,7 +18,7 @@ pub(crate) fn sequence(key: &str) -> Result<u64> {
         .filter(|&n| n != 0 && commit_name(n) == key)
         .ok_or_else(|| invalid("invalid publication key"))
 }
-pub(crate) fn required(store: &impl ReadStore, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn required(store: &(impl ReadStore + ?Sized), name: &str) -> Result<Vec<u8>> {
     store
         .get(name)?
         .filter(|b| b.len() <= crate::MAX_OBJECT)
@@ -117,6 +117,7 @@ pub struct RepositoryWriter<S> {
     pub(crate) authority: Owner,
     pub(crate) parity: crate::Parity,
     pub(crate) protection: Option<crate::ProtectionReceipt>,
+    pub(crate) parity_cache: crate::parity::Cache,
     anchor: Option<Anchor>,
     pub(crate) uncertain: bool,
     prepared: bool,
@@ -269,6 +270,7 @@ impl<S: WriteStore> Repository<S> {
         let mut writer = RepositoryWriter {
             parity: Default::default(),
             protection: None,
+            parity_cache: Default::default(),
             view: Self {
                 opening: Vec::new(),
                 store,
@@ -311,6 +313,7 @@ impl<S: WriteStore> Repository<S> {
         Ok(RepositoryWriter {
             parity: view.saved_parity()?,
             protection: None,
+            parity_cache: Default::default(),
             view,
             authority,
             anchor: None,
@@ -335,6 +338,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             view,
             authority,
             protection: None,
+            parity_cache: Default::default(),
             anchor: None,
             uncertain: false,
             prepared: true,
@@ -402,6 +406,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         let mut writer = Self {
             parity: Default::default(),
             protection: None,
+            parity_cache: Default::default(),
             view: Repository {
                 opening: Vec::new(),
                 store,
