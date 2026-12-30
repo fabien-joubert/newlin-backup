@@ -114,13 +114,13 @@ Use owner-wide view credentials. The [protection layout](FORMAT.md#optional-prot
 
 Use this separate read-only procedure when normal discovery, listing or name resolution cannot complete. Preserve independent evidence for each version and record holes. Never use an isolated position to authorize appends.
 
-1. Establish the repository identity from the available credentials. Enumerate visible journal and protection positions even across gaps. Treat object names as hints. Confirm an upper bound with a signed publication or protection directory before expanding a sparse listing.
+1. Establish the repository identity from the available credentials. Enumerate visible journal and protection positions even across gaps. Treat object names as hints. Report partial listings and keep independent hints from readable directories and validated listing pages. Discard a malformed page and stop following its pagination tokens. Confirm an upper bound with a signed publication or protection directory before expanding a sparse listing.
 2. For each visible position, verify its own signature, identity, sequence and private directory. Try journal reconstruction where available. Record a missing or inconsistent predecessor separately. Keep looking at the next position.
 3. Walk table 0 through both the original deltas and the search runs. Authenticate and bounds-check every page and parent link. Skip an unreadable child while retaining independent siblings. For each row, check that the full 112-byte reference produces the recorded version ID. Reject a conflicting binding rather than choosing an arbitrary occurrence.
 4. Authenticate the manifest. Retain its exact version and metadata separately from any table 4 header and original ordinal that can also be verified. Missing catalog context cannot supply a trusted path. A manifest alone leaves content verification pending.
 5. For each selected version follow [the complete restore algorithm](#restore-the-file). A global reader may try surviving signed directories from the same repository independently after a gap. Validate the reconstructed object against its descriptor and the exact segment against its capability. Never import another branch's version or rights. Only install a file after its final checks succeed.
 
-A scoped reader instead probes its own delivery names through the observed signed publication bound. There can be at most one such delivery per publication. Continue after a gap and run the [grant checks](#read-a-restricted-grant) on each candidate. Report unexamined ranges when discovery is limited. Never infer the absence of a hidden suffix.
+A scoped reader instead probes its own delivery names through the highest verifiable signed publication it finds. If a candidate publication cannot be read, record the failure and try the next lower candidate. There can be at most one such delivery per publication. Continue after a gap and run the [grant checks](#read-a-restricted-grant) on each candidate. Report unexamined ranges when discovery is limited. Never infer the absence of a hidden suffix.
 
 ## Read a restricted grant
 

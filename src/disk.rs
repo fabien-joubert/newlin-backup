@@ -407,17 +407,39 @@ impl ReadStore for Disk {
     fn local_root(&self) -> Option<&Path> {
         Some(&self.0)
     }
-    fn salvage_candidates(&self) -> Result<Box<dyn Iterator<Item = u64>>> {
+    fn salvage_candidates(
+        &self,
+        issue: &mut dyn FnMut(io::ErrorKind),
+    ) -> Result<Box<dyn Iterator<Item = u64>>> {
         let _root = self.root()?;
         let mut positions = std::collections::BTreeSet::new();
         for shard in fs::read_dir(&self.0)? {
-            let shard = shard?;
+            let shard = match shard {
+                Ok(shard) => shard,
+                Err(e) => {
+                    issue(e.kind());
+                    continue;
+                }
+            };
             if shard.file_name().len() != 2 {
                 continue;
             }
-            dir(&shard.path())?;
-            for entry in fs::read_dir(shard.path())? {
-                let key = entry?.file_name();
+            let path = shard.path();
+            let entries = match dir(&path).and_then(|_| fs::read_dir(&path)) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    issue(e.kind());
+                    continue;
+                }
+            };
+            for entry in entries {
+                let key = match entry {
+                    Ok(entry) => entry.file_name(),
+                    Err(e) => {
+                        issue(e.kind());
+                        continue;
+                    }
+                };
                 if let Some(key) = key.to_str()
                     && let Ok(n) = crate::repository::sequence(key)
                         .or_else(|_| crate::parity::root_sequence(key))
@@ -426,6 +448,7 @@ impl ReadStore for Disk {
                 }
             }
         }
+        self.root()?;
         Ok(Box::new(positions.into_iter().rev()))
     }
     fn last_publication(&self) -> Result<u64> {

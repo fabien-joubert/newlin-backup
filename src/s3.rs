@@ -443,10 +443,14 @@ impl ReadStore for S3 {
         })?;
         Ok(last)
     }
-    fn salvage_candidates(&self) -> Result<Box<dyn Iterator<Item = u64>>> {
+    fn salvage_candidates(
+        &self,
+        issue: &mut dyn FnMut(io::ErrorKind),
+    ) -> Result<Box<dyn Iterator<Item = u64>>> {
         let mut positions = std::collections::BTreeSet::new();
+        let mut failure = None;
         for prefix in ["c", "q"] {
-            self.pages(prefix, 1_000_000, |page| {
+            if let Err(e) = self.pages(prefix, 1_000_000, |page| {
                 for name in &page.names {
                     if let Ok(n) =
                         repository::sequence(name).or_else(|_| parity::root_sequence(name))
@@ -455,7 +459,15 @@ impl ReadStore for S3 {
                     }
                 }
                 Ok(())
-            })?;
+            }) {
+                issue(e.kind());
+                failure = Some(e);
+            }
+        }
+        if positions.is_empty()
+            && let Some(e) = failure
+        {
+            return Err(e);
         }
         Ok(Box::new(positions.into_iter().rev()))
     }

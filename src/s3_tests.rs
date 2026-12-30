@@ -646,6 +646,20 @@ fn salvage_s3_scans_beyond_a_missing_publication_without_writes() -> Result<()> 
             .any(|e| e.version == version && e.manifest.is_some())
     );
     assert!(inv.issues().contains(&SalvageIssue::Disconnected(3)));
+    // The second page overlaps the first. Keep only the earlier independent
+    // hints and report the incomplete listing instead of trusting its suffix.
+    server.3.store(OVERLAP, Ordering::SeqCst);
+    let partial = Salvage::open(server.store()?, key)?;
+    assert!(
+        partial
+            .issues()
+            .contains(&SalvageIssue::Listing(io::ErrorKind::InvalidData))
+    );
+    assert_eq!(partial.entries().len(), 1);
+    assert_ne!(partial.entries().next().unwrap().version, version);
+    server.3.store(DENIED, Ordering::SeqCst);
+    let denied = Salvage::open(server.store()?, key).err().unwrap();
+    assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(server.2.load(Ordering::SeqCst), before);
     Ok(())
 }

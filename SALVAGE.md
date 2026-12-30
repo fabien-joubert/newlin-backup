@@ -55,6 +55,8 @@ fn inspect(objects: &Path, password: &[u8]) -> Result<Salvage<Disk>> {
 }
 ```
 
+Check `issues()` before selecting files. `SalvageIssue::Listing` means a directory or part of an object listing could not be inspected. The inventory can still contain verified references from other directories or earlier pages. A recipient can use an earlier signed publication when a later one is unreadable. Retry after restoring access to see which additional versions survive.
+
 Keep the inventory private. `source` identifies a signed publication that attests the reference. It can be a later publication carrying an older index. `ordinal` is present only when the original catalog row and header were also verified. `grant` identifies the recipient delivery. No ordering of the results asserts freshness.
 
 ## Choose what to extract

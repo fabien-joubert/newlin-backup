@@ -28,6 +28,7 @@ pub struct SalvageEntry {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SalvageIssue {
+    Listing(io::ErrorKind),
     Publication(u64, io::ErrorKind),
     Disconnected(u64),
     Index(u64, io::ErrorKind),
@@ -168,7 +169,9 @@ impl<S: ReadStore> Salvage<S> {
         let mut inventory = Inventory::default();
         let mut last = 0;
         // Never iterate to a large position solely because of an untrusted name.
-        for n in store.salvage_candidates()? {
+        let hints = store
+            .salvage_candidates(&mut |kind| inventory.issues.push(SalvageIssue::Listing(kind)))?;
+        for n in hints {
             if n == 0 {
                 continue;
             }
@@ -250,17 +253,21 @@ impl<S: ReadStore> Salvage<S> {
     /// Probe only this recipient's mailbox. There is at most one delivery
     /// per publication, and a missing ordinal does not end discovery.
     pub fn restricted(store: S, key: ReaderKey) -> Result<Self> {
-        let mut last = 0;
-        for n in store.salvage_candidates()? {
-            if n != 0 && signed_position(&store, key.repo, n)? {
-                last = n;
-                break;
+        let mut issues = Vec::new();
+        let hints =
+            store.salvage_candidates(&mut |kind| issues.push(SalvageIssue::Listing(kind)))?;
+        for n in hints.filter(|&n| n != 0) {
+            match signed_position(&store, key.repo, n) {
+                Ok(true) => {
+                    let mut salvage = Self::restricted_through(store, key, n)?;
+                    salvage.inventory.issues.extend(issues);
+                    return Ok(salvage);
+                }
+                Ok(false) => issues.push(SalvageIssue::Publication(n, io::ErrorKind::InvalidData)),
+                Err(e) => issues.push(SalvageIssue::Publication(n, e.kind())),
             }
         }
-        if last == 0 {
-            return Err(invalid("no signed publication for recipient"));
-        }
-        Self::restricted_through(store, key, last)
+        Err(invalid("no signed publication for recipient"))
     }
     /// For adapters granting access to exact keys without listing permissions.
     pub fn restricted_through(store: S, key: ReaderKey, last: u64) -> Result<Self> {

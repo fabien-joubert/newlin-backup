@@ -39,10 +39,20 @@ pub trait ReadStore: Send + Sync {
             "store cannot enumerate publications",
         ))
     }
-    /// Descending hints for read-only salvage. Native stores also enumerate
-    /// sparse histories. The caller must authenticate every candidate.
-    fn salvage_candidates(&self) -> Result<Box<dyn Iterator<Item = u64>>> {
-        let last = self.last_publication()?.max(self.last_protection()?);
+    /// Descending hints for read-only salvage. Report incomplete listings even
+    /// when other sources yielded hints. Callers must authenticate each position.
+    fn salvage_candidates(
+        &self,
+        issue: &mut dyn FnMut(io::ErrorKind),
+    ) -> Result<Box<dyn Iterator<Item = u64>>> {
+        let last = match (self.last_publication(), self.last_protection()) {
+            (Ok(a), Ok(b)) => a.max(b),
+            (Ok(n), Err(e)) | (Err(e), Ok(n)) if n > 0 => {
+                issue(e.kind());
+                n
+            }
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+        };
         Ok(Box::new((1..=last).rev()))
     }
     /// Optional discovery hint for a protected tail with missing publications.

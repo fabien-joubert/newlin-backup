@@ -249,6 +249,55 @@ fn independent_index_and_bootstrap_failures_do_not_hide_good_files() -> Result<(
 }
 
 #[test]
+fn unreadable_shard_does_not_hide_unrelated_versions() -> Result<()> {
+    let temp = Temp::new()?;
+    let root = temp.0.join("objects");
+    fs::create_dir(&root)?;
+    let mut w = Repository::init(Disk::new(&root)?, KEY)?;
+    let version = save(&mut w, "survivor", b"verified")?;
+    drop(w);
+    let unavailable = (0..256)
+        .map(|n| root.join(format!("{n:02x}")))
+        .find(|path| !path.exists())
+        .unwrap();
+    fs::write(unavailable, b"not a directory")?;
+    assert!(Repository::open_read_only(Disk::new(&root)?, KEY).is_err());
+    let inv = Salvage::open(Disk::new(&root)?, KEY)?;
+    assert!(
+        inv.issues()
+            .contains(&SalvageIssue::Listing(io::ErrorKind::InvalidData))
+    );
+    let result = inv.extract(&[version], temp.0.join("out"))?.pop().unwrap();
+    assert_eq!(fs::read(result.result?)?, b"verified");
+    Ok(())
+}
+
+#[test]
+fn unreadable_tip_does_not_hide_an_earlier_recipient_decision() -> Result<()> {
+    let temp = Temp::new()?;
+    let root = temp.0.join("objects");
+    fs::create_dir(&root)?;
+    let mut w = Repository::init(Disk::new(&root)?, KEY)?;
+    let key = ReaderKey::generate(w.snapshot().repository)?;
+    let version = save(&mut w, "allowed", b"verified")?;
+    w.grant(&key.recipient()?, &[version])?;
+    save(&mut w, "private", b"verified")?;
+    drop(w);
+    let tip = root.join("04").join("c0000000000000004");
+    fs::remove_file(&tip)?;
+    fs::create_dir(tip)?;
+    let inv = Salvage::restricted(Disk::new(&root)?, key)?;
+    assert!(
+        inv.issues()
+            .contains(&SalvageIssue::Publication(4, io::ErrorKind::InvalidData))
+    );
+    assert_eq!(inv.entries().len(), 1);
+    let result = inv.extract(&[version], temp.0.join("out"))?.pop().unwrap();
+    assert_eq!(fs::read(result.result?)?, b"verified");
+    Ok(())
+}
+
+#[test]
 fn weaker_successor_does_not_clear_an_earlier_request() -> Result<()> {
     let s = Memory::default();
     let mut w = Repository::init(s.clone(), KEY)?;
