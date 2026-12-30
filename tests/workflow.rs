@@ -379,6 +379,26 @@ fn read_windows_020_fixture_then_extend_without_losing_grants() -> Result<()> {
             .all(|(i, b)| *b == (i % 251) as u8)
     );
     assert_eq!(raw, *s.0.lock().unwrap());
+    // Reconstruct from the actual Windows parity before creating any new
+    // parity with this build. The original fixture stays unchanged.
+    let damaged = Memory::default();
+    let pack = raw.keys().find(|k| k.starts_with('p')).unwrap();
+    for (name, value) in &raw {
+        if name != pack {
+            damaged.create(name, value)?;
+        }
+    }
+    let old = Repository::open_read_only(damaged, key)?;
+    let (recovered, report) = old.repair(Memory::default())?;
+    assert!(
+        report
+            .incidents
+            .iter()
+            .any(|i| i.object == *pack && i.resolution == Resolution::Reconstructed)
+    );
+    assert_eq!(recovered.storage().get(pack)?.unwrap(), raw[pack]);
+    assert_eq!(recovered.verify_all(16, |_| Ok(()))?.snapshots(), 2);
+
     repo.backup(&mut [Stream::new("new", &mut &b"new"[..])])?;
     assert!(repo.check().unwrap().healthy());
     let guest = Reader::open(s, reader)?;

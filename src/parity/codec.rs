@@ -184,6 +184,54 @@ pub(super) fn group(objects: Vec<Object>) -> Vec<Group> {
 mod tests {
     use super::*;
     #[test]
+    fn original_format_3_vectors_encode_and_recover() -> Result<()> {
+        crypto::init()?;
+        let mut reference = include_bytes!("../../tests/fixtures/rs8-v1.bin").as_slice();
+        for n in 1usize..=20 {
+            let width = n + 256;
+            let mut group = Group::default();
+            let mut data = BTreeMap::new();
+            for i in 0..n {
+                // A basis vector exposes every coefficient. Each remaining
+                // row visits all byte values, in a different permutation.
+                let mut input = vec![0; n];
+                input[i] = 1;
+                input.extend((0..256).map(|b| ((b * (2 * i + 1) + i * 31) % 256) as u8));
+                let name = format!("p{i}");
+                group.units.push(vec![Object {
+                    name: name.clone(),
+                    size: width,
+                    digest: hash(&input, None)?,
+                }]);
+                data.insert(name, input);
+            }
+            let (rows, rest) = reference.split_at(width * Parity::Twenty.shards(n)?);
+            reference = rest;
+            for rate in LEVELS {
+                let m = rate.shards(n)?;
+                let encoded = group.generate(m, |o| Ok(data[&o.name].clone()))?;
+                assert_eq!(encoded.concat(), rows[..m * width]);
+                group.parity.clear();
+                let mut survivors = data.clone();
+                for row in rows.chunks_exact(width).take(m) {
+                    let digest = hash(row, None)?;
+                    group.parity.push(digest);
+                    survivors.insert(parity_name(&digest), row.to_vec());
+                }
+                for unit in &group.units[..m] {
+                    survivors.remove(&unit[0].name);
+                }
+                for unit in &group.units[..m] {
+                    let raw = group.recover(&unit[0], |o| Ok(survivors.get(&o.name).cloned()))?;
+                    assert_eq!(raw, data[&unit[0].name]);
+                }
+            }
+        }
+        assert!(reference.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn maximum_odd_and_virtual_units() -> Result<()> {
         crypto::init()?;
         let bytes = vec![42; MAX_OBJECT];

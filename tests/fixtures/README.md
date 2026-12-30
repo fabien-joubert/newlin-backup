@@ -4,6 +4,12 @@ All credentials in these files are disposable and public. Never use them in a re
 
 The format 1 and 2 genesis objects exercise rejection before writes. The format 3 fixture exercises reading and extending an earlier repository. Keep these bytes fixed across releases.
 
+## Original format 3 parity vectors
+
+`rs8-v1.bin` contains 13,450 bytes produced with `reed-solomon-erasure` 6.0.0, SHA-256 `e44cf94f10d9f226d4bc84317195f86009fe0e7ffdce0f559b680c0d9f294965`. Keep this independent reference when updating the codec.
+
+For each group size n from 1 through 20, use the data rows in [the compatibility test](../../src/parity/codec.rs). Start with an n-byte basis vector. Append 256 bytes using the permutation specified there. Call the original GF(256) `encode_sep` with n data rows and ceil(n/5) parity rows. Concatenate the parity rows in order with no framing. The test checks the exact prefix for every supported rate and reconstructs the maximum number of missing data rows from the recorded bytes.
+
 ## Windows, steady-backup 0.2.0
 
 The [Windows build](https://github.com/fabien-joubert/steady-backup/actions/runs/52749617300) ran `examples/roundtrip.rs write` at revision `6cb5e9e2cb1a60be5dd8aab1b101c812600b733f`. It generated the synthetic artifact `synthetic-Windows` (18241317436). Its ZIP SHA-256 was `081575d051f65d0209eef1082621f8dfa8396433ac48e896f69ef550f2b33b99`.
