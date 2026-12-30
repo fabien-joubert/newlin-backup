@@ -109,6 +109,10 @@ rustc --edition 2024 "$guide/main.rs" -L "dependency=$release_dir/deps" \
 echo "Offline guide round trip passed"
 
 cargo package --locked --list --allow-dirty > "$work/package-files"
+if grep -F '/__pycache__/' "$work/package-files"; then
+    echo "Generated Python bytecode in package" >&2
+    exit 1
+fi
 for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
     NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
     DIFF.md src/diff/*.rs src/diff/bytes/*.rs tests/diff.rs \
