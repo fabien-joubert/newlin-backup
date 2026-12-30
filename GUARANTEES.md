@@ -6,6 +6,8 @@ The [V3 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implem
 
 Assume a trusted writer, reader and local operating system, protected secrets and correct implementations of the specified algorithms. The storage operator can observe, replay, replace or withhold objects. Each claim below applies only to the view and bytes that the operation checks.
 
+![A missing publication between 2 and 4 breaks the chain. Hiding both 3 and 4 leaves a valid visible chain through 2.](scripts/manual/figures/guarantees.svg "An authentic history can still be out of date.")
+
 | Scenario | What the reader can establish | What can still go wrong |
 | --- | --- | --- |
 | Storage operator reads the objects | File data, paths and private index values require the appropriate keys | Sizes, names of storage objects, history length, reuse, timing and access patterns can leak information |

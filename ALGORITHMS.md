@@ -88,6 +88,8 @@ For selected versions with total logical size B, successful extraction writes B 
 
 Assume one new protection page per backup, a stable rate, no retries and an intact history. Count only successful reads of pre-existing protection pages. A complete walk before each of n appends reads 0 + 1 + … + (n − 1) = n(n − 1)/2 pages. A complete warm index checks the previous tail once per append after the first.
 
+![Ten protected appends read 45 old pages with full rescans and nine with a complete warm index.](scripts/manual/figures/algorithms.svg "Cumulative reads of old pages at a stable rate.")
+
 | Protected appends | Full walks | Complete warm index |
 | ---: | ---: | ---: |
 | 10 | 45 | 9 |

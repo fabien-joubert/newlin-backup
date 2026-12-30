@@ -29,6 +29,8 @@ The commitment is to valid records. Rejecting invalid encodings remains required
 
 Keep the release commit list in `scripts/check-v3.sh` current. Cross each new candidate directly with every supported release. Compatibility of A with B and B with C is insufficient evidence for A with C. CI runs the matrix on the checkout. Release publication requires a successful main build for the exact tagged commit.
 
+![A and B take turns on one store at 5%, 20%, Off, 10% and 15%. The sixth process reads with a simulated pack loss. Repeat with roles reversed.](scripts/manual/figures/compatibility.svg "The cross-release test alternates writers on one repository.")
+
 ## What to retain
 
 Keep the original reader, an independent copy of the repository, the matching manual and the correct secret. Store real credentials separately from the copy. A repository with the same format number can still be unreadable after loss of its secret, data, or required recovery information. Compatibility cannot guarantee future operation of a particular operating system or storage service.

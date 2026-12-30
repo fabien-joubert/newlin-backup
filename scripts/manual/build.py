@@ -5,6 +5,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import mistune
@@ -35,10 +36,51 @@ def page(source):
     return "index.html" if source == "RESTORE.md" else source[:-3].lower() + ".html"
 
 
+def diagram(source):
+    return f"scripts/manual/figures/{Path(source).stem.lower()}.svg"
+
+
+def check_svg(data):
+    # These files can also be opened as standalone documents. Keep them
+    # self-contained even outside the manual's content security policy.
+    ns = "{http://www.w3.org/2000/svg}"
+    svg = ElementTree.fromstring(data)
+    if svg.tag != ns + "svg" or not svg.get("viewBox"):
+        raise ValueError("expected an SVG with a viewBox")
+    for tag in ("title", "desc"):
+        if not svg.findtext(ns + tag, "").strip():
+            raise ValueError(f"missing SVG {tag}")
+    elements = {ns + name for name in ("svg", "title", "desc", "g", "path", "circle", "rect", "text")}
+    for node in svg.iter():
+        if node.tag not in elements:
+            raise ValueError(f"unexpected SVG element {node.tag}")
+        for key, value in node.attrib.items():
+            if key.startswith(("on", "{")) or key in ("style", "href") or "url(" in value.lower():
+                raise ValueError(f"unexpected SVG attribute {key}")
+
+
 class Chapter(mistune.HTMLRenderer):
-    def __init__(self):
+    def __init__(self, source):
         super().__init__(escape=True)
         self.sections = []
+        self.diagram = diagram(source)
+        self.has_diagram = False
+
+    def image(self, text, url, title=None):
+        if url != self.diagram or self.has_diagram or not text.strip() or not title:
+            raise ValueError(f"expected one labeled diagram at {self.diagram}")
+        self.has_diagram = True
+        path = "text/" + url
+        image = super().image(text, path)
+        return (f'<figure><a href="{path}">{image}</a>'
+                f'<figcaption>{html.escape(title)} '
+                f'<a href="{path}" aria-label="Open diagram at full size">SVG ↗</a>'
+                '</figcaption></figure>')
+
+    def paragraph(self, text):
+        if text.startswith("<figure>") and text.endswith("</figure>"):
+            return text + "\n"
+        return super().paragraph(text)
 
     def heading(self, text, level, **attrs):
         # Headings are plain text. Match GitHub's anchors, including the
@@ -106,11 +148,13 @@ def navigation(current):
 
 
 def render(source, markdown):
-    renderer = Chapter()
+    renderer = Chapter(source)
     convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
     # Mistune emits inline styles for aligned table cells. Keep the offline
     # policy strict and put the corresponding rules in the local stylesheet.
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
+    if not renderer.has_diagram:
+        raise ValueError(f"{source}: missing diagram")
     body = body.replace("<table>", '<div class="table" tabindex="0"><table>').replace(
         "</table>", "</table></div>"
     )
@@ -125,7 +169,7 @@ def render(source, markdown):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'">
 <title>{html.escape(title)} · Steady Backup</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -173,6 +217,11 @@ def build():
         markdown = (ROOT / source).read_text(encoding="utf-8")
         chapter = markdown.partition("<!-- end of offline chapter -->")[0].rstrip() + "\n"
         files["text/" + source] = chapter.encode()
+        # Preserve the Markdown's relative image links inside the ZIP.
+        path = diagram(source)
+        data = (ROOT / path).read_bytes()
+        check_svg(data)
+        files["text/" + path] = data
         files[page(source)] = render(source, chapter)
     validate(files)
     OUTPUT.mkdir(parents=True, exist_ok=True)

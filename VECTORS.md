@@ -38,6 +38,8 @@ pack = 5fb4a3e89e8d509bc51e9bcbf25d46e5e6d2443fc802f0b6f9ca546caaa4d199
 
 Use these four version IDs in table 0. All refer to the same 1,075-byte object, named `p` followed by `pack` above. Ranges below are half-open ciphertext offsets. Compare the decrypted stream name, application metadata and logical output separately.
 
+![The log and copy manifests share bytes 0 through 63. Empty has no data. Runs points to the second block at offset 737.](scripts/manual/figures/vectors.svg "The six encrypted segments of the reference pack, drawn to scale.")
+
 | Ordinal | Name | Manifest | Content segment | Expected output | Metadata |
 | --- | --- | --- | --- | --- | --- |
 | 1 | log | [64,329) | [0,64) | `53746561647900ff0a` | `00ff` |

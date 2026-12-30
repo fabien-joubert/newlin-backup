@@ -61,7 +61,7 @@ release_dir="${CARGO_TARGET_DIR:-target}/release"
 rustdoc --edition 2024 --test SALVAGE.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
 cargo package --locked --list --allow-dirty > "$work/package-files"
-for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs; do
+for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs scripts/manual/figures/*.svg; do
     grep -Fx "$source" "$work/package-files" >/dev/null || {
         echo "Missing from package: $source" >&2
         exit 1

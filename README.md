@@ -10,7 +10,7 @@ A Rust library for encrypted, self-contained backups. Use a private local direct
 
 Start with [Restore a backup](RESTORE.md). If journal or catalog damage blocks normal access, [inventory and salvage individual files](SALVAGE.md). Use [protection and inspection](PARITY.md#read-the-receipt) to interpret receipts and measure the remaining tolerance of a group. See [architecture and bitwise restoration](ARCHITECTURE.md), [format 3](FORMAT.md), [implementing a reader](READER.md), [reference vectors](VECTORS.md), [algorithms and complexity](ALGORITHMS.md), [threat scenarios](GUARANTEES.md#threat-scenarios) and the [compatibility policy](COMPATIBILITY.md).
 
-The manual uses the same Markdown as this repository. Download the `steady-backup-v3` artifact from a successful CI run, extract it and open `index.html`. The archive includes the text chapters, license and public test objects. No server, scripts or network connection are needed to read it. Never use the example credentials for real data.
+The manual uses the same Markdown as this repository. Download the `steady-backup-v3` artifact from a successful CI run, extract it and open `index.html`. The archive includes the text chapters, ten SVG diagrams, license and public test objects. Select a diagram to open it at full size. No server, scripts or network connection are needed to read it. Never use the example credentials for real data.
 
 To build it locally, use Python 3.10 or later. Only the build requires the pinned Markdown renderer. From the repository root run the following commands (on Windows use `Scripts/python.exe` inside the virtual environment).
 
@@ -20,7 +20,7 @@ target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/r
 target/manual-env/bin/python scripts/manual/build.py
 ```
 
-Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. The builder validates local links and section anchors. The [compatibility checks](COMPATIBILITY.md#how-to-check-a-change) exercise both directions against v0.6.0.
+Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. The builder checks local links, section anchors and the standalone diagrams. The [compatibility checks](COMPATIBILITY.md#how-to-check-a-change) exercise both directions against v0.6.0.
 
 ## Installation
 

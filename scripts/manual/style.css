@@ -79,6 +79,12 @@ h2 { font-size: 1.4rem; line-height: 1.3; letter-spacing: -.032em; margin: 2.6re
 h2:target { color: var(--accent) }
 article p, article li { margin-bottom: .95rem }
 article > h1 + p { font-size: 1.14rem; line-height: 1.62; color: #425959; margin-bottom: 2rem }
+figure { margin: 1.6rem auto 2rem; max-width: 37.5rem; break-inside: avoid }
+figure > a { display: block; cursor: zoom-in; border-radius: .45rem }
+figure img { display: block; width: 100%; height: auto; border-radius: inherit; outline: 1px solid var(--rule); outline-offset: -1px }
+figure a:hover img { outline-color: var(--link) }
+figcaption { display: flex; justify-content: space-between; gap: .75rem; margin-top: .65rem; color: var(--muted); font-size: .85rem; line-height: 1.5 }
+figcaption a { font: 600 .73rem/1.7 var(--mono); white-space: nowrap }
 ol, ul { padding-left: 1.52rem }
 li { padding-left: .25rem }
 li::marker { font: 600 .9rem var(--mono); color: var(--accent) }
@@ -133,6 +139,8 @@ footer a { text-decoration: none; font-weight: 600 }
   body { font-size: 10pt; color: black }
   h1 { font-size: 25pt }
   h2 { break-after: avoid }
+  figure { max-width: 30rem }
+  figcaption a { display: none }
   pre, .table { overflow: visible }
   pre { white-space: pre-wrap; color: black; background: none; border: 1px solid #999 }
   tr { break-inside: avoid }

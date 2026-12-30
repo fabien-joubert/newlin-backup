@@ -2,6 +2,8 @@
 
 On a fresh machine, start with the repository objects and the original owner password or key. You can list the available snapshots and restore a file without a local database, an old cache or another service.
 
+![The repository and owner secret open a read-only view. Select one version and check the file length and digest.](scripts/manual/figures/restore.svg "Restoring a version on a fresh machine.")
+
 ## Choose a recovery path
 
 | What you have | Where to start |

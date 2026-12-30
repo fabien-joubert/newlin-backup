@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 273"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="18" fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">A 15-byte V3 policy record</title>
+  <desc id="description">A four-item CBOR array holds format 3, kind 50, an eight-byte publication sequence of 2 and a one-byte parity rate of 10 percent. Offsets run from zero through fourteen.</desc>
+  <rect width="520" height="273" fill="#f3f6f1"/>
+  <g transform="translate(15 0)">
+    <!-- Each column spans exactly one byte. -->
+    <g font-size="16" fill="#466460" text-anchor="middle">
+      <text x="35" y="34">0</text><text x="65" y="34">1</text>
+      <text x="95" y="34">2</text><text x="125" y="34">3</text>
+      <text x="155" y="34">4</text><text x="185" y="34">5</text>
+      <text x="215" y="34">6</text><text x="245" y="34">7</text>
+      <text x="275" y="34">8</text><text x="305" y="34">9</text>
+      <text x="335" y="34">10</text><text x="365" y="34">11</text>
+      <text x="395" y="34">12</text><text x="425" y="34">13</text>
+      <text x="455" y="34">14</text>
+    </g>
+    <g transform="translate(0 46)">
+      <path d="M20 0h30v40H20zM140 0h30v40h-30zM410 0h30v40h-30z" fill="#183c3a"/>
+      <rect x="50" width="30" height="40" fill="#a3d2c4"/>
+      <rect x="80" width="60" height="40" fill="#f3b58b"/>
+      <rect x="170" width="240" height="40" fill="#cfe5db"/>
+      <rect x="440" width="30" height="40" fill="#f3b58b"/>
+      <g font-family="Menlo, Consolas, monospace" font-size="18" font-weight="bold" text-anchor="middle">
+        <text fill="#fffefa" x="35" y="26">84</text>
+        <text x="65" y="26">03</text><text x="95" y="26">18</text><text x="125" y="26">32</text>
+        <text fill="#fffefa" x="155" y="26">48</text>
+        <text x="185" y="26">00</text><text x="215" y="26">00</text><text x="245" y="26">00</text>
+        <text x="275" y="26">00</text><text x="305" y="26">00</text><text x="335" y="26">00</text>
+        <text x="365" y="26">00</text><text x="395" y="26">02</text>
+        <text fill="#fffefa" x="425" y="26">41</text><text x="455" y="26">0a</text>
+      </g>
+    </g>
+    <g fill="none" stroke="#477974" stroke-width="1.6">
+      <path d="M35 86V230H49M65 86V185H79M110 86V149H123M155 86V118H172"/>
+      <path d="M185 94V101H395V94M290 101V135"/>
+      <path d="M425 86V185H406M455 86V230H436"/>
+    </g>
+    <g font-size="17">
+      <text x="58" y="236">4 items</text><text x="88" y="191">Format 3</text>
+      <text x="132" y="155" font-weight="bold" fill="#953814">Kind 50</text>
+      <text x="180" y="124">8 bytes</text>
+      <text x="290" y="155" font-weight="bold" text-anchor="middle">Publication 2</text>
+      <text x="398" y="191" text-anchor="end">1 byte</text>
+      <text x="426" y="236" text-anchor="end" font-weight="bold" fill="#953814">Parity 10%</text>
+    </g>
+  </g>
+</svg>

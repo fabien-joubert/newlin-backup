@@ -2,19 +2,7 @@
 
 Start with read-only access to the objects. This procedure uses the [wire layouts and key contexts](FORMAT.md) and the [public example](VECTORS.md). It requires CBOR, libsodium-compatible primitives and Zstandard. An owner can restore with a password or raw owner key. A recipient holding a scoped secret starts at [Read a restricted grant](#read-a-restricted-grant). Both paths end at the same manifest decoder.
 
-```text
-Owner       c1 ... cJ  →  private directory  →  catalog  →  version index
-                                                                  |
-Recipient   descriptor →  mailbox  →  signed decision             |
-                               |                                  |
-                               +-------- manifest capability <----+
-                                                  |
-                                    manifest and reference pages
-                                                  |
-                                        blocks in pack ranges
-                                                  |
-                                    ordered bytes, length, digest
-```
+![The owner resolves a manifest capability through private indexes. A recipient obtains one from a verified delivery. Both check the same ordered file bytes.](scripts/manual/figures/reader.svg "Two access paths converge at the manifest capability.")
 
 Here `ci` means `c` followed by i as 16 lowercase hex digits. Treat `get(name)` as returning bytes, confirmed absence, or an error. A denied request or network timeout is an error. A range must yield the entire requested extent. Refuse oversize objects, checked-arithmetic failures, malformed records and unknown discriminants. Do not write to the source during discovery or recovery.
 

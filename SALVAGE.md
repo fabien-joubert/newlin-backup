@@ -6,14 +6,7 @@ When an ordinary restore stops at a broken journal or catalog, another version m
 
 Suppose two backups contain `report.pdf`. The journal entry between them has disappeared. The second version reuses a block from the first, and that block's pack is missing. An earlier signed protection directory still covers the pack.
 
-```text
-Publication 2       Publication 3       Publication 4
-report.pdf A       missing             report.pdf B
-     │                                      │
-     └── old protection → shared block ─────┘
-                                            │
-                         B's manifest → B's bytes
-```
+![Publication 3 is missing. Earlier parity recovers a shared block for version B, which is checked against its own manifest from publication 4.](scripts/manual/figures/salvage.svg "A verified file can survive a gap in the journal.")
 
 The normal opener requires the journal link. Salvage authenticates publication 4 independently. A global reader can recover the block with earlier parity, check it against B's reference and verify the whole file against B's manifest. This proves the content of B under the [bitwise restoration assumptions](ARCHITECTURE.md#bitwise-restoration). The missing publication remains a gap.
 

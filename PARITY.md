@@ -58,6 +58,8 @@ The unit of repair is a stored object or a bundle of small metadata objects. A p
 
 For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil(n × p / 100)` parity objects. It never waits for a future backup. Each parity object is as long as the longest unit in its group. Shorter inputs are zero-padded in memory. Different groups have independent loss budgets. In a 20 + 2 group, one missing pack and one corrupt parity object exhaust the budget. A third loss in that group may prevent recovery even if every other group is healthy.
 
+![Of 20 data units and two checks, one unit and one check are missing. The remaining check can recover that unit with zero margin left.](scripts/manual/figures/parity.svg "A 10% group after two losses.")
+
 | Equal-size units at 10% | Parity now | Raw extra bytes as a percentage of data |
 | ---: | ---: | ---: |
 | 0 | 0 | 0% |

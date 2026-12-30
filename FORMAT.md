@@ -12,13 +12,9 @@ In each CBOR header the high three bits select the major type. Only types 4 (arr
 
 ```text
 R(50, u64(2), u8(10)) = 84 03 18 32 48 0000000000000002 41 0a
-                        |  |  |     |  |                |  +-- 10 percent
-                        |  |  |     |  +-- publication 2 +-- 1 byte
-                        |  |  |     +-- 8 bytes
-                        |  |  +-- kind 50
-                        |  +-- format 3
-                        +-- four items
 ```
+
+![The four array items are format 3, kind 50, publication 2 in eight bytes and parity 10 in one byte. The array and string headers are shown in dark green.](scripts/manual/figures/format.svg "A parity policy record with zero-based byte offsets.")
 
 `H(value)` is BLAKE2b-256. A keyed invocation uses a separate 32-byte key. IDs and digests occupy 32 bytes. Stored ciphertext consists of a fresh 24-byte nonce followed by libsodium XChaCha20-Poly1305-IETF combined output, including its 16-byte authentication tag. `Seal(key, aad, bytes)` denotes this layout. A signed container is `R(2, body, signature)`, with a detached 64-byte Ed25519 signature on the encoded body.
 

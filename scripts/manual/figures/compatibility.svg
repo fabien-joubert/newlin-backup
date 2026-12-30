@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 277"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="18" fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Six alternating opens on the same V3 store</title>
+  <desc id="description">A writes at five percent. B continues at twenty percent. A disables parity. B resumes at ten percent. A raises it to fifteen percent. B verifies recovery after a simulated pack loss. Repeat with the versions reversed.</desc>
+  <rect width="520" height="277" fill="#f3f6f1"/>
+  <text x="20" y="34" font-weight="bold">One repository</text>
+  <text x="498" y="34" text-anchor="end" font-size="16" fill="#466460">Six separate processes</text>
+  <g stroke="#b6c8c0" stroke-dasharray="4 5">
+    <path d="M59 85H497M59 167H497"/>
+  </g>
+  <g font-weight="bold" font-size="21">
+    <text x="23" y="92" fill="#14675e">A</text>
+    <text x="23" y="174" fill="#a03915">B</text>
+  </g>
+  <g stroke-width="2.4" fill="none" stroke="#476961">
+    <path d="M105 101l46 49m-11-2 11 2-1-11M181 151l46-49m-11 2 11-2-1 11M257 101l46 49m-11-2 11 2-1-11M333 151l46-49m-11 2 11-2-1 11M409 101l46 49m-11-2 11 2-1-11"/>
+  </g>
+  <g fill="#14675e">
+    <circle cx="90" cy="85" r="20"/><circle cx="242" cy="85" r="20"/><circle cx="394" cy="85" r="20"/>
+  </g>
+  <g fill="#a3431d">
+    <circle cx="166" cy="167" r="20"/><circle cx="318" cy="167" r="20"/><circle cx="470" cy="167" r="20"/>
+  </g>
+  <g text-anchor="middle" font-weight="bold" fill="#fffefa">
+    <text x="90" y="91">1</text><text x="166" y="173">2</text><text x="242" y="91">3</text>
+    <text x="318" y="173">4</text><text x="394" y="91">5</text><text x="470" y="173">6</text>
+  </g>
+  <g text-anchor="middle" font-size="17">
+    <text x="90" y="56">5%</text><text x="166" y="211">20%</text>
+    <text x="242" y="56">Off</text><text x="318" y="211">10%</text>
+    <text x="394" y="56">15%</text><text x="470" y="211">Recover</text>
+  </g>
+  <path d="M22 229H498" stroke="#b6c8c0"/>
+  <text x="260" y="258" text-anchor="middle" font-size="17">Swap 0.6.0 and the candidate, then repeat.</text>
+</svg>
