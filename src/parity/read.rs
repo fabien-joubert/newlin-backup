@@ -333,7 +333,7 @@ impl<S: ReadStore> Repository<S> {
             opening: Vec::new(),
         })
     }
-    fn with_recovery<T>(
+    pub(crate) fn with_recovery<T>(
         &self,
         scope: CheckScope,
         callback: IntegrityCallback<'_>,

@@ -281,6 +281,85 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 SnapshotKind::Streams
             }
         };
+        self.publish_snapshot(
+            kind,
+            None,
+            BackupOptions {
+                compression,
+                operation,
+            },
+            callback,
+            |tx| {
+                match source {
+                    BackupSource::Directory(root) => filesystem::walk(root, "", tx)?,
+                    BackupSource::Streams(streams) => {
+                        for s in streams {
+                            tx.add(
+                                EntryKind::Stream,
+                                None,
+                                Stream {
+                                    name: s.name,
+                                    input: &mut *s.input,
+                                    metadata: s.metadata,
+                                    size: s.size,
+                                    digest: s.digest,
+                                },
+                            )?;
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub(crate) fn import_snapshot<T: ReadStore>(
+        &mut self,
+        source: &Repository<T>,
+        info: SnapshotInfo,
+        callback: &mut IntegrityCallback<'_>,
+    ) -> Result<SnapshotInfo> {
+        let entries = source.entries_raw(info.id)?;
+        let session = source.read_session(ReadOptions::default())?;
+        self.publish_snapshot(
+            info.kind,
+            Some(info.created_unix_seconds),
+            BackupOptions::default(),
+            callback,
+            |tx| {
+                for entry in entries {
+                    let mut file = session.open_file(entry.version)?;
+                    let digest = file.expected_digest();
+                    let metadata = Zeroizing::new(file.metadata().metadata.clone());
+                    tx.add(
+                        entry.kind,
+                        entry.modified,
+                        Stream {
+                            name: &entry.name,
+                            input: &mut file,
+                            metadata: &metadata,
+                            size: Some(entry.size),
+                            digest: Some(digest),
+                        },
+                    )?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    fn publish_snapshot(
+        &mut self,
+        kind: SnapshotKind,
+        created: Option<u64>,
+        options: BackupOptions,
+        callback: &mut IntegrityCallback<'_>,
+        build: impl FnOnce(&mut Transaction<'_, '_, S>) -> Result<()>,
+    ) -> Result<SnapshotInfo> {
+        let BackupOptions {
+            compression,
+            operation,
+        } = options;
         self.ready()?;
         let replay = if let Some(op) = operation {
             self.lookup(&op.0)?.is_some()
@@ -300,10 +379,13 @@ impl<S: WriteStore> RepositoryWriter<S> {
         let info = SnapshotInfo {
             requested_parity: self.parity,
             id: SnapshotId::new(self.head.next_sequence()?),
-            created_unix_seconds: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(io::Error::other)?
-                .as_secs(),
+            created_unix_seconds: match created {
+                Some(t) => t,
+                None => SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(io::Error::other)?
+                    .as_secs(),
+            },
             entries: 0,
             kind,
         };
@@ -314,24 +396,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
             info,
             fingerprint,
         };
-        match source {
-            BackupSource::Directory(root) => filesystem::walk(root, "", &mut tx)?,
-            BackupSource::Streams(streams) => {
-                for s in streams {
-                    tx.add(
-                        EntryKind::Stream,
-                        None,
-                        Stream {
-                            name: s.name,
-                            input: &mut *s.input,
-                            metadata: s.metadata,
-                            size: s.size,
-                            digest: s.digest,
-                        },
-                    )?;
-                }
-            }
-        }
+
+        build(&mut tx)?;
         let Transaction {
             batch,
             mut catalog,

@@ -338,6 +338,19 @@ impl<S: WriteStore> RepositoryWriter<S> {
         )
         .map(Some)
     }
+    pub(crate) fn committed_level(&self) -> Result<Parity> {
+        Ok(Directory::find(&self.store, &self.owner, self.head)?.map_or(Parity::Off, |d| d.level))
+    }
+    pub(crate) fn regroup(
+        &mut self,
+        level: Parity,
+        callback: &mut IntegrityCallback<'_>,
+    ) -> Result<ProtectionReceipt> {
+        self.resume_inner(
+            ProtectionRequest::new(&self.authority, self.head, None, level)?,
+            callback,
+        )
+    }
     /// Protect the current journal without creating another user backup.
     pub fn protect(&mut self, level: Parity) -> Result<ProtectionReceipt> {
         self.resume_protection(ProtectionRequest::new(

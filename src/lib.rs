@@ -23,6 +23,14 @@ pub trait ReadStore: Send + Sync {
     fn local_root(&self) -> Option<&std::path::Path> {
         None
     }
+    /// Service identity and a slash-terminated namespace for overlap checks.
+    fn remote_namespace(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// Payload accounting for a whole namespace, including unreachable objects.
+    fn usage(&self) -> Result<StoreUsage> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     /// Highest visible journal sequence, zero for none. Discovery is a hint:
     /// the opener independently verifies the chain, including every predecessor.
     fn last_publication(&self) -> Result<u64> {
@@ -110,6 +118,8 @@ pub use disk::Disk;
 mod file;
 pub use file::{FileInfo, Restore};
 mod backup;
+mod compact;
+pub use compact::{CompactionReport, Retention, StoreUsage};
 mod catalog;
 mod filesystem;
 pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};

@@ -57,6 +57,9 @@ impl<'a, S: ReadStore> VirtualFile<'a, S> {
     pub fn metadata(&self) -> &FileInfo {
         &self.manifest.info
     }
+    pub(crate) fn expected_digest(&self) -> Digest {
+        self.manifest.digest
+    }
     pub fn len(&self) -> u64 {
         self.manifest.info.size
     }

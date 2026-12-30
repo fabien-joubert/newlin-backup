@@ -34,6 +34,7 @@ pub struct Metadata {
 pub struct Page {
     pub names: Vec<String>,
     pub next: Option<String>,
+    pub bytes: Option<u64>,
 }
 fn transport(_: ureq::Error) -> io::Error {
     io::Error::other("S3 transport failed")
@@ -342,6 +343,10 @@ impl S3 {
         if page.contents.len() > 1000 {
             return Err(invalid("oversized listing"));
         }
+        let bytes = page
+            .contents
+            .iter()
+            .try_fold(0u64, |sum, e| sum.checked_add(e.size?));
         let mut names = Vec::new();
         for entry in page.contents {
             let name = entry
@@ -354,7 +359,7 @@ impl S3 {
             }
             names.push(name.to_owned());
         }
-        Ok(Page { names, next })
+        Ok(Page { names, next, bytes })
     }
 }
 impl WriteStore for S3 {
@@ -388,6 +393,28 @@ impl WriteStore for S3 {
     }
 }
 impl ReadStore for S3 {
+    fn usage(&self) -> Result<StoreUsage> {
+        let mut total = StoreUsage::default();
+        let mut token = None;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..1_000_000 {
+            let page = self.list(token.as_deref())?;
+            total.add(
+                page.names.len() as u64,
+                page.bytes
+                    .ok_or_else(|| invalid("missing or overflowing object sizes"))?,
+            )?;
+            let Some(t) = page.next else { return Ok(total) };
+            if !seen.insert(crypto::hash(t.as_bytes(), None)?) {
+                return Err(invalid("pagination cycle"));
+            }
+            token = Some(t);
+        }
+        Err(invalid("pagination limit"))
+    }
+    fn remote_namespace(&self) -> Option<(&str, &str)> {
+        Some((self.bucket.base_url().as_str(), &self.prefix))
+    }
     fn last_protection(&self) -> Result<u64> {
         let mut last = 0;
         self.pages("q", 1_000_000, |keys| {

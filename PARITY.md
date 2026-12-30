@@ -56,7 +56,7 @@ For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil
 | 20 | 2 | 10% |
 | 28 across two groups | 3 | 10.71% |
 
-**The isolated addition matters.** One new 16 MiB pack adds 16 MiB of parity at every active level, plus metadata and catalog costs. Ten successive single-pack backups each pay this cost. The previous groups are already sealed. When practical, put related files or streams in one backup. An incomplete group can still be worth protecting immediately if its newest data exists nowhere else.
+**The isolated addition matters.** One new 16 MiB pack adds 16 MiB of parity at every active level, plus metadata and catalog costs. Ten successive single-pack backups each pay this cost. The previous groups are already sealed. To regroup them later, use [offline compaction](README.md#retention-and-compaction) into a separate repository. When practical, put related files or streams in one backup. An incomplete group can still be worth protecting immediately if its newest data exists nowhere else.
 
 `writer.estimate_protection(level)?` performs the read and encoding work for the current pin without writing. It cannot predict the next backup's deduplication. A receipt uses the same accounting.
 

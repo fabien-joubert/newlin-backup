@@ -203,7 +203,7 @@ pub fn recover_with_options<T: WriteStore>(
     head: Snapshot,
     mode: RecoveryMode,
 ) -> Result<(Repository<T>, RecoveryReport)> {
-    recover(sources, target, owner, head, mode, None, None)
+    recover(sources, target, owner, head, mode, Destination::Empty, None)
 }
 
 /// Start or resume a single recovery using a dedicated, exclusive external
@@ -216,7 +216,15 @@ pub fn recover_resumable<T: WriteStore>(
     mode: RecoveryMode,
     state: &mut dyn AnchorStore,
 ) -> Result<(Repository<T>, RecoveryReport)> {
-    recover(sources, target, owner, head, mode, Some(state), None)
+    recover(
+        sources,
+        target,
+        owner,
+        head,
+        mode,
+        Destination::Resume(state),
+        None,
+    )
 }
 
 /// Only a validated external recovery record can authorize resuming into an
@@ -278,15 +286,26 @@ impl RecoveryPermit {
     }
 }
 
+enum Destination<'a> {
+    Empty,
+    Resume(&'a mut dyn AnchorStore),
+    Regroup,
+}
 fn recover<T: WriteStore>(
     sources: &[&dyn ReadStore],
     mut target: T,
     owner: ViewKey,
     head: Snapshot,
     mode: RecoveryMode,
-    state: Option<&mut dyn AnchorStore>,
+    destination: Destination<'_>,
     mut callback: IntegrityCallback<'_>,
 ) -> Result<(Repository<T>, RecoveryReport)> {
+    let regroup = matches!(destination, Destination::Regroup);
+    let state = if let Destination::Resume(state) = destination {
+        Some(state)
+    } else {
+        None
+    };
     let location = target.location()?;
     if sources.is_empty()
         || owner.repository() != head.repository
@@ -396,7 +415,7 @@ fn recover<T: WriteStore>(
         current.digest = root.previous;
     }
     unavailable.reverse();
-    let protected_through = if unavailable.is_empty() {
+    let protected_through = if !regroup && unavailable.is_empty() {
         rescue.copy(&target, &owner, None)?
     } else {
         None
@@ -437,14 +456,29 @@ impl<S: ReadStore> Repository<S> {
         target: T,
         callback: IntegrityCallback<'_>,
     ) -> Result<(Repository<T>, RecoveryReport)> {
+        self.distinct_target(&target)?;
         recover(
             &[&self.store],
             target,
             ViewKey::from_secret(self.head.repository, self.owner.secret())?,
             self.head,
             RecoveryMode::FullHistory,
-            None,
+            Destination::Empty,
             callback,
+        )
+    }
+    pub(crate) fn copy_before_regroup<T: WriteStore>(
+        &self,
+        target: T,
+    ) -> Result<(Repository<T>, RecoveryReport)> {
+        recover(
+            &[&self.store],
+            target,
+            ViewKey::from_secret(self.head.repository, self.owner.secret())?,
+            self.head,
+            RecoveryMode::FullHistory,
+            Destination::Regroup,
+            None,
         )
     }
     /// Push only signed successors to an existing copy. The caller retains
@@ -459,8 +493,8 @@ impl<S: ReadStore> Repository<S> {
         target: &mut T,
         after: Snapshot,
     ) -> Result<(Snapshot, Option<Snapshot>)> {
-        if self.store.location()? == target.location()?
-            || after.repository != self.head.repository
+        self.distinct_target(target)?;
+        if after.repository != self.head.repository
             || after.sequence == 0
             || after.sequence > self.head.sequence
             || repository::probe(target)? != Some(after.repository)

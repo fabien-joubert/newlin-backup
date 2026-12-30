@@ -202,6 +202,32 @@ Use `rebuild_indexes` on the active publisher to reconstruct derived checkpoints
 
 Keep independent copies. A stream can return an authenticated prefix before a later error. Discard incomplete output. `restore_file` is an explicit plaintext export to a new destination. A crash can leave private staging data.
 
+## Retention and compaction
+
+Use a second empty private directory or dedicated S3 prefix with enough capacity for a complete copy. Keep the original until the replacement has been independently reopened and tested. A failed operation can leave partial data in the new location. Only accept a completed report. The library never deletes the original or switches locations automatically.
+
+| Goal | API | What survives |
+| --- | --- | --- |
+| Regroup immediate parity and omit abandoned writes | `writer.compact(target)` | Entire signed history, snapshot and version IDs, grants, operation IDs and original credentials. A new maintenance checkpoint and regrouped parity are published in the destination. |
+| Keep selected backups under fresh credentials | `repo.compact_snapshots(target, credentials, retention, parity)` | Selected trees and streams, ordering, contents, metadata and times. New repository identity and new IDs. Reissue grants explicitly. Standalone low-level versions, original journal and operation IDs stay only in the source. |
+
+```rust,no_run
+use steady_backup::*;
+fn keep_last(repo: &Repository<Disk>, empty: Disk, fresh_key: &Id)
+    -> std::io::Result<CompactionReport> {
+    let (copy, report) = repo.compact_snapshots(
+        empty, Credentials::Key(fresh_key), Retention::Latest(30), Parity::RECOMMENDED,
+    )?;
+    assert!(report.integrity.healthy());
+    println!("{} payload bytes", copy.usage()?.bytes);
+    Ok(report)
+}
+```
+
+Generate and save the fresh key before starting. Alternatively supply a fresh password. `Retention::All` re-encrypts all user snapshots. `Only(vec![id1, id2])` selects specific ones. Empty, duplicate or unknown selections fail before initialization. The report maps old IDs to new ones. Input data is streamed and checked against each authenticated size and digest. During this offline rebuild, protection is computed once across the selected data before final verification.
+
+Stop writers during full compaction. Publishing independently to the old and new locations can fork history. If the original used an anchor, keep it with the original only. Use autonomous open on the new copy. Full compaction uses the highest recorded snapshot request, the saved policy or the current catalog rate, whichever is greater. It can change which failures are recoverable together. Compacting small repositories may increase their size. Compare `usage()` at rest on both locations. It includes unreachable objects but excludes directory allocation, provider versions and billing overhead. Reclaim physical space by retiring the old location under your own retention policy after acceptance.
+
 ## Large repositories
 
 If your application already accepted a verified journal position, retain its `Snapshot::to_bytes()` outside the repository. Pass that trusted position to `Repository::open_since(store, credentials, trusted)` or `open_read_only_since`. These operations authenticate genesis, check that exact boundary and verify each later publication. A stale listing or mismatched boundary fails. Use ordinary open on a new client and `verify_all` to recheck the complete history.
@@ -222,7 +248,7 @@ The optional low-level `RepositoryWriter::create` and `RepositoryWriter::open` p
 
 Enable the optional `s3` feature and supply HTTPS endpoint, bucket, region, prefix, URL style and a credential callback. Support conditional creates, readback, ordered listing on initialization and discovery and exact-version reads. Use a dedicated namespace protected against replacement and deletion, including by lifecycle rules. A conditional probe leaves a small immutable canary. Never log signed URLs. Credentials are independent of repository keys.
 
-No provider policy, app-specific metadata, background service, garbage collection, destructive repair, bidirectional sync or automatic old-format conversion is included. This keeps placement, retention, recovery policy and acceptance decisions in the caller.
+Provider policy, app-specific metadata, background services, in-place deletion, bidirectional sync and old-format conversion remain outside the library. This keeps placement, retention, recovery policy and acceptance decisions in the caller.
 
 ## Reproduce
 

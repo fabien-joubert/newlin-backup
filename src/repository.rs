@@ -325,6 +325,21 @@ fn load(store: &impl ReadStore, owner: &ViewKey, head: Snapshot) -> Result<(Plai
     Ok((root.indexes.search_state(), root.delivery))
 }
 impl<S: WriteStore> RepositoryWriter<S> {
+    /// Only used after a full, verified copy into an empty location.
+    pub(crate) fn from_copy(view: Repository<S>, authority: Owner) -> Result<Self> {
+        if view.head.repository != authority.identity()? {
+            return Err(invalid("unexpected copy identity"));
+        }
+        Ok(Self {
+            parity: view.saved_parity()?,
+            view,
+            authority,
+            protection: None,
+            anchor: None,
+            uncertain: false,
+            prepared: true,
+        })
+    }
     pub fn view_key(&self) -> Result<ViewKey> {
         self.authority.view_key()
     }
