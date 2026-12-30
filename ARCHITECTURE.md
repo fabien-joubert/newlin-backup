@@ -25,6 +25,14 @@ A pack contains ciphertext segments. A capability identifies an exact interval, 
 
 The directory contains five tables. Versions resolve handles to manifests. Blocks enable exact reuse. Rights record decisions. Operations bind retry IDs to outcomes. The catalog links user backups to versions. Each table carries searchable roots and the changes published at that position. Replaying authenticated changes can rebuild derived search indexes. That cannot recreate missing file bytes.
 
+## Streaming backup and restore
+
+Within V3 limits, `Stream` accepts a non-seekable Rust `Read` with no known length. The writer processes blocks incrementally and uploads packs of at most 16 MiB. Supply an expected size or digest when an early end of input must be detected.
+
+Given a version ID, `Repository::restore` sends verified blocks in order to a `Write` destination. On healthy S3 storage the reader fetches metadata and byte ranges for the selected version. Neither direction requires a local repository mirror or a whole-file staging buffer. Accept the complete output only after success, since the final length and digest checks can fail after bytes have been emitted.
+
+For random access, `VirtualFile::read_at` checks the blocks it touches. Even a one-byte read can require a full block. Content buffers are bounded independently of file length. Journal discovery, catalog entries, caches and parity recovery can add memory use and storage requests.
+
 ## What a successful operation establishes
 
 | Event | Evidence | What may still fail |

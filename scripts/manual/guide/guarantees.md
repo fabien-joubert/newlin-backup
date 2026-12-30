@@ -14,3 +14,4 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | 08 | Limited access | A restricted reader can restore versions granted to it. Revocation stops future grants and cannot erase past access. |
 | 09 | File recovery | Salvage can recover complete, verifiable files across gaps. A recovered file proves neither the completeness nor the date of the backup. |
 | 10 | V3 compatibility | Starting at 0.6.0, V3 releases must read and append to each other’s repositories. This commitment covers stored data. |
+| 11 | [Streaming backup and restore](../../../ARCHITECTURE.md#streaming-backup-and-restore) | Back up a stream directly to S3 and restore a file to a stream without downloading the whole repository or staging the entire file locally. |
