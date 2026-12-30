@@ -99,7 +99,9 @@ A streaming decoder holds the descent stack, the current block stripe and the st
 
 **Strict verification.** Sum the journal walk, visits to every change tree and current index, all recorded pack bytes, all delivery checks, catalog resolution and complete restores of every version. Add the work for any remaining block rows. Reused content still contributes to the logical sum B. For each block occurrence the implementation searches a sorted proof table of at most 2^20 entries, then uses paged lookups for the tail. It can revisit packs. The count of distinct physical objects alone is insufficient.
 
-The verifier caches up to four ciphertext packs. Its proof table retains two 32-byte values per row and one coverage bit per row (64 MiB plus 128 KiB at capacity, excluding allocation overhead). Add pending snapshot headers, names for the current snapshot, page caches, work queues and codec buffers. Repair and strict verification have different costs and success conditions.
+The verifier caches up to four ciphertext packs. Its proof table retains two 32-byte values per row and one coverage bit per row (64 MiB plus 128 KiB at capacity, excluding allocation overhead). The overflow cache retains up to 16,384 additional exact proofs. A lookup can avoid a repeated probe only when the reference matches. The final sweep checks every remaining row. Add page caches, work queues and codec buffers.
+
+A bounded sort groups the version index by physical manifest location. A second join matches catalog ranks to manifest membership using the full snapshot identity. The name sort checks duplicate names and parent order. For V versions and E entries these operations add O(V log(V + 1) + E log(E + 1)) comparisons at fixed name limits, with encrypted temporary runs above 16 MiB per batch. This removes the old per-entry version lookup and the second manifest decode. See [verification costs](INTEGRITY.md) for historical runs, recovery, sampling, scratch space and S3 traffic.
 
 ## Compare backups
 

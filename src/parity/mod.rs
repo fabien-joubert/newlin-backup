@@ -21,12 +21,13 @@ mod inspect;
 pub use inspect::{GroupMargin, ProtectionCoverage};
 mod read;
 mod repair;
+mod scrub;
 mod search;
 pub(crate) use catalog::signed_hint;
 use catalog::*;
 pub(crate) use catalog::{bootstrap, last_hint, root_sequence};
 use codec::*;
-pub(crate) use read::{genesis_bytes, open_root, salvage_read};
+pub(crate) use read::{genesis_bytes, open_root, opening_genesis, salvage_read};
 pub(crate) use repair::Rescue;
 
 #[doc = include_str!("../../PARITY.md")]
@@ -373,6 +374,8 @@ pub type IntegrityCallback<'a> =
     Option<&'a mut (dyn FnMut(IntegrityEvent) -> Result<()> + Send + 'a)>;
 
 struct Observer<'a> {
+    positions: BTreeMap<String, usize>,
+    repaired: std::collections::VecDeque<(String, Vec<u8>)>,
     report: IntegrityReport,
     callback: IntegrityCallback<'a>,
     budget: Option<u64>,
@@ -380,6 +383,8 @@ struct Observer<'a> {
 impl<'a> Observer<'a> {
     fn new(head: Snapshot, scope: CheckScope, callback: IntegrityCallback<'a>) -> Self {
         Self {
+            positions: BTreeMap::new(),
+            repaired: Default::default(),
             budget: None,
             report: IntegrityReport::new(head, scope),
             callback,
@@ -392,7 +397,7 @@ impl<'a> Observer<'a> {
         Ok(())
     }
     fn damage(&mut self, name: &str, damage: Damage) -> Result<()> {
-        if self.report.incidents.iter().any(|i| i.object == name) {
+        if self.positions.contains_key(name) {
             return Ok(());
         }
         let kind = match name.as_bytes().first() {
@@ -409,11 +414,16 @@ impl<'a> Observer<'a> {
             damage,
             resolution: Resolution::Pending,
         };
+        self.positions
+            .insert(name.to_owned(), self.report.incidents.len());
         self.report.incidents.push(i.clone());
         self.send(IntegrityEvent::Incident(i))
     }
     fn resolve(&mut self, name: &str, resolution: Resolution) -> Result<()> {
-        if let Some(i) = self.report.incidents.iter_mut().find(|i| i.object == name)
+        if let Some(i) = self
+            .positions
+            .get(name)
+            .and_then(|&idx| self.report.incidents.get_mut(idx))
             && i.resolution != resolution
         {
             i.resolution = resolution;

@@ -31,6 +31,7 @@ TECHNICAL = {
     "NAVIGATION.md": ("Guide", "Browse a snapshot"),
     "DIFF.md": ("Guide", "Compare backups"),
     "SALVAGE.md": ("Guide", "Salvage files"),
+    "INTEGRITY.md": ("Guide", "Verify integrity"),
     "PARITY.md": ("Guide", "Protection & inspection"),
     "ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
     "GUARANTEES.md": ("Guide", "Threats & guarantees"),

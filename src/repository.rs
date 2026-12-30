@@ -151,26 +151,30 @@ pub(crate) fn genesis(raw: &[u8]) -> Result<(Snapshot, &[u8])> {
     Ok((head, signed.unlock))
 }
 
-fn unlock_owner(store: &impl ReadStore, credentials: Credentials<'_>) -> Result<(Owner, Snapshot)> {
+fn unlock_owner(
+    store: &impl ReadStore,
+    credentials: Credentials<'_>,
+) -> Result<(Owner, Snapshot, Vec<crate::Incident>)> {
     init()?;
-    let raw = crate::parity::genesis_bytes(store)?;
+    let mut opening = Vec::new();
+    let raw = crate::parity::opening_genesis(store, &mut opening)?;
     let (head, record) = genesis(&raw)?;
-    Ok((credentials.unlock(head.repository, record)?, head))
+    Ok((credentials.unlock(head.repository, record)?, head, opening))
 }
 impl<S: ReadStore> Repository<S> {
     /// Open an exact journal position supplied by a trusted caller.
     /// Checks genesis and the selected root without walking earlier history. O(1) bounded reads
     /// and buffers on intact storage.
     pub fn open_at(store: S, owner: ViewKey, head: Snapshot) -> Result<Self> {
+        let mut opening = Vec::new();
         if owner.repository != head.repository
-            || genesis(&crate::parity::genesis_bytes(&store)?)?
+            || genesis(&crate::parity::opening_genesis(&store, &mut opening)?)?
                 .0
                 .repository
                 != head.repository
         {
             return Err(invalid("foreign repository"));
         }
-        let mut opening = Vec::new();
         let (_, root) = crate::parity::open_root(
             &store,
             &owner,
@@ -192,16 +196,17 @@ impl<S: ReadStore> Repository<S> {
     /// Verifies predecessor links in order. O(names + publications) on a healthy local store, one
     /// root plus listing state. A hidden suffix can go undetected.
     pub fn open_read_only(store: S, credentials: Credentials<'_>) -> Result<Self> {
-        let (owner, first) = unlock_owner(&store, credentials)?;
-        Self::discover(store, owner.view_key()?, first, first)
+        let (owner, first, opening) = unlock_owner(&store, credentials)?;
+        Self::discover(store, owner.view_key()?, first, first, opening)
     }
     /// Discover using an owner-wide read-only key.
     /// Walks the signed journal without an unlock step. O(names + publications) on a healthy
     /// local store, one root plus listing state.
     pub fn open_view(store: S, owner: ViewKey) -> Result<Self> {
-        let raw = crate::parity::genesis_bytes(&store)?;
+        let mut opening = Vec::new();
+        let raw = crate::parity::opening_genesis(&store, &mut opening)?;
         let first = genesis(&raw)?.0;
-        Self::discover(store, owner, first, first)
+        Self::discover(store, owner, first, first, opening)
     }
     /// Revalidate a caller-trusted prefix boundary and every successor.
     /// This skips earlier journal reads. Keep the checkpoint outside this store.
@@ -212,10 +217,16 @@ impl<S: ReadStore> Repository<S> {
         credentials: Credentials<'_>,
         trusted: Snapshot,
     ) -> Result<Self> {
-        let (owner, first) = unlock_owner(&store, credentials)?;
-        Self::discover(store, owner.view_key()?, first, trusted)
+        let (owner, first, opening) = unlock_owner(&store, credentials)?;
+        Self::discover(store, owner.view_key()?, first, trusted, opening)
     }
-    fn discover(store: S, owner: ViewKey, first: Snapshot, trusted: Snapshot) -> Result<Self> {
+    fn discover(
+        store: S,
+        owner: ViewKey,
+        first: Snapshot,
+        trusted: Snapshot,
+        mut opening: Vec<crate::Incident>,
+    ) -> Result<Self> {
         if first.repository != owner.repository
             || trusted.repository != first.repository
             || trusted.sequence == 0
@@ -229,7 +240,6 @@ impl<S: ReadStore> Repository<S> {
         }
         let mut previous = [0; 32];
         let mut head = first;
-        let mut opening = Vec::new();
         let mut current = None;
         for n in trusted.sequence..=last {
             let (pin, root) =
@@ -313,8 +323,8 @@ impl<S: WriteStore> Repository<S> {
     /// Follows the signed chain and loads the parity policy. O(names + publications) on a healthy
     /// local store plus a catalog scan at worst. Keeps one root and listing state.
     pub fn open(store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
-        let (authority, first) = unlock_owner(&store, credentials)?;
-        Self::writer_since(store, authority, first, first)
+        let (authority, first, opening) = unlock_owner(&store, credentials)?;
+        Self::writer_since(store, authority, first, first, opening)
     }
     /// Open using a previously accepted journal pin as a trusted lower bound.
     /// Checks the linked suffix and loads the saved policy. O(listing + suffix) plus a possible
@@ -324,16 +334,17 @@ impl<S: WriteStore> Repository<S> {
         credentials: Credentials<'_>,
         trusted: Snapshot,
     ) -> Result<RepositoryWriter<S>> {
-        let (authority, first) = unlock_owner(&store, credentials)?;
-        Self::writer_since(store, authority, first, trusted)
+        let (authority, first, opening) = unlock_owner(&store, credentials)?;
+        Self::writer_since(store, authority, first, trusted, opening)
     }
     fn writer_since(
         store: S,
         authority: Owner,
         first: Snapshot,
         trusted: Snapshot,
+        opening: Vec<crate::Incident>,
     ) -> Result<RepositoryWriter<S>> {
-        let view = Self::discover(store, authority.view_key()?, first, trusted)?;
+        let view = Self::discover(store, authority.view_key()?, first, trusted, opening)?;
         Ok(RepositoryWriter {
             parity: view.saved_parity()?,
             protection: None,
@@ -573,6 +584,17 @@ impl<S: WriteStore> RepositoryWriter<S> {
     }
 }
 impl<S: ReadStore> Repository<S> {
+    // Preserve the authenticated view when changing only its read adapter.
+    pub(crate) fn on_store<T: ReadStore>(&self, store: T) -> Result<Repository<T>> {
+        Ok(Repository {
+            store,
+            head: self.head,
+            state: self.state.clone(),
+            delivery: self.delivery.clone(),
+            opening: self.opening.clone(),
+            owner: ViewKey::from_secret(self.head.repository, self.owner.secret())?,
+        })
+    }
     pub(crate) fn publication_at(&self, sequence: u64) -> Result<Option<(Snapshot, Plain)>> {
         let mut found = None;
         self.history_from(self.head, |head, root| {
@@ -589,8 +611,12 @@ impl<S: ReadStore> Repository<S> {
         mut visit: impl FnMut(Snapshot, Root) -> Result<bool>,
     ) -> Result<()> {
         while current.sequence > 0 {
-            let raw = required(&self.store, &commit_name(current.sequence))?;
-            let root = private_root(&self.owner, current, &raw)?;
+            let name = commit_name(current.sequence);
+            let raw = required(&self.store, &name)?;
+            let root = private_root(&self.owner, current, &raw).or_else(|e| {
+                let raw = self.store.repair_object(crate::audit::Repair, &name, e)?;
+                private_root(&self.owner, current, &raw)
+            })?;
             let previous = root.previous;
             if !visit(current, root)? {
                 break;

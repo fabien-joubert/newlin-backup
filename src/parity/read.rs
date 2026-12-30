@@ -29,7 +29,14 @@ pub(super) fn candidate(store: &dyn ReadStore, name: &str) -> Result<(Option<Vec
 }
 
 pub(crate) fn genesis_bytes(store: &dyn ReadStore) -> Result<Vec<u8>> {
-    if let Some(raw) = candidate(store, &commit_name(1))?.0
+    opening_genesis(store, &mut Vec::new())
+}
+pub(crate) fn opening_genesis(
+    store: &dyn ReadStore,
+    incidents: &mut Vec<Incident>,
+) -> Result<Vec<u8>> {
+    let (primary, damage) = candidate(store, &commit_name(1))?;
+    if let Some(raw) = primary
         && repository::genesis(&raw).is_ok()
     {
         return Ok(raw);
@@ -45,7 +52,14 @@ pub(crate) fn genesis_bytes(store: &dyn ReadStore) -> Result<Vec<u8>> {
             found = Some(raw);
         }
     }
-    found.ok_or_else(|| invalid("missing or invalid signed genesis"))
+    let raw = found.ok_or_else(|| invalid("missing or invalid signed genesis"))?;
+    incidents.push(Incident {
+        object: commit_name(1),
+        kind: ObjectKind::Journal,
+        damage,
+        resolution: Resolution::Replica,
+    });
+    Ok(raw)
 }
 
 pub(crate) fn open_root(
@@ -87,7 +101,11 @@ pub(crate) fn open_root(
     } else {
         search::journal(store, owner, sequence, last, pin, &mut observer)?
     };
-    incidents.extend(observer.report.incidents);
+    for i in observer.report.incidents {
+        if sequence != 1 || incidents.first() != Some(&i) {
+            incidents.push(i)
+        }
+    }
     read(&replacement)
 }
 
@@ -105,6 +123,7 @@ pub(super) fn available(
             }
             Ok(Some(_)) => Damage::Corrupt,
             Ok(None) => Damage::Missing,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(e),
             Err(e) => damage_kind(&e).unwrap_or_else(|| {
                 error = Some(e.kind());
                 Damage::Unreadable
@@ -135,9 +154,18 @@ pub(super) fn reconstruct(
     o: &Object,
     observer: &mut Observer<'_>,
 ) -> Result<Vec<u8>> {
+    if let Some((_, bytes)) = observer.repaired.iter().find(|(name, _)| name == &o.name)
+        && o.valid(bytes)?
+    {
+        return Ok(bytes.clone());
+    }
     match g.recover(o, |other| available(sources, other, observer)) {
         Ok(raw) => {
             observer.resolve(&o.name, Resolution::Reconstructed)?;
+            if observer.repaired.len() >= 2 {
+                observer.repaired.pop_front();
+            }
+            observer.repaired.push_back((o.name.clone(), raw.clone()));
             Ok(raw)
         }
         Err(e) => {
@@ -166,6 +194,9 @@ impl Healing<'_, '_> {
             .observer
             .lock()
             .map_err(|_| invalid("observer poisoned"))?;
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Err(error);
+        }
         if damage_kind(&error).is_none() {
             observer.report.search_incomplete = true;
             observer.damage(name, Damage::Unreadable)?;
@@ -232,7 +263,32 @@ impl ReadStore for Healing<'_, '_> {
     fn location(&self) -> Result<Id> {
         self.store.location()
     }
+    fn repair_object(
+        &self,
+        _: crate::audit::Repair,
+        name: &str,
+        error: io::Error,
+    ) -> Result<Vec<u8>> {
+        self.recover(name, error)
+    }
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        // Navigation probes optional slots. Their absence carries no claim
+        // about V3 data, and no V3 directory protects these projections.
+        if name.starts_with(['i', 'j']) {
+            return self.store.get(name);
+        }
+        if name.starts_with('p')
+            && self.checked.is_none()
+            && let Some((_, bytes)) = self
+                .observer
+                .lock()
+                .map_err(|_| invalid("observer poisoned"))?
+                .repaired
+                .iter()
+                .find(|(key, _)| key == name)
+        {
+            return Ok(Some(bytes.clone()));
+        }
         let raw = self.store.get(name);
         let error = match raw {
             Ok(Some(bytes)) => {
@@ -253,6 +309,9 @@ impl ReadStore for Healing<'_, '_> {
         self.recover(name, error).map(Some)
     }
     fn range(&self, name: &str, offset: usize, len: usize) -> Result<Vec<u8>> {
+        if name.starts_with('j') {
+            return self.store.range(name, offset, len);
+        }
         if self.checked.is_some_and(|c| c.members.contains_key(name))
             || self
                 .pack
@@ -450,21 +509,37 @@ impl<S: ReadStore> Repository<S> {
         self.restore_with_report(version, io::sink(), callback)
     }
     /// Inspect originals and parity, then verify the readable view. O(bytes visited) decoding
-    /// plus index and recovery work. Retain the protection map and report. Check healthy() even
+    /// plus index probes, sorting and recovery work. Retain the protection map and report. Check healthy() even
     /// on success.
     pub fn check(&self) -> std::result::Result<IntegrityReport, IntegrityError> {
         self.check_integrity(None)
     }
     /// Read all original objects, including redundant copies, with fresh caches.
     /// Successful logical verification of a repaired view is not a receipt for the source.
-    /// Scan groups and verify with progress. O(bytes visited) decoding plus index and
+    /// Scan groups and verify with progress. O(bytes visited) decoding plus index, sorting and
     /// reconstruction work. Keep the protection map, verifier state and incidents.
     pub fn check_integrity(
         &self,
         callback: IntegrityCallback<'_>,
     ) -> std::result::Result<IntegrityReport, IntegrityError> {
+        let view = self
+            .on_store(audit::Source::fresh(&self.store))
+            .map_err(|cause| IntegrityError {
+                cause,
+                report: Box::new(IntegrityReport::new(self.head, CheckScope::Repository)),
+            })?;
+        view.inspect_cached(callback)
+    }
+    fn inspect_cached(
+        &self,
+        callback: IntegrityCallback<'_>,
+    ) -> std::result::Result<IntegrityReport, IntegrityError> {
         let mut observer = Observer::new(self.head, CheckScope::Repository, callback);
         let result = (|| {
+            for i in &self.opening {
+                observer.damage(&i.object, i.damage)?;
+                observer.resolve(&i.object, i.resolution)?;
+            }
             observer.report.inspection =
                 Some((self.store.location()?, std::time::SystemTime::now()));
             let catalog = Catalog::find(&self.store, &self.owner, self.head).inspect_err(|e| {

@@ -7,7 +7,10 @@ use crate::{
 };
 use std::path::Path;
 mod pages;
+mod proof;
 mod sort;
+pub(crate) use proof::CatalogProof;
+pub(crate) use sort::AuditSort;
 mod view;
 pub use view::{BrowsePage, BrowsePosition, BrowseReport, PathLookup, SnapshotView};
 
@@ -117,6 +120,15 @@ fn scan_owner<S: ReadStore>(
     options: BrowseOptions,
     add: &mut dyn FnMut(u64, &SnapshotEntry) -> Result<()>,
 ) -> Result<()> {
+    scan_manifests(repo, info, options, add, |_| Ok(()))
+}
+fn scan_manifests<S: ReadStore>(
+    repo: &Repository<S>,
+    info: SnapshotInfo,
+    options: BrowseOptions,
+    add: &mut dyn FnMut(u64, &SnapshotEntry) -> Result<()>,
+    mut visit: impl FnMut(file::Manifest) -> Result<()>,
+) -> Result<()> {
     let seq = info.id.sequence();
     let session = repo.read_session(options.read)?;
     let mut rank = 0u64;
@@ -138,6 +150,7 @@ fn scan_owner<S: ReadStore>(
             .ok_or_else(|| invalid("missing membership"))?;
         membership(info, e)?;
         add(rank, e)?;
+        visit(file.into_manifest())?;
         Ok(true)
     })?;
     if rank != info.entries {
@@ -145,6 +158,56 @@ fn scan_owner<S: ReadStore>(
     }
     Ok(())
 }
+// Use the same validated, bounded external ordering as an unindexed browse.
+// Never invoke the automatic recovery path on a strict verification.
+pub(crate) fn checked_entries<S: ReadStore>(
+    repo: &Repository<S>,
+    info: SnapshotInfo,
+    options: BrowseOptions,
+    visit: impl FnMut(file::Manifest) -> Result<()>,
+) -> Result<()> {
+    options.check()?;
+    let mut names = sort::Sorter::new(options, repo.store.local_root());
+    scan_manifests(
+        repo,
+        info,
+        options,
+        &mut |rank, e| names.add(rank, e),
+        visit,
+    )?;
+    sort::ordered(
+        names,
+        true,
+        info.id,
+        false,
+        |_| Err(io::Error::other("temporary audit sort unavailable")),
+        |_| Ok(true),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn check_navigation<S: ReadStore>(
+    repo: &Repository<S>,
+    info: SnapshotInfo,
+    verify: bool,
+) -> Result<u64> {
+    let publication = origin(repo, info.id)?;
+    let index = pages::Binding::new(&repo.owner, info, publication)?
+        .load(&repo.store, 1 << 20)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "navigation index not installed"))?;
+    let table = Tree::new(repo, CATALOG)?;
+    let session = repo.read_session(ReadOptions::default())?;
+    index.search(&repo.store, &[], None, |row| {
+        membership(info, &row.entry)?;
+        if verify {
+            view::check_rank(repo, &table, &row)?;
+            view::check_entry(session.open_file(row.entry.version)?.metadata(), &row.entry)?;
+        }
+        Ok(true)
+    })?;
+    Ok(info.entries)
+}
+
 fn origin<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> Result<Snapshot> {
     if repo.head.sequence == id.sequence() {
         return Ok(repo.head);

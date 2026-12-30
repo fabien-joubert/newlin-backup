@@ -17,3 +17,4 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | 11 | [Streaming backup and restore](../../../ARCHITECTURE.md#streaming-backup-and-restore) | Back up a stream directly to S3 and restore a file to a stream without downloading the whole repository or staging the entire file locally. |
 | 12 | [Read-only comparison](../../../DIFF.md) | Compare files in one logical pass. A fast inventory compares recorded content. Full verification checks whether the selected bytes can still be read. |
 | 13 | [Path lookup](../../../NAVIGATION.md) | A signed index can locate a file without opening its neighbors. Restore verifies the selected version and all its bytes. A gap cannot prove that a path is absent. |
+| 14 | [Scoped verification](../../../INTEGRITY.md) | Choose one block, a file or a larger scope. A successful reconstruction keeps the original damage visible. A sample covers only the selected items. |

@@ -12,7 +12,7 @@ Read the [introduction](scripts/manual/guide/introduction.md), [back up a folder
 
 Download the `steady-backup-v3` artifact from CI, extract it and open `index.html`. The archive includes Markdown, standalone SVGs, the license and public test objects. No server, scripts or network connection are needed to read it. Never use example credentials for real data.
 
-The **Technical manual** link opens the detailed [restore](RESTORE.md), [navigation](NAVIGATION.md), [salvage](SALVAGE.md) and [protection](PARITY.md) procedures. It also covers [architecture](ARCHITECTURE.md), [threat scenarios](GUARANTEES.md#threat-scenarios), [format 3](FORMAT.md), [reader implementation](READER.md), [vectors](VECTORS.md), [complexity](ALGORITHMS.md) and [compatibility](COMPATIBILITY.md).
+The **Technical manual** link opens the detailed [restore](RESTORE.md), [navigation](NAVIGATION.md), [integrity checks](INTEGRITY.md), [salvage](SALVAGE.md) and [protection](PARITY.md) procedures. It also covers [architecture](ARCHITECTURE.md), [threat scenarios](GUARANTEES.md#threat-scenarios), [format 3](FORMAT.md), [reader implementation](READER.md), [vectors](VECTORS.md), [complexity](ALGORITHMS.md) and [compatibility](COMPATIBILITY.md).
 
 Build from the repository root with Python 3.10 or later, the native build prerequisites below and Rust 1.95.0 as used in CI. On Windows use `Scripts/python.exe` inside the virtual environment.
 
@@ -274,6 +274,8 @@ If your application already accepted a verified journal position, retain its `Sn
 `copy_since_with_protection` inherits previously acknowledged data under an identical signed catalog suffix. An unchanged copy reads no packs. A higher rate or a changed catalog can require more work. This incremental operation assumes the accepted prefix was retained. Check each destination independently before relying on it.
 
 ## Verifying a copy
+
+Use [scoped integrity checks](INTEGRITY.md) for a block, a file, a snapshot, metadata, indexes, the journal, parity or all signed history. `audit` reports the scope, original damage, recovery and traffic separately. `audit_pass` limits new reads and resumes from encrypted local observations. For a sample, `AuditOptions::sample(100)` draws up to 100 distinct blocks. Always inspect the returned status and coverage.
 
 Run `Repository::verify_all(limit, callback)` for completed version counts or `verify_with_progress(limit, callback)` for `VerificationProgress`. Use a positive limit. The detailed callback starts before the first history read and reports `History`, `Indexes`, `Versions` and `RemainingBlocks`. Counters describe completed work in different units. `stored_bytes` counts complete encrypted packs, including manifests. It excludes separate index pages and publications and can differ from network traffic. A percentage based on version count alone can reach 100% while blocks still need checking.
 

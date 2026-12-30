@@ -4,6 +4,9 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- Check V3 blocks, files, snapshots, metadata, indexes, journal entries, parity or all signed history with `audit`. Separate original damage from verified recovery. Inspect visible storage names independently with `audit_inventory`.
+- Resume a check inside a file with encrypted local progress, sample distinct blocks or whole file versions, and exercise the parity decoder without changing the source.
+- Group manifest reads by pack and match catalog entries with bounded encrypted sorts. See the [integrity guide](INTEGRITY.md) for S3 request counts and the two-million-version qualification.
 - Browse V3 trees by path, page through folders and resume ordered walks. New snapshots include optional encrypted navigation pages. Rebuild them on demand without rewriting the signed history.
 
 - Compare files in one logical pass and inspect snapshots or full backup histories with `diff_files`, `diff_snapshots` and `diff_repositories`. Supports restricted grants, optional full verification and per-side recovery reports without changing V3.

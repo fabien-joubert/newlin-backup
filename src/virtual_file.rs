@@ -42,6 +42,9 @@ impl<S: ReadStore> Reader<S> {
     }
 }
 impl<'a, S: ReadStore> VirtualFile<'a, S> {
+    pub(crate) fn into_manifest(self) -> Manifest {
+        self.manifest
+    }
     pub(crate) fn open(
         store: &'a S,
         repo: Id,

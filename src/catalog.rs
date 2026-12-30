@@ -6,7 +6,7 @@ use crate::{
     *,
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     io::Write,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -232,7 +232,7 @@ impl SnapshotEntry {
 
 // A configuration publication doesn't create an empty user snapshot.
 // The zero row is reserved for the latest explicit policy change.
-fn policy(value: &[u8], head: u64) -> Result<(u64, Parity)> {
+pub(crate) fn policy(value: &[u8], head: u64) -> Result<(u64, Parity)> {
     let [seq, rate] = decode(value, 50)?;
     let seq = u64::from_be_bytes(array(seq)?);
     if seq < 2 || seq > head {
@@ -394,46 +394,6 @@ impl<S: ReadStore> Repository<S> {
             .find(|e| e.kind == EntryKind::Stream && e.name == name)
             .ok_or_else(|| invalid("unknown snapshot stream"))?;
         self.restore_raw(entry.version, out, Parallelism::default())
-    }
-
-    pub(crate) fn verify_catalog(
-        &self,
-        tree: &Tree,
-        mut progress: impl FnMut() -> Result<()>,
-    ) -> Result<(u64, u64)> {
-        // Headers sort first. Consume the matching groups in the same scan,
-        // retaining names for just the current snapshot.
-        let session = self.read_session(ReadOptions::default())?;
-        let mut pending = VecDeque::new();
-        let mut names = BTreeMap::new();
-        let (mut count, mut entries) = (0, 0);
-        tree.scan(&self.store, None, |key, value| {
-            if key == row(0, 0) {
-                policy(value, self.head.sequence)?;
-            } else if key[..8] == [0; 8] {
-                let info = SnapshotInfo::parse(key, value, self.head.sequence)?;
-                count += 1;
-                if info.entries > 0 {
-                    pending.push_back(info);
-                }
-            } else {
-                let info = pending
-                    .front()
-                    .ok_or_else(|| invalid("unreferenced catalog entry"))?;
-                info.resolve(&session, &mut names, key, value)?;
-                entries += 1;
-                if names.len() as u64 == info.entries {
-                    pending.pop_front();
-                    names.clear();
-                }
-            }
-            progress()?;
-            Ok(true)
-        })?;
-        if !pending.is_empty() {
-            return Err(invalid("incomplete snapshot catalog"));
-        }
-        Ok((count, entries))
     }
 }
 

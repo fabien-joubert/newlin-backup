@@ -258,15 +258,30 @@ pub(crate) fn walk(
     bounds: (u64, u64),
     visit: &mut impl FnMut(&[u8], u64) -> Result<()>,
 ) -> Result<()> {
+    walk_from(store, repo, depth, refs, bounds, 0, visit)
+}
+pub(crate) fn walk_from(
+    store: &impl ReadStore,
+    repo: &Id,
+    depth: u8,
+    refs: &[u8],
+    bounds: (u64, u64),
+    after: u64,
+    visit: &mut impl FnMut(&[u8], u64) -> Result<()>,
+) -> Result<()> {
     let mut start = bounds.0;
     for row in entries(refs, depth, bounds)? {
         let r = &row[8..];
         let limit = end(row);
+        if limit <= after {
+            start = limit;
+            continue;
+        }
         if depth == 0 {
             visit(r, limit - start)?
         } else {
             let page = read(store, repo, PAGE, r, None)?;
-            walk(store, repo, depth - 1, &page, (start, limit), visit)?;
+            walk_from(store, repo, depth - 1, &page, (start, limit), after, visit)?;
         }
         start = limit;
     }

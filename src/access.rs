@@ -351,11 +351,18 @@ impl<S: ReadStore> Reader<S> {
         Ok(self.signed_envelope(n)?.map(|(caps, _)| caps))
     }
     pub(crate) fn signed_envelope(&self, n: u64) -> Result<Option<(Plain, Snapshot)>> {
-        let Some(bytes) = self.store.get(&name(&self.rid, n)?)? else {
+        self.envelope_from(&self.store, n)
+    }
+    pub(crate) fn envelope_from(
+        &self,
+        store: &impl ReadStore,
+        n: u64,
+    ) -> Result<Option<(Plain, Snapshot)>> {
+        let Some(bytes) = store.get(&name(&self.rid, n)?)? else {
             return Ok(None);
         };
         let ([aad, ct, cipher], head) =
-            checked_delivery(&self.store, self.key.repo, self.rid, n, &bytes)?;
+            checked_delivery(store, self.key.repo, self.rid, n, &bytes)?;
         let ct = kem::Ciphertext::from_bytes(ct).map_err(failure)?;
         let secret = kem::decapsulate(&ct, &self.key.kem()?.secret_key).map_err(failure)?;
         let capabilities = open(

@@ -2,6 +2,8 @@
 
 The [V3 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
 
+[Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
+
 ## Threat scenarios
 
 Assume a trusted writer, reader and local operating system, protected secrets and correct implementations of the specified algorithms. The storage operator can observe, replay, replace or withhold objects. Each claim below applies only to the view and bytes that the operation checks.
@@ -90,7 +92,9 @@ A virtual read authenticates the manifest, traversed reference pages and each in
 
 For each required location, open the exact accepted snapshot and run `verify_all` separately. The verifier starts with an empty private cache, follows the signed chain to genesis, checks delivered envelopes, journal delta trees and complete recorded packs, walks current indexes, resolves each snapshot catalog against its manifests, validates block identities and references, and recomputes every logical version's size and digest. It checks the location again before returning. It excludes abandoned objects and obsolete derived search checkpoints outside the current view.
 
-Each scan keeps up to four full ciphertext packs. Shared content outside these packs initially uses bounded range reads. Repeated misses on one pack can bring it into the cache. A sorted table holds at most 1,048,576 keyed block IDs and reference digests, with one coverage bit per row. A bit is set only after checking the plaintext identity and the exact reference digest while restoring a version. The verifier checks remaining rows independently, including blocks outside the table. Larger indexes require paged lookups. The table uses up to 64 MiB plus 128 KiB for the bits. Worker buffers and index pages add to this cost. The catalog check also holds the snapshot list and one snapshot’s entry names and metadata in memory.
+The strict verifier caches up to four full ciphertext packs and 128 small metadata pages. It reads shared content outside these packs by range and can promote a pack after repeated misses. The first 1,048,576 block rows use a sorted table of keyed IDs and reference digests with one coverage bit per row (64 MiB plus 128 KiB at capacity). A bit is set only after checking the plaintext identity and the exact reference digest. A separate cache keeps up to 16,384 exact matches from paged lookups beyond that prefix. Eviction can cost extra work. The final sweep checks every remaining row.
+
+The verifier sorts versions by physical pack, joins catalog ranks with authenticated manifests and checks names and parent order. Each sort uses bounded batches and can spill encrypted runs outside the repository. Allow temporary disk space proportional to the rows being sorted as well as RAM for active sorts, pages, workers and decoders. If the sort fails, verification cannot issue a receipt. See [verification costs](INTEGRITY.md#time-memory-and-s3-requests) for the separate scoped audit cache, progress storage and measurements.
 
 `verify_all` reports completed versions. `verify_with_progress` also reports history, index and remaining block work. A progress callback can cancel a scan. Only a successful return yields a `VerificationReceipt` covering the snapshot, location and counts. This is a process-local result. It carries no portable signature or promise of continued availability. A malicious backend can serve valid bytes during verification and withhold them later. Callers must decide how many independent locations to require and when to recheck them.
 

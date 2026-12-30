@@ -256,6 +256,24 @@ impl Sorter {
     }
 }
 
+// A failed run aborts an audit before it can return a complete verdict.
+pub(crate) struct AuditSort(Sorter);
+impl AuditSort {
+    pub(crate) fn new(root: Option<&Path>) -> Self {
+        Self(Sorter::new(BrowseOptions::default(), root))
+    }
+    pub(crate) fn push(&mut self, row: Vec<u8>) -> Result<()> {
+        self.0.push(Item(Zeroizing::new(row)))
+    }
+    pub(crate) fn finish(mut self, mut see: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+        self.0.prepare()?;
+        self.0.drain(|row| {
+            see(row)?;
+            Ok(true)
+        })?;
+        Ok(())
+    }
+}
 // Input errors are never confused with a scratch failure or an application
 // callback. Only scratch allocation / I/O can trigger a restart before emission.
 pub(super) fn ordered(

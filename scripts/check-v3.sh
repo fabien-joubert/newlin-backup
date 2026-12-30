@@ -75,6 +75,8 @@ rustdoc --edition 2024 --test NAVIGATION.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
 rustdoc --edition 2024 --test DIFF.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
+rustdoc --edition 2024 --test INTEGRITY.md -L "dependency=$release_dir/deps" \
+    --extern "steady_backup=$release_dir/libsteady_backup.rlib"
 # Execute the two examples together, including the documented second backup.
 # Use an isolated directory and binary content so a text conversion cannot pass.
 guide="$work/guide"
@@ -115,6 +117,7 @@ if grep -F '/__pycache__/' "$work/package-files"; then
 fi
 for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
     NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
+    INTEGRITY.md src/audit/*.rs src/parity/scrub.rs tests/integrity.rs \
     DIFF.md src/diff/*.rs src/diff/bytes/*.rs tests/diff.rs \
     scripts/manual/reference.py scripts/manual/dependencies.json \
     scripts/manual/guide/*.md scripts/manual/figures/*.svg; do

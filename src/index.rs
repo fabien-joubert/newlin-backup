@@ -323,8 +323,13 @@ impl Tree {
         visit: &mut impl FnMut(Id, &[u8]) -> Result<()>,
     ) -> Result<()> {
         let mut stack = vec![(id, None)];
+        let mut previous = None;
         while let Some(entries) = self.next_leaf(store, &mut stack, None)? {
             for (key, value) in entries {
+                if previous.is_some_and(|k| k >= key) {
+                    return Err(invalid("overlapping index leaves"));
+                }
+                previous = Some(key);
                 visit(key, &value)?;
             }
         }

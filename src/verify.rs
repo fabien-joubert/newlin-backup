@@ -78,23 +78,32 @@ impl CipherCache {
         true
     }
 }
-struct Fresh<'a, S> {
+pub(crate) struct Fresh<'a, S> {
     store: &'a S,
     cache: Mutex<CipherCache>,
+    pages: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
 }
 impl<S: ReadStore> Fresh<'_, S> {
+    pub(crate) fn new(store: &S) -> Fresh<'_, S> {
+        Fresh {
+            store,
+            cache: Mutex::default(),
+            pages: Mutex::default(),
+        }
+    }
     fn cache(&self) -> Result<std::sync::MutexGuard<'_, CipherCache>> {
         self.cache.lock().map_err(|_| invalid("cache poisoned"))
     }
     fn insert(&self, name: String, bytes: Vec<u8>) -> Result<()> {
         let mut cache = self.cache()?;
+        cache.packs.retain(|(k, _)| k != &name);
         if cache.packs.len() >= 4 {
             cache.packs.remove(0);
         }
         cache.packs.push((name, bytes));
         Ok(())
     }
-    fn prefetch_manifest(&self, reference: &[u8]) -> Result<()> {
+    pub(crate) fn prefetch_manifest(&self, reference: &[u8]) -> Result<()> {
         let name = pack::name(&pack::Reference::parse(reference)?.id);
         if self.cache()?.lookup(&name).is_none() {
             let data = required(self.store, &name)?;
@@ -104,19 +113,74 @@ impl<S: ReadStore> Fresh<'_, S> {
     }
     fn check(&self, (id, digest, size): (Id, Id, usize)) -> Result<()> {
         let name = pack::name(&id);
-        let bytes = required(self.store, &name)?;
+        let mut bytes = required(self.store, &name)?;
         if bytes.len() != size || hash(&bytes, None)? != digest {
-            return Err(invalid("physical pack mismatch"));
+            bytes = self.store.repair_object(
+                crate::audit::Repair,
+                &name,
+                invalid("physical pack mismatch"),
+            )?;
+            if bytes.len() != size || hash(&bytes, None)? != digest {
+                return Err(invalid("recovered pack mismatch"));
+            }
         }
         self.insert(name, bytes)
     }
 }
 impl<S: ReadStore> ReadStore for Fresh<'_, S> {
+    fn local_root(&self) -> Option<&std::path::Path> {
+        self.store.local_root()
+    }
     fn location(&self) -> Result<Id> {
         self.store.location()
     }
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        self.store.get(key)
+        if !key.starts_with('o') {
+            return self.store.get(key);
+        }
+        let pages = || {
+            self.pages
+                .lock()
+                .map_err(|_| invalid("page cache poisoned"))
+        };
+        if let Some(data) = pages()?.get(key) {
+            return Ok(Some(data.clone()));
+        }
+        let result = self.store.get(key)?;
+        if let Some(data) = &result
+            && data.len() <= 65536
+        {
+            let mut cache = pages()?;
+            if cache.len() >= 128 {
+                cache.clear()
+            }
+            cache.insert(key.to_owned(), data.clone());
+        }
+        Ok(result)
+    }
+    // A repaired pack can leave the four-pack window before the
+    // manifest pass. Only the internal healing adapter can replace it.
+    // The segment reader then checks its digest and AEAD binding again.
+    fn repair_range(
+        &self,
+        name: &str,
+        start: usize,
+        len: usize,
+        error: io::Error,
+    ) -> Result<Vec<u8>> {
+        let end = start
+            .checked_add(len)
+            .filter(|n| *n <= MAX_OBJECT)
+            .ok_or_else(|| invalid("invalid extent"))?;
+        let data = self
+            .store
+            .repair_object(crate::audit::Repair, name, error)?;
+        let part = data
+            .get(start..end)
+            .ok_or_else(|| invalid("truncated replacement"))?
+            .to_vec();
+        self.insert(name.to_owned(), data)?;
+        Ok(part)
     }
     fn range(&self, name: &str, start: usize, len: usize) -> Result<Vec<u8>> {
         let end = start
@@ -130,7 +194,9 @@ impl<S: ReadStore> ReadStore for Fresh<'_, S> {
         };
         let mut cache = self.cache()?;
         if let Some(data) = cache.lookup(name) {
-            return slice(data);
+            let result = slice(data);
+            drop(cache);
+            return result.or_else(|e| self.repair_range(name, start, len, e));
         }
         let promote = cache.promote(name);
         drop(cache);
@@ -138,10 +204,29 @@ impl<S: ReadStore> ReadStore for Fresh<'_, S> {
             return self.store.range(name, start, len);
         }
         let data = required(self.store, name)?;
-        let part = slice(&data)?;
+        let part = match slice(&data) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.repair_range(name, start, len, e),
+        };
         self.insert(name.to_owned(), data)?;
         Ok(part)
     }
+}
+
+// Manifest IDs are uniformly distributed. Sorting by physical pack and
+// offset prevents a whole-pack reload per version above the cache capacity.
+pub(crate) fn ordered_versions(
+    store: &impl ReadStore,
+    tree: &Tree,
+    mut visit: impl FnMut(Id, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut order = browse::AuditSort::new(store.local_root());
+    tree.scan(store, None, |id, part| {
+        let p = pack::Reference::parse(part)?;
+        order.push([p.id.as_slice(), &part[64..72], &id, part].concat())?;
+        Ok(true)
+    })?;
+    order.finish(|row| visit(array(&row[40..72])?, &row[72..]))
 }
 
 /// The current stage of a strict verification pass.
@@ -175,8 +260,8 @@ fn add(n: &mut u64, amount: u64) -> Result<u64> {
 impl<S: ReadStore> Repository<S> {
     /// Only the returned receipt attests completion. Progress can stop at any point.
     /// Check original packs, history, grants, indexes and full versions without repair. O(bytes
-    /// visited) plus index probes. Keep bounded proof and pack caches, pending headers and
-    /// current names.
+    /// visited) plus index probes and O(n log(n+1)) comparisons for n version and catalog rows.
+    /// Keep bounded proof and pack caches. Large sorts use encrypted temporary files.
     pub fn verify_all(
         &self,
         limit: u64,
@@ -197,11 +282,21 @@ impl<S: ReadStore> Repository<S> {
 
     /// The first notification precedes the journal scan. Return an error from
     /// any callback to stop. No existing read session participates.
-    /// Walk original history and verify every version. O(bytes visited) plus index probes. Retain
-    /// up to 2^20 block proofs, four cached packs, pending headers and current names.
+    /// Walk original history and verify every version. O(bytes visited) plus index probes and
+    /// O(n log(n+1)) comparisons for n version and catalog rows. Use bounded pack and proof
+    /// caches, including an overflow cache, and encrypted runs for large sorts.
     pub fn verify_with_progress(
         &self,
         limit: u64,
+        report: impl FnMut(VerificationProgress) -> Result<()>,
+    ) -> Result<VerificationReceipt> {
+        self.verify_bounded(limit, 1 << 20, report)
+    }
+
+    pub(crate) fn verify_bounded(
+        &self,
+        limit: u64,
+        proofs_limit: usize,
         mut report: impl FnMut(VerificationProgress) -> Result<()>,
     ) -> Result<VerificationReceipt> {
         if limit == 0 {
@@ -220,10 +315,7 @@ impl<S: ReadStore> Repository<S> {
             logical_bytes: 0,
         };
         report(p)?;
-        let fresh = Fresh {
-            store: &self.store,
-            cache: Mutex::default(),
-        };
+        let fresh = Fresh::new(&self.store);
         let mut stripe = Vec::new();
         let check = |jobs: &mut Vec<(Id, Id, usize)>, p: &mut VerificationProgress| -> Result<()> {
             let count = jobs.len();
@@ -243,14 +335,21 @@ impl<S: ReadStore> Repository<S> {
         self.history_from(self.head, |_, root| {
             let roots = root.indexes;
             let delivery = root.delivery.as_slice();
-            if !delivery.is_empty()
-                && required(&self.store, &access::mailbox(delivery)?)? != delivery
-            {
-                return Err(invalid("damaged grant"));
+            if !delivery.is_empty() {
+                let name = access::mailbox(delivery)?;
+                if required(&self.store, &name)? != delivery
+                    && self.store.repair_object(
+                        crate::audit::Repair,
+                        &name,
+                        invalid("damaged grant"),
+                    )? != delivery
+                {
+                    return Err(invalid("unexpected grant"));
+                }
             }
             for (index, t) in indexes.iter().zip(roots.0) {
                 for change in t.changes {
-                    index.visit_pages(&self.store, change, &mut |_, _| {
+                    index.visit_pages(&fresh, change, &mut |_, _| {
                         if add(&mut p.journal_rows, 1)?.is_multiple_of(limit.min(4096)) {
                             report(p)?;
                         }
@@ -274,15 +373,20 @@ impl<S: ReadStore> Repository<S> {
         check(&mut stripe, &mut p)?;
         p.phase = VerificationPhase::Indexes;
         report(p)?;
-        let (snapshots, catalog_entries) =
-            self.verify_catalog(&indexes[crate::index::CATALOG], || {
+        let fresh = &fresh;
+        let mut catalog = browse::CatalogProof::read(
+            fresh,
+            &indexes[crate::index::CATALOG],
+            self.head.sequence,
+            || {
                 if add(&mut p.index_rows, 1)?.is_multiple_of(limit) {
                     report(p)?;
                 }
                 Ok(())
-            })?;
+            },
+        )?;
         for table in [access::RIGHTS, resume::OPS] {
-            indexes[table].scan(&self.store, None, |_, entry| {
+            indexes[table].scan(fresh, None, |_, entry| {
                 if table == resume::OPS {
                     let [op, value] = decode(entry, 30)?;
                     let _: Id = array(op)?;
@@ -298,12 +402,12 @@ impl<S: ReadStore> Repository<S> {
         }
         // Sorted exact identities and encrypted-reference digests, capped at
         // 64 MiB plus one coverage bit per row. No probabilistic acceptance.
-        const PROOFS: usize = 1 << 20;
+
         let mut proofs = Vec::new();
         let mut count = 0u64;
-        indexes[BLOCKS].scan(&self.store, None, |id, r| {
+        indexes[BLOCKS].scan(fresh, None, |id, r| {
             pack::Reference::parse(r)?;
-            if proofs.len() < PROOFS {
+            if proofs.len() < proofs_limit {
                 proofs.push((id, hash(r, None)?));
             }
             add(&mut count, 1)?;
@@ -316,11 +420,14 @@ impl<S: ReadStore> Repository<S> {
         let key = self.owner.derive(b"DEDUP001")?;
         p.phase = VerificationPhase::Versions;
         report(p)?;
-        let mut linked = 0u64;
-        indexes[VERSIONS].scan(&self.store, None, |id, r| {
+
+        // Exact overflow proofs cut repeated lookups for hot blocks beyond the
+        // sorted prefix. Eviction only costs work in the remaining-block pass.
+        let mut hot = std::collections::BTreeMap::new();
+        ordered_versions(fresh, &indexes[VERSIONS], |id, r| {
             fresh.prefetch_manifest(r)?;
             let info = file::restore(
-                &fresh,
+                fresh,
                 &self.head.repository,
                 id,
                 r,
@@ -336,13 +443,27 @@ impl<S: ReadStore> Repository<S> {
                                 add(&mut p.blocks, 1)?;
                             }
                         }
-                        Err(_)
-                            if count > PROOFS as u64
-                                && indexes[BLOCKS]
-                                    .get(&self.store, &k)?
+                        Err(_) if count > proofs_limit as u64 => {
+                            let digest = hash(part, None)?;
+                            if let Some(expected) = hot.get(&k) {
+                                if *expected != digest {
+                                    return Err(invalid("unindexed block"));
+                                }
+                            } else {
+                                if indexes[BLOCKS]
+                                    .get(fresh, &k)?
                                     .as_deref()
                                     .map(Vec::as_slice)
-                                    == Some(part) => {}
+                                    != Some(part)
+                                {
+                                    return Err(invalid("unindexed block"));
+                                }
+                                if hot.len() == 16384 {
+                                    hot.clear();
+                                }
+                                hot.insert(k, digest);
+                            }
+                        }
                         _ => return Err(invalid("unindexed block")),
                     }
                     let prior = p.logical_bytes >> 26;
@@ -352,14 +473,15 @@ impl<S: ReadStore> Repository<S> {
                     Ok(())
                 },
             )?;
-            if info.entry.is_some() {
-                add(&mut linked, 1)?;
+            if let Some(e) = info.entry {
+                catalog.manifest(&e)?;
             }
             if add(&mut p.versions, 1)?.is_multiple_of(limit) {
                 report(p)?;
             }
-            Ok(true)
+            Ok(())
         })?;
+        let snapshots = catalog.finish(self.store.local_root(), self.head.sequence)?;
         if !p.versions.is_multiple_of(limit) {
             report(p)?;
         }
@@ -373,11 +495,13 @@ impl<S: ReadStore> Repository<S> {
             } else {
                 (None, 0)
             };
-            indexes[BLOCKS].scan(&self.store, after, |id, r| {
+            indexes[BLOCKS].scan(fresh, after, |id, r| {
                 let i = row as usize;
                 add(&mut row, 1)?;
-                if i >= proofs.len() || seen[i / 64] & (1 << (i % 64)) == 0 {
-                    let data = file::chunk(&fresh, &self.head.repository, r, None)?;
+                if i >= proofs.len() && hot.get(&id) == Some(&hash(r, None)?) {
+                    add(&mut p.blocks, 1)?;
+                } else if i >= proofs.len() || seen[i / 64] & (1 << (i % 64)) == 0 {
+                    let data = file::chunk(fresh, &self.head.repository, r, None)?;
                     if hash(&data, Some(key.as_ref()))? != id {
                         return Err(invalid("incorrect block index"));
                     }
@@ -391,9 +515,6 @@ impl<S: ReadStore> Repository<S> {
                 return Err(invalid("incomplete block verification"));
             }
             report(p)?;
-        }
-        if linked != catalog_entries {
-            return Err(invalid("unlisted snapshot entries"));
         }
         if self.store.location()? != location {
             return Err(invalid("storage identity changed"));

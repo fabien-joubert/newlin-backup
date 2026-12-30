@@ -433,6 +433,14 @@ impl WriteStore for S3 {
     }
 }
 impl ReadStore for S3 {
+    fn visit_names(&self, visit: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
+        self.pages("", 1_000_000, |page| {
+            for name in &page.names {
+                visit(name)?
+            }
+            Ok(())
+        })
+    }
     fn usage(&self) -> Result<StoreUsage> {
         let mut total = StoreUsage::default();
         self.pages("", 1_000_000, |page| {
@@ -515,7 +523,7 @@ impl ReadStore for S3 {
             .filter(|n| len > 0 && *n <= MAX_OBJECT)
             .ok_or_else(|| invalid("invalid range"))?;
         self.read(name, None, Some((start, end - 1)))?
-            .ok_or_else(|| invalid("missing S3 object"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing S3 object"))
     }
 }
 #[cfg(test)]

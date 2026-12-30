@@ -15,6 +15,8 @@ const OBJECT: &str = "c0000000000000001";
 struct Traffic {
     lists: usize,
     writes: usize,
+    heads: usize,
+    errors: usize,
     full: BTreeMap<char, usize>,
     ranges: BTreeMap<char, usize>,
     bytes: usize,
@@ -50,6 +52,9 @@ const OVERLAP: usize = 12;
 const PARITY_FULL: usize = 13;
 const STORED_WITH_ERROR: usize = 14;
 const LOST_MIDDLE: usize = 15;
+const FORBIDDEN_PACK: usize = 16;
+const UNAVAILABLE_PACK: usize = 17;
+const SHORT_RANGE: usize = 18;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -187,7 +192,11 @@ impl Server {
                             }
                         }
                         "GET" | "HEAD" => {
-                            if scenario == RANGE_UNSATISFIED
+                            if matches!(scenario, FORBIDDEN_PACK | UNAVAILABLE_PACK)
+                                && path.starts_with("/bucket/lab/data/p")
+                            {
+                                status = if scenario == FORBIDDEN_PACK { 403 } else { 503 };
+                            } else if scenario == RANGE_UNSATISFIED
                                 && h.contains_key("range")
                                 && path.starts_with("/bucket/lab/data/p")
                             {
@@ -220,6 +229,9 @@ impl Server {
                                         bytes.len()
                                     ));
                                     data.extend(&bytes[a..=b]);
+                                    if scenario == SHORT_RANGE {
+                                        data.pop();
+                                    }
                                 } else {
                                     data = bytes.clone()
                                 }
@@ -237,7 +249,10 @@ impl Server {
                         .next()
                         .and_then(|p| p.chars().next())
                         .unwrap_or('?');
-                    if url.contains("list-type=2") {
+                    trace.errors += usize::from(status >= 400);
+                    if method == "HEAD" {
+                        trace.heads += 1;
+                    } else if url.contains("list-type=2") {
                         trace.lists += 1;
                     } else if method == "PUT" {
                         trace.writes += 1;
@@ -344,6 +359,14 @@ fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
             .unwrap();
         assert_eq!(out, b"new");
         assert_eq!(report.scope_clean(), scenario == HIDE_SECOND);
+        if scenario == LOST_PACK {
+            assert!(
+                report
+                    .incidents
+                    .iter()
+                    .any(|i| i.kind == ObjectKind::Pack && i.damage == Damage::Missing)
+            );
+        }
         assert!(!report.healthy());
         assert_eq!(server.2.load(Ordering::SeqCst), before);
     }
@@ -990,8 +1013,152 @@ fn frozen_s3_interop() -> Result<()> {
         let mut bytes = Vec::new();
         view.restore_named("legacy", &mut bytes)?;
         assert_eq!(bytes, b"older");
+        let audit = repo.audit(
+            crate::AuditTarget::Repository,
+            crate::AuditOptions::default(),
+        )?;
+        assert_eq!(audit.status, crate::AuditStatus::Complete);
+        assert_eq!(audit.versions, repo.verify_all(16, |_| Ok(()))?.versions());
         repo.build_path_index(legacy, Default::default())?;
         assert!(repo.browse(legacy, Default::default())?.indexed());
     }
+    Ok(())
+}
+
+#[test]
+fn audit_request_costs() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[47; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    let names: Vec<_> = (0..256).map(|i| format!("stream-{i:04}")).collect();
+    let mut inputs: Vec<_> = names.iter().map(|_| &b"same data"[..]).collect();
+    let mut streams: Vec<_> = names
+        .iter()
+        .zip(inputs.iter_mut())
+        .map(|(name, data)| Stream::new(name, data))
+        .collect();
+    let info = repo.backup_streams(&mut streams)?;
+    repo.protect(Parity::Ten)?;
+    let version = repo.entries(info.id)?[0].version;
+    server.traffic();
+    let fresh = Repository::open_read_only(server.store()?, creds)?;
+    let opening = server.traffic();
+    let now = std::time::Instant::now();
+    fresh.verify_all(32, |_| Ok(()))?;
+    let strict = server.traffic();
+    let duration = now.elapsed();
+    let now = std::time::Instant::now();
+    assert!(fresh.check().unwrap().healthy());
+    let check = server.traffic();
+    let check_duration = now.elapsed();
+    fresh.check_file(version, None).unwrap();
+    let targeted = server.traffic();
+    println!(
+        "open {opening:?}, strict {strict:?} {duration:?}, check {check:?} {check_duration:?}, file {targeted:?}"
+    );
+    assert_eq!(strict.writes + check.writes + targeted.writes, 0);
+    assert_eq!(strict.ranges('p'), 0);
+    assert_eq!(strict.full.values().sum::<usize>(), 6);
+    assert_eq!(strict.lists + strict.heads + strict.errors, 0);
+    assert_eq!(strict.full.get(&'p'), Some(&1));
+    let audit = fresh.audit(
+        crate::AuditTarget::Repository,
+        crate::AuditOptions::default(),
+    )?;
+    let actual = server.traffic();
+    println!("full audit {actual:?}");
+    assert_eq!(audit.status, crate::AuditStatus::Complete);
+    assert_eq!(audit.versions, 256);
+    assert_eq!(actual.writes, 0);
+    assert_eq!(actual.ranges('p'), 0);
+    assert_eq!(audit.traffic.bytes, actual.bytes as u64);
+    assert_eq!(audit.traffic.absent, actual.errors as u64);
+    assert_eq!(
+        audit.traffic.gets,
+        actual.full.values().sum::<usize>() as u64
+    );
+    let sample = fresh.audit(
+        crate::AuditTarget::Repository,
+        crate::AuditOptions::sample(1),
+    )?;
+    assert_eq!((sample.population, sample.blocks), (1, 1));
+    let actual = server.traffic();
+    actual.check_reads();
+    assert_eq!(actual.ranges('p'), 1);
+    // Force the shared identity into the exact overflow cache.
+    let overflow = fresh.verify_bounded(32, 0, |_| Ok(()))?;
+    assert_eq!((overflow.blocks(), overflow.versions()), (1, 256));
+    let actual = server.traffic();
+    assert_eq!(actual.ranges('p'), 0);
+    assert!(actual.full[&'o'] <= 6);
+    Ok(())
+}
+
+#[test]
+fn scoped_audit_tracks_denials_corruption_and_recovery() -> Result<()> {
+    use crate::{
+        AuditLevel, AuditOptions, AuditStatus, AuditTarget as T, OriginalState, RecoveryState,
+    };
+    let server = Server::new(true)?;
+    let mut repo = Repository::init(server.store()?, crate::Credentials::Key(&[48; 32]))?;
+    let id = repo.add(&b"protected"[..], b"")?;
+    repo.protect(Parity::Ten)?;
+    server.traffic();
+    let opt = AuditOptions {
+        level: AuditLevel::Recoverability,
+        ..Default::default()
+    };
+    for (fault, kind, damage) in [
+        (LOST_PACK, io::ErrorKind::NotFound, Damage::Missing),
+        (
+            RANGE_UNSATISFIED,
+            io::ErrorKind::UnexpectedEof,
+            Damage::Corrupt,
+        ),
+        (SHORT_RANGE, io::ErrorKind::InvalidData, Damage::Corrupt),
+        (
+            FORBIDDEN_PACK,
+            io::ErrorKind::PermissionDenied,
+            Damage::Unreadable,
+        ),
+        (UNAVAILABLE_PACK, io::ErrorKind::Other, Damage::Unreadable),
+    ] {
+        server.3.store(fault, Ordering::SeqCst);
+        let report = repo.audit(T::File(id), Default::default())?;
+        assert_eq!(report.status, AuditStatus::Incomplete(kind));
+        assert_eq!(report.first_damage.unwrap().1, damage);
+        let strict = server.traffic();
+        assert_eq!(strict.ranges('p'), 1);
+        assert_eq!(strict.lists + strict.writes, 0);
+        let report = repo.audit(T::File(id), opt)?;
+        let traffic = server.traffic();
+        println!("scenario {fault} original {strict:?}, recovery {traffic:?}");
+        assert_eq!(traffic.writes, 0);
+        if damage == Damage::Unreadable {
+            assert_eq!(report.status, AuditStatus::Incomplete(kind));
+            assert_eq!(report.originals, OriginalState::Inconclusive);
+            assert_eq!(report.restoration, RecoveryState::SearchIncomplete);
+            assert_eq!(traffic.lists, 0);
+        } else {
+            assert_eq!(report.status, AuditStatus::Complete);
+            assert_eq!(report.originals, OriginalState::Damaged);
+            assert_eq!(report.restoration, RecoveryState::Verified);
+            assert_eq!(report.logical_bytes, 9);
+        }
+    }
+    server.3.store(DENIED, Ordering::SeqCst);
+    assert_eq!(
+        repo.audit_inventory()?.incomplete,
+        Some(io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(repo.audit(T::File(id), opt)?.status, AuditStatus::Complete);
+    server.3.store(0, Ordering::SeqCst);
+    let inventory = repo.audit_inventory()?;
+    assert_eq!(
+        (inventory.incomplete, inventory.missing_from_listing),
+        (None, 0)
+    );
+    assert!(inventory.matched > 0 && inventory.auxiliary > 0);
+    assert_eq!(server.traffic().writes, 0);
     Ok(())
 }

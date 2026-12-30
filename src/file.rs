@@ -575,14 +575,16 @@ impl<S: ReadStore> Repository<S> {
         Tree::new(self, VERSIONS)?.scan(&self.store, after, |id, _| visit(id))
     }
     /// Strictly verify this view with a progress interval of 4,096 and return the version count.
-    /// O(bytes visited) plus index probes. Uses bounded proof tables and catalog state.
+    /// O(bytes visited) plus index probes and O(n log(n+1)) comparisons for n version
+    /// and catalog rows. Bounded sort batches can spill to encrypted temporary files.
     pub fn verify(&self) -> Result<u64> {
         self.verify_batches(4096, |_| Ok(()))
     }
     /// Verify this snapshot without changing it. The callback receives the
     /// cumulative version count. Only the return value means completion.
-    /// Scan history and decode every version. O(bytes visited) plus index probes. Keep bounded
-    /// pack and proof caches, pending headers and current names.
+    /// Scan history and decode every version. O(bytes visited) plus index probes and
+    /// O(n log(n+1)) comparisons for n version and catalog rows. Use bounded caches
+    /// and encrypted temporary runs for large sorts.
     pub fn verify_batches(&self, limit: u64, report: impl FnMut(u64) -> Result<()>) -> Result<u64> {
         Ok(self.verify_all(limit, report)?.versions())
     }

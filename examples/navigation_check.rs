@@ -16,6 +16,10 @@ fn main() -> Result<()> {
     let mut repo = Repository::open(Disk::new(&objects)?, creds)?;
     let position = repo.snapshot();
     let snapshots = repo.snapshots()?;
+    let report = repo.audit(AuditTarget::Repository, AuditOptions::default())?;
+    assert_eq!(report.status, AuditStatus::Complete);
+    assert_eq!(report.snapshots, snapshots.len() as u64);
+    assert_eq!(report.versions, repo.verify_all(16, |_| Ok(()))?.versions());
     let mut indexed = 0;
     for info in &snapshots {
         let v = repo.browse(info.id, Default::default())?;
@@ -56,6 +60,11 @@ fn main() -> Result<()> {
     }
     let old = Repository::open_read_only(Disk::new(copy)?, creds)?;
     assert_eq!(old.snapshot(), position);
+    assert_eq!(
+        old.audit(AuditTarget::Repository, AuditOptions::default())?
+            .status,
+        AuditStatus::Complete
+    );
     for info in snapshots {
         let v = old.browse(info.id, Default::default())?;
         assert!(!v.indexed());

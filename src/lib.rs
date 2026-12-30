@@ -32,6 +32,11 @@ pub trait ReadStore: Send + Sync {
     fn remote_namespace(&self) -> Option<(&str, &str)> {
         None
     }
+    /// Stream physical keys, including unreachable objects. O(names) enumeration and one
+    /// page plus continuation-token checks on S3. Incomplete listings must return an error.
+    fn visit_names(&self, _visit: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     /// Payload accounting for a whole namespace, including unreachable objects.
     /// Disk scans O(names) entries with O(1) counters. S3 retains a page and token hashes, adding
     /// O(p log(p+1)) checks for p pages. Unsupported by default.
@@ -76,6 +81,17 @@ pub trait ReadStore: Send + Sync {
     /// Disk copies a saved ID in O(1). S3 hashes its URL and prefix in O(address length) time and
     /// space.
     fn location(&self) -> Result<Id>;
+    /// Internal fallback for a complete object that failed its expected binding.
+    /// The caller checks the replacement again. Plain stores preserve the error in O(1).
+    #[doc(hidden)]
+    fn repair_object(
+        &self,
+        _: crate::audit::Repair,
+        _name: &str,
+        error: io::Error,
+    ) -> Result<Vec<u8>> {
+        Err(error)
+    }
     /// Internal recovery hook for a range whose authenticated segment failed.
     /// Plain stores (including verification sources) preserve the original error in O(1).
     #[doc(hidden)]
@@ -140,6 +156,11 @@ mod session;
 pub use session::{ReadOptions, ReadSession};
 mod virtual_file;
 pub use virtual_file::VirtualFile;
+mod audit;
+pub use audit::{
+    AuditBudget, AuditLevel, AuditOptions, AuditReport, AuditSample, AuditStatus, AuditTarget,
+    AuditTraffic, InventoryReport, OriginalState, RecoveryState,
+};
 mod verify;
 pub use verify::{VerificationPhase, VerificationProgress, VerificationReceipt};
 mod recovery;

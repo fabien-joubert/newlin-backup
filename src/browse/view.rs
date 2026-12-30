@@ -160,7 +160,11 @@ fn granted<S: ReadStore>(
     Ok(())
 }
 
-fn check_rank<S: ReadStore>(repo: &Repository<S>, table: &Tree, row: &Row) -> Result<()> {
+pub(super) fn check_rank<S: ReadStore>(
+    repo: &Repository<S>,
+    table: &Tree,
+    row: &Row,
+) -> Result<()> {
     let k = catalog::row(row.entry.snapshot.sequence(), row.rank);
     if table.get(&repo.store, &k)?.as_deref().map(|b| b.as_slice())
         != Some(row.entry.version.as_slice())
@@ -169,7 +173,7 @@ fn check_rank<S: ReadStore>(repo: &Repository<S>, table: &Tree, row: &Row) -> Re
     }
     Ok(())
 }
-fn check_entry(info: &FileInfo, entry: &SnapshotEntry) -> Result<()> {
+pub(super) fn check_entry(info: &FileInfo, entry: &SnapshotEntry) -> Result<()> {
     if info.entry.as_ref() != Some(entry) {
         return Err(invalid("manifest and navigation disagree"));
     }

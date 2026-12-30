@@ -141,8 +141,36 @@ fn read(path: &Path, n: u64, root: u64) -> Result<()> {
     );
     Ok(())
 }
+fn audit(path: &Path, n: u64) -> Result<()> {
+    let seed: Id = fs::read(path.join("key"))?.try_into().unwrap();
+    let repo =
+        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&seed))?;
+    let now = Instant::now();
+    let report = repo.audit(AuditTarget::Repository, AuditOptions::default())?;
+    assert_eq!(report.status, AuditStatus::Complete);
+    assert_eq!(report.versions, n);
+    assert_eq!(report.snapshots, 1);
+    assert_eq!(report.blocks, 1024);
+    assert_eq!(report.logical_bytes, (n - 1) * 8);
+    println!(
+        "audit {:?}, {n} verified versions, {:?}",
+        now.elapsed(),
+        report.traffic
+    );
+    #[cfg(target_os = "linux")]
+    println!(
+        "{:?}",
+        fs::read_to_string("/proc/self/status")?
+            .lines()
+            .find(|line| line.starts_with("VmHWM:"))
+    );
+    Ok(())
+}
 fn run(test: &str, n: u64, children: u64) -> Result<()> {
     if let Some(path) = env::var_os("STEADY_NAVIGATION_READ") {
+        if env::var_os("STEADY_AUDIT_CHILD").is_some() {
+            return audit(Path::new(&path), n);
+        }
         return read(Path::new(&path), n, n - children);
     }
     let dir = Scratch(env::temp_dir().join(format!(
@@ -151,25 +179,32 @@ fn run(test: &str, n: u64, children: u64) -> Result<()> {
     )));
     fs::create_dir(&dir.0)?;
     generate(&dir.0, n, n - children)?;
-    #[cfg(target_os = "macos")]
-    let mut child = {
-        let mut timed = Command::new("/usr/bin/time");
-        timed.arg("-l").arg(env::current_exe()?);
-        timed
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut child = Command::new(env::current_exe()?);
-    let result = child
-        .args(["--include-ignored", "--exact", test, "--nocapture"])
-        .env("STEADY_NAVIGATION_READ", &dir.0)
-        .output()?;
-    let stdout = String::from_utf8_lossy(&result.stdout);
-    println!("{stdout}{}", String::from_utf8_lossy(&result.stderr));
-    assert!(
-        result.status.success() && stdout.contains("1 passed"),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    for integrity in [false, true] {
+        #[cfg(target_os = "macos")]
+        let mut child = {
+            let mut timed = Command::new("/usr/bin/time");
+            timed.arg("-l").arg(env::current_exe()?);
+            timed
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut child = Command::new(env::current_exe()?);
+        if integrity {
+            child.env("STEADY_AUDIT_CHILD", "1");
+        } else {
+            child.env_remove("STEADY_AUDIT_CHILD");
+        }
+        let result = child
+            .args(["--include-ignored", "--exact", test, "--nocapture"])
+            .env("STEADY_NAVIGATION_READ", &dir.0)
+            .output()?;
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        println!("{stdout}{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     Ok(())
 }
 #[test]

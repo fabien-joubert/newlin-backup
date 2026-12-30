@@ -386,6 +386,34 @@ impl Disk {
     }
 }
 impl ReadStore for Disk {
+    fn visit_names(&self, visit: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
+        let _root = self.root()?;
+
+        for shard in fs::read_dir(&self.0)? {
+            let shard = shard?;
+            if shard.file_name().to_str().is_none_or(|s| s.len() != 2) {
+                return Err(invalid("unexpected repository directory"));
+            }
+            let _guard = directory(&shard.path())?;
+            for entry in fs::read_dir(shard.path())? {
+                let entry = entry?;
+                let m = fs::symlink_metadata(entry.path())?;
+                if linked(&m) || !m.is_file() {
+                    return Err(invalid("unexpected storage entry"));
+                }
+                let name = entry.file_name();
+                let key = name
+                    .to_str()
+                    .ok_or_else(|| invalid("invalid object name"))?;
+                if !key.ends_with(shard.file_name().to_str().unwrap_or_default()) {
+                    return Err(invalid("wrong storage shard"));
+                }
+                visit(key)?;
+            }
+        }
+        self.root()?;
+        Ok(())
+    }
     fn usage(&self) -> Result<crate::StoreUsage> {
         let _root = self.root()?;
         let mut total = crate::StoreUsage::default();
