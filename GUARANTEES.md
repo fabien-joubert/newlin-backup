@@ -91,7 +91,7 @@ Cargo.lock contains 154 external package versions across all targets and feature
 | Linux x86-64 GNU | 20 | 69 | 73 |
 | Linux x86-64 GNU with S3 | 88 | 125 | 129 |
 
-Format 3 enables the existing libc dependency on Linux for exclusive rename. Verify dependency advisories, native artifacts and redistribution notices again before shipping. The minimum compiler remains to be tested.
+Format 3 enables the existing libc dependency on Linux for exclusive rename. Verify dependency advisories, native artifacts and redistribution notices again before shipping. The 0.6.0 working tree passed `cargo check --locked --all-targets --features s3` on macOS ARM64 with Rust 1.90.0. CI also checks the minimum compiler on Linux and scans the lockfile with RustSec.
 
 ## Qualification record
 

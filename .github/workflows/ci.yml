@@ -23,6 +23,24 @@ defaults:
     shell: bash
 
 jobs:
+  dependencies:
+    name: Check minimum Rust and locked dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Install pinned tools
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" 1.90.0 --profile minimal --no-self-update
+          cargo install --locked --no-default-features --version '=0.23.0' \
+            --root "$RUNNER_TEMP/audit-tools" cargo-audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Cargo.lock against RustSec
+        run: '"$RUNNER_TEMP/audit-tools/bin/cargo-audit" audit --file Cargo.lock --deny warnings'
+      - name: Check all targets with the declared minimum Rust
+        run: cargo +1.90.0 check --locked --all-targets --features s3
+
   test:
     name: Test (${{ matrix.os }})
     strategy:
@@ -78,7 +96,7 @@ jobs:
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
               QUALIFICATION-v3.md scripts/release-notes.sh scripts/check-minio.sh \
-              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,README.md}; do
+              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,rs8-v1.bin,README.md}; do
             grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "steady-backup-$version.crate" > SHA256SUMS
