@@ -44,15 +44,29 @@ fn collect(
     store: &dyn ReadStore,
     owner: &ViewKey,
     mut head: Snapshot,
-    prior: Option<&Catalog>,
-) -> Result<Vec<Object>> {
+    covered: Option<Snapshot>,
+) -> Result<BTreeMap<String, Object>> {
     let inventory = Inventory {
         store,
         found: Mutex::default(),
     };
     let trees = Tree::all(owner, Roots::default())?;
     let mut visited = BTreeSet::new();
-    let covered = prior.map(|p| p.dir.head);
+    // Skip search trees already covered at the previous boundary.
+    if let Some(pin) = covered
+        && pin != head
+    {
+        let root = private_root(
+            owner,
+            pin,
+            &store
+                .get(&commit_name(pin.sequence))?
+                .ok_or_else(|| invalid("missing previous publication"))?,
+        )?;
+        for (i, t) in root.indexes.0.into_iter().enumerate() {
+            visited.extend(t.runs.into_iter().map(|(_, page)| (i, page)));
+        }
+    }
     while head.sequence > covered.map_or(0, |p| p.sequence) {
         let raw = required(&inventory, &commit_name(head.sequence))?;
         let root = private_root(owner, head, &raw)?;
@@ -74,9 +88,7 @@ fn collect(
                 .into_iter()
                 .chain(t.runs.into_iter().map(|(_, id)| id))
             {
-                if visited.insert((i, page))
-                    && !prior.is_some_and(|p| p.members.contains_key(&file::object(&page)))
-                {
+                if visited.insert((i, page)) {
                     trees[i].visit_pages(&inventory, page, &mut |_, _| Ok(()))?;
                 }
             }
@@ -87,22 +99,10 @@ fn collect(
     if covered.is_some_and(|pin| pin != head) {
         return Err(invalid("unrelated protection history"));
     }
-    let mut new = Vec::new();
-    for obj in inventory
+    inventory
         .found
         .into_inner()
-        .map_err(|_| invalid("inventory poisoned"))?
-        .into_values()
-    {
-        if let Some((_, existing)) = prior.and_then(|catalog| catalog.member(&obj.name)) {
-            if existing != &obj {
-                return Err(invalid("conflicting protected object"));
-            }
-        } else {
-            new.push(obj);
-        }
-    }
-    Ok(new)
+        .map_err(|_| invalid("inventory poisoned"))
 }
 
 /// Both estimation and publication use the exact same descriptors and sizes.
@@ -168,38 +168,64 @@ impl<S: WriteStore> Output<'_, S> {
         let store = &w.store;
         let head = request.snapshot;
         let level = request.level;
-        let prior = Catalog::find(store, &w.owner, head)?;
-        *previous = prior.as_ref().map(|p| p.dir.head);
-        let new = collect(store, &w.owner, head, prior.as_ref())?;
+        let prior = Directory::find(store, &w.owner, head)?;
+        *previous = prior.as_ref().map(|d| d.head);
+        let mut new = collect(store, &w.owner, head, *previous)?;
+        let genesis_name = commit_name(1);
+        let mut first = new.get(&genesis_name).cloned();
         let mut groups = Vec::new();
         let mut tail = [0; 32];
         let mut keep = 0;
         let mut existing = None;
-        if let Some(old) = prior {
-            groups = old.groups;
-            if groups
-                .iter()
-                .all(|g| g.parity.len() >= level.shards(g.units.len()).unwrap_or(usize::MAX))
-            {
-                tail = old.dir.tail;
-                keep = groups.len();
-                for (id, len) in old.pages {
-                    if head == old.dir.head {
+        if let Some(dir) = prior {
+            let append = level <= dir.level;
+            let reuse = append && head != dir.head;
+            let old_name = commit_name(dir.head.sequence);
+            let mut bound = false;
+            for page in dir.pages(store, &w.owner) {
+                let page = page?;
+                if append {
+                    if head == dir.head {
                         // A prior attempt may have lost the last acknowledgment.
-                        let (raw, _) = read_page(store, &w.owner, &id)?;
+                        let (raw, _) = read_page(store, &w.owner, &page.id)?;
                         for i in 0..COPIES {
-                            self.put(&page_name(&id, i)?, &raw)?;
+                            self.put(&page_name(&page.id, i)?, &raw)?;
                         }
                     } else {
-                        self.cost.catalog_bytes += (len * COPIES as usize) as u64;
+                        self.cost.catalog_bytes += (page.size * COPIES as usize) as u64;
+                    }
+                }
+                for g in page.groups {
+                    for obj in g.objects() {
+                        if obj.name == old_name && obj.digest == dir.head.digest {
+                            bound = true;
+                        }
+                        if obj.name == genesis_name {
+                            first = Some(obj.clone());
+                        }
+                        if new.remove(&obj.name).is_some_and(|new| new != *obj) {
+                            return Err(invalid("conflicting protected object"));
+                        }
+                    }
+                    if reuse {
+                        self.cost.record(&g, level.shards(g.units.len())?);
+                    } else {
+                        groups.push(g);
                     }
                 }
             }
-            if head == old.dir.head && level <= old.dir.level {
-                existing = Some(old.dir);
+            if !bound {
+                return Err(invalid("missing protected head"));
+            }
+            if append {
+                keep = groups.len();
+                tail = dir.tail;
+                if head == dir.head {
+                    existing = Some(dir);
+                }
             }
         }
-        groups.extend(group(new));
+        groups.extend(group(new.into_values().collect()));
         for (index, g) in groups.iter_mut().enumerate() {
             let target = level.shards(g.units.len())?;
             let m = target.max(g.parity.len());
@@ -222,11 +248,7 @@ impl<S: WriteStore> Output<'_, S> {
         }
         tail = pages(&groups[keep..], tail, |bytes| self.page(bytes))?;
         let genesis = required(store, &commit_name(1))?;
-        let obj = groups
-            .iter()
-            .flat_map(Group::objects)
-            .find(|o| o.name == commit_name(1))
-            .ok_or_else(|| invalid("missing protected genesis"))?;
+        let obj = first.ok_or_else(|| invalid("missing protected genesis"))?;
         if !obj.valid(&genesis)? {
             return Err(invalid("genesis changed"));
         }
@@ -266,17 +288,21 @@ impl<S: WriteStore> RepositoryWriter<S> {
     pub fn estimate_protection(&self, level: Parity) -> Result<ProtectionCost> {
         if level == Parity::Off {
             let mut cost = ProtectionCost::default();
-            if let Some(c) = Catalog::find(&self.store, &self.owner, self.head)? {
-                for g in &c.groups {
-                    cost.record(g, 0);
+            if let Some(dir) = Directory::find(&self.store, &self.owner, self.head)? {
+                let mut first = None;
+                let name = commit_name(1);
+                for page in dir.pages(&self.store, &self.owner) {
+                    let page = page?;
+                    cost.catalog_bytes += (page.size * COPIES as usize) as u64;
+                    for g in page.groups {
+                        cost.record(&g, 0);
+                        if let Some(o) = g.objects().find(|o| o.name == name) {
+                            first = Some(o.size);
+                        }
+                    }
                 }
-                let (_, genesis) = c
-                    .member(&commit_name(1))
-                    .ok_or_else(|| invalid("missing genesis binding"))?;
-                let page_bytes: usize = c.pages.iter().map(|(_, size)| *size).sum();
-                cost.catalog_bytes =
-                    (page_bytes as u64 + genesis.size as u64 + c.dir.raw.len() as u64)
-                        * COPIES as u64;
+                let size = first.ok_or_else(|| invalid("missing genesis binding"))?;
+                cost.catalog_bytes += (size + dir.raw.len()) as u64 * COPIES as u64;
             }
             return Ok(cost);
         }

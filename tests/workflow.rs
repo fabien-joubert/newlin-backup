@@ -126,3 +126,134 @@ fn anchored_writer_restores_staged_policy() -> Result<()> {
     assert_eq!(repo.parity(), Parity::Five);
     Ok(())
 }
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Clone, Default)]
+struct Meter {
+    store: Memory,
+    reads: Arc<AtomicUsize>,
+    packs: Arc<AtomicUsize>,
+}
+impl Meter {
+    fn reset(&self) -> (usize, usize) {
+        (
+            self.reads.swap(0, Ordering::Relaxed),
+            self.packs.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+impl ReadStore for Meter {
+    fn location(&self) -> Result<Id> {
+        self.store.location()
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.store.last_publication()
+    }
+    fn last_protection(&self) -> Result<u64> {
+        self.store.last_protection()
+    }
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let value = self.store.get(key)?;
+        if key.starts_with('p') {
+            self.packs
+                .fetch_add(value.as_ref().map_or(0, Vec::len), Ordering::Relaxed);
+        }
+        Ok(value)
+    }
+}
+impl WriteStore for Meter {
+    fn is_empty(&self) -> Result<bool> {
+        self.store.is_empty()
+    }
+    fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        self.store.create(key, bytes)
+    }
+}
+
+#[test]
+fn discovery_cost_and_authenticated_checkpoint() -> Result<()> {
+    let s = Meter::default();
+    let mut repo = Repository::init(s.clone(), KEY)?;
+    repo.set_parity(Parity::Ten);
+    repo.backup(&mut [Stream::new("one", &mut &b"first"[..])])?;
+    repo.set_parity(Parity::Off);
+    let mut checkpoint = repo.snapshot();
+    for i in 1..=100 {
+        checkpoint = repo.snapshot();
+        repo.backup(&mut [Stream::new("item", &mut &[i; 2][..])])?;
+    }
+    s.reset();
+    let cost = repo.estimate_protection(Parity::Off)?;
+    assert!(cost.retained_parity_bytes > 0);
+    let reads = s.reset().0;
+    println!("100 unprotected publications after parity, estimate {reads} object reads");
+    assert!(reads <= 40);
+    let full = Repository::open(s.clone(), KEY)?;
+    let normal = s.reset().0;
+    let fast = Repository::open_since(s.clone(), KEY, checkpoint)?;
+    let accelerated = s.reset().0;
+    println!("open {normal} reads, trusted checkpoint {accelerated} reads");
+    assert_eq!(fast.snapshot(), full.snapshot());
+    assert_eq!(fast.parity(), Parity::Off);
+    assert!(accelerated + 90 < normal);
+    let mut wrong = checkpoint;
+    wrong.digest[0] ^= 1;
+    assert!(Repository::open_since(s.clone(), KEY, wrong).is_err());
+    let mut ahead = repo.snapshot();
+    ahead.sequence += 1;
+    assert!(Repository::open_read_only_since(s, KEY, ahead).is_err());
+    Ok(())
+}
+
+#[test]
+fn replication_skips_accepted_pages_and_packs_but_copies_the_delta() -> Result<()> {
+    let s = Meter::default();
+    let mut repo = Repository::init(s.clone(), KEY)?;
+    repo.set_parity(Parity::Ten);
+    for i in 0..20 {
+        repo.backup(&mut [Stream::new("item", &mut &[i; 1024][..])])?;
+    }
+    let mut target = Meter::default();
+    let after = repo.snapshot();
+    repo.repair(target.clone())?;
+    target.reset();
+    s.reset();
+    assert_eq!(
+        repo.copy_since_with_protection(&mut target, after)?,
+        (after, Some(after))
+    );
+    let (reads, bytes) = target.reset();
+    println!("no changes: {reads} destination reads, {bytes} pack bytes");
+    assert_eq!(bytes, 0);
+    assert_eq!(s.reset().1, 0);
+    let previous: usize = target
+        .store
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with('p'))
+        .map(|(_, b)| b.len())
+        .sum();
+    let id = repo
+        .backup(&mut [Stream::new("extra", &mut &b"delta"[..])])?
+        .id;
+    let head = repo.snapshot();
+    assert_eq!(
+        repo.copy_since_with_protection(&mut target, after)?,
+        (head, Some(head))
+    );
+    let delta_bytes = target.reset().1;
+    assert!(delta_bytes > 0 && delta_bytes < previous);
+    let copy = Repository::open_read_only(target, KEY)?;
+    let mut out = vec![];
+    copy.restore((id, "extra"), &mut out)?;
+    assert_eq!(out, b"delta");
+    assert!(copy.check().unwrap().healthy());
+    Ok(())
+}

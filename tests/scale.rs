@@ -276,3 +276,61 @@ fn read_latency() -> Result<()> {
     })?;
     Ok(())
 }
+
+#[test]
+#[ignore = "two million logical files, native disk backend, several GiB of scratch space"]
+fn two_million_protected_files() -> Result<()> {
+    const COUNT: usize = 2_000_000;
+    const BATCH: usize = 100_000;
+    let owner = Owner::generate()?;
+    let key = Credentials::Key(owner.secret());
+    let path = std::env::temp_dir().join(format!(
+        "steady-large-{}",
+        libsodium_rs::utils::bin2hex(&owner.identity()?)
+    ));
+    fs::create_dir(&path)?;
+    let path = Scratch(path);
+    let store = || Disk::new(&path.0);
+    let mut repo = Repository::init(store()?, key)?;
+    repo.set_parity(Parity::RECOMMENDED);
+    let payloads: Vec<_> = (0u64..1024).map(u64::to_be_bytes).collect();
+    let start = Instant::now();
+    for offset in (0..COUNT).step_by(BATCH) {
+        let names: Vec<_> = (offset..offset + BATCH)
+            .map(|i| format!("logical-{i:08}"))
+            .collect();
+        let mut data: Vec<_> = (offset..offset + BATCH)
+            .map(|i| payloads[i % payloads.len()].as_slice())
+            .collect();
+        let mut streams: Vec<_> = names
+            .iter()
+            .zip(&mut data)
+            .map(|(name, data)| Stream::new(name, data))
+            .collect();
+        let saved = repo.backup(&mut streams[..])?;
+        assert_eq!(saved.entries, BATCH as u64);
+        assert_eq!(saved.protection.unwrap().request.snapshot, repo.snapshot());
+        println!(
+            "committed {} logical files in {:?}",
+            offset + BATCH,
+            start.elapsed()
+        );
+    }
+    let head = repo.snapshot();
+    drop(repo);
+    let reader = Repository::open_read_only_since(store()?, key, head)?;
+    let list = reader.snapshots()?;
+    assert_eq!(list.len(), COUNT / BATCH);
+    let mut out = vec![];
+    reader.restore((list.last().unwrap().id, "logical-01999999"), &mut out)?;
+    assert_eq!(out, payloads[(COUNT - 1) % payloads.len()]);
+    let receipt = reader.verify_all(65536, |_| Ok(()))?;
+    assert_eq!(receipt.versions(), COUNT as u64);
+    assert_eq!(receipt.blocks(), payloads.len() as u64);
+    println!(
+        "verified {} logical files in {:?} total",
+        receipt.versions(),
+        start.elapsed()
+    );
+    Ok(())
+}

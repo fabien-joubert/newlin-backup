@@ -202,6 +202,12 @@ Use `rebuild_indexes` on the active publisher to reconstruct derived checkpoints
 
 Keep independent copies. A stream can return an authenticated prefix before a later error. Discard incomplete output. `restore_file` is an explicit plaintext export to a new destination. A crash can leave private staging data.
 
+## Large repositories
+
+If your application already accepted a verified journal position, retain its `Snapshot::to_bytes()` outside the repository. Pass that trusted position to `Repository::open_since(store, credentials, trusted)` or `open_read_only_since`. These operations authenticate genesis, check that exact boundary and verify each later publication. A stale listing or mismatched boundary fails. Use ordinary open on a new client and `verify_all` to recheck the complete history.
+
+`copy_since_with_protection` inherits previously acknowledged data under an identical signed catalog suffix. An unchanged copy reads no packs. A higher rate or a changed catalog can require more work. This incremental operation assumes the accepted prefix was retained. Check each destination independently before relying on it.
+
 ## Verifying a copy
 
 Run `Repository::verify_all(limit, callback)` for completed version counts or `verify_with_progress(limit, callback)` for `VerificationProgress`. Use a positive limit. The detailed callback starts before the first history read and reports `History`, `Indexes`, `Versions` and `RemainingBlocks`. Counters describe completed work in different units. `stored_bytes` counts complete encrypted packs, including manifests. It excludes separate index pages and publications and can differ from network traffic. A percentage based on version count alone can reach 100% while blocks still need checking.
@@ -210,7 +216,7 @@ Return an error from the callback to cancel. Only a successful return yields a `
 
 ## Storage and minimalism
 
-A custom `ReadStore` needs bounded reads, a stable location identity and `last_publication` for discovery. Implement `last_protection` to discover a protected tail when several final publications disappear. Without this hint the opener can probe the next sequence. `open_at` accepts an exact trusted pin without listing. A local adapter should return its canonical `local_root`. `WriteStore` adds exclusive durable creation and namespace checks. Local Linux storage must support `renameat2(RENAME_NOREPLACE)`.
+A custom `ReadStore` needs bounded reads, a stable location identity and `last_publication` for discovery. Implement `last_protection` to discover a protected tail when several final publications disappear. Without this hint the opener can probe the next sequence. `open_at` accepts an exact trusted pin without listing healthy data. On damage, a parity listing can locate protection created later. A local adapter should return its canonical `local_root`. `WriteStore` adds exclusive durable creation and namespace checks. Local Linux storage must support `renameat2(RENAME_NOREPLACE)`.
 
 The optional low-level `RepositoryWriter::create` and `RepositoryWriter::open` pair maintains caller-managed publication state through `AnchorStore`. Never mix these operations with autonomous writes to the same history. New deployments can use `Repository::init` and `Repository::open` throughout.
 

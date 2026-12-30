@@ -112,16 +112,24 @@ impl Directory {
         Ok(None)
     }
     pub fn find(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
-        let floor = if !enabled(store)? && store.last_protection()? == 0 {
-            pin.sequence
-        } else {
-            1
-        };
-        for n in (floor..=pin.sequence).rev() {
+        // Always check the requested head directly, even if a listing is stale.
+        if let Some(dir) = Self::at(store, owner, pin.sequence)? {
+            if dir.head != pin {
+                return Err(invalid("unrelated protection head"));
+            }
+            return Ok(Some(dir));
+        }
+        let hint = store.last_protection()?;
+        if hint > 0 && hint < pin.sequence {
+            return Self::at(store, owner, hint)?
+                .map(Some)
+                .ok_or_else(|| invalid("missing advertised protection"));
+        }
+        if hint == 0 && !enabled(store)? {
+            return Ok(None);
+        }
+        for n in (1..pin.sequence).rev() {
             if let Some(dir) = Self::at(store, owner, n)? {
-                if n == pin.sequence && dir.head != pin {
-                    return Err(invalid("unrelated protection head"));
-                }
                 return Ok(Some(dir));
             }
         }
@@ -129,9 +137,111 @@ impl Directory {
     }
 }
 
+/// Bounded page decoding for incremental operations and one-object restores.
+/// Keep addresses for cycle detection, but release each descriptor page.
+pub(super) struct Pages<'a> {
+    store: &'a dyn ReadStore,
+    owner: &'a ViewKey,
+    tail: Id,
+    level: Parity,
+    seen: BTreeSet<Id>,
+}
+pub(super) struct Page {
+    pub id: Id,
+    pub size: usize,
+    pub groups: Vec<Group>,
+}
+impl Directory {
+    pub fn pages<'a>(&self, store: &'a dyn ReadStore, owner: &'a ViewKey) -> Pages<'a> {
+        Pages {
+            store,
+            owner,
+            tail: self.tail,
+            level: self.level,
+            seen: BTreeSet::new(),
+        }
+    }
+    /// Locate the directory for a targeted read, without retaining its entire index.
+    pub fn for_read(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
+        let at = Self::find(store, owner, pin)?;
+        if at.as_ref().is_some_and(|d| d.head == pin) {
+            return Ok(at);
+        }
+        let hint = store.last_protection()?;
+        if hint > pin.sequence
+            && let Some(later) = Self::at(store, owner, hint)?
+        {
+            let name = commit_name(pin.sequence);
+            if let Some(g) = later.group_for(store, owner, &name)?
+                && g.objects()
+                    .any(|o| o.name == name && o.digest == pin.digest)
+            {
+                return Ok(Some(later));
+            }
+        }
+        Ok(at)
+    }
+    pub fn group_for(
+        &self,
+        store: &dyn ReadStore,
+        owner: &ViewKey,
+        name: &str,
+    ) -> Result<Option<Group>> {
+        for page in self.pages(store, owner) {
+            for group in page?.groups {
+                if group.objects().any(|o| o.name == name) {
+                    return Ok(Some(group));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+impl Pages<'_> {
+    fn decode(&mut self) -> Result<Page> {
+        let id = self.tail;
+        if !self.seen.insert(id) {
+            return Err(invalid("cyclic protection catalog"));
+        }
+        let (raw, plain) = read_page(self.store, self.owner, &id)?;
+        let [prev, mut data] = decode(&plain, 47)?;
+        self.tail = array(prev)?;
+        if data.is_empty() || data.len() > PAGE_LIMIT {
+            return Err(invalid("invalid protection page length"));
+        }
+        let mut groups = Vec::new();
+        while !data.is_empty() {
+            let group = parse_group(&mut data)?;
+            if group.parity.len() < self.level.shards(group.units.len())? {
+                return Err(invalid("underprotected group"));
+            }
+            groups.push(group);
+        }
+        Ok(Page {
+            id,
+            size: raw.len(),
+            groups,
+        })
+    }
+}
+impl Iterator for Pages<'_> {
+    type Item = Result<Page>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.tail == [0; 32] {
+            return None;
+        }
+        let result = self.decode();
+        if result.is_err() {
+            self.tail = [0; 32];
+        }
+        Some(result)
+    }
+}
+
 pub(super) struct Catalog {
     pub dir: Directory,
     pub pages: Vec<(Id, usize)>,
+    pub offsets: Vec<usize>,
     pub groups: Vec<Group>,
     pub members: BTreeMap<String, usize>,
 }
@@ -169,27 +279,15 @@ pub(super) fn read_page(
 }
 impl Catalog {
     pub fn load(store: &dyn ReadStore, owner: &ViewKey, dir: Directory) -> Result<Self> {
-        let mut tail = dir.tail;
         let mut pages = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut offsets = Vec::new();
         let mut groups = Vec::new();
         let mut members = BTreeMap::new();
-        while tail != [0; 32] {
-            if !seen.insert(tail) {
-                return Err(invalid("cyclic protection catalog"));
-            }
-            let (raw, plain) = read_page(store, owner, &tail)?;
-            pages.push((tail, raw.len()));
-            let [prev, mut data] = decode(&plain, 47)?;
-            tail = array(prev)?;
-            if data.is_empty() || data.len() > PAGE_LIMIT {
-                return Err(invalid("invalid protection page length"));
-            }
-            while !data.is_empty() {
-                let group = parse_group(&mut data)?;
-                if group.parity.len() < dir.level.shards(group.units.len())? {
-                    return Err(invalid("underprotected group"));
-                }
+        for page in dir.pages(store, owner) {
+            let page = page?;
+            pages.push((page.id, page.size));
+            offsets.push(groups.len());
+            for group in page.groups {
                 for obj in group.objects() {
                     if members.insert(obj.name.clone(), groups.len()).is_some() {
                         return Err(invalid("duplicate protected object"));
@@ -201,6 +299,7 @@ impl Catalog {
         let catalog = Self {
             dir,
             pages,
+            offsets,
             groups,
             members,
         };

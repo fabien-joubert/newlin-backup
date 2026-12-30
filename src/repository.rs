@@ -184,30 +184,47 @@ impl<S: ReadStore> Repository<S> {
     /// Discover a repository with an owner secret, without preparing writes.
     pub fn open_read_only(store: S, credentials: Credentials<'_>) -> Result<Self> {
         let (owner, first) = unlock_owner(&store, credentials)?;
-        Self::discover(store, owner.view_key()?, first)
+        Self::discover(store, owner.view_key()?, first, first)
     }
     /// Discover using an owner-wide read-only key.
     pub fn open_view(store: S, owner: ViewKey) -> Result<Self> {
         let raw = crate::parity::genesis_bytes(&store)?;
-        Self::discover(store, owner, genesis(&raw)?.0)
+        let first = genesis(&raw)?.0;
+        Self::discover(store, owner, first, first)
     }
-    fn discover(store: S, owner: ViewKey, first: Snapshot) -> Result<Self> {
-        if first.repository != owner.repository {
+    /// Revalidate a caller-trusted prefix boundary and every successor.
+    /// This skips earlier journal reads. Keep the checkpoint outside this store.
+    pub fn open_read_only_since(
+        store: S,
+        credentials: Credentials<'_>,
+        trusted: Snapshot,
+    ) -> Result<Self> {
+        let (owner, first) = unlock_owner(&store, credentials)?;
+        Self::discover(store, owner.view_key()?, first, trusted)
+    }
+    fn discover(store: S, owner: ViewKey, first: Snapshot, trusted: Snapshot) -> Result<Self> {
+        if first.repository != owner.repository
+            || trusted.repository != first.repository
+            || trusted.sequence == 0
+            || (trusted.sequence == 1 && trusted != first)
+        {
             return Err(invalid("foreign repository"));
         }
         let last = crate::parity::last_hint(&store, &owner, store.last_publication()?)?;
-        if last == 0 {
+        if last < trusted.sequence {
             return Err(invalid("missing publication listing"));
         }
         let mut previous = [0; 32];
         let mut head = first;
         let mut opening = Vec::new();
         let mut current = None;
-        for n in 1..=last {
+        for n in trusted.sequence..=last {
             let (pin, root) =
                 crate::parity::open_root(&store, &owner, n, last, None, &mut opening)?;
             head = pin;
-            if (n == 1 && head != first) || root.previous != previous {
+            if (n == trusted.sequence && head != trusted)
+                || (n > trusted.sequence && root.previous != previous)
+            {
                 return Err(invalid("discontinuous publication history"));
             }
             previous = head.digest;
@@ -273,7 +290,24 @@ impl<S: WriteStore> Repository<S> {
     /// The first mutation enables write probes, never this read-only discovery.
     pub fn open(store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
         let (authority, first) = unlock_owner(&store, credentials)?;
-        let view = Self::discover(store, authority.view_key()?, first)?;
+        Self::writer_since(store, authority, first, first)
+    }
+    /// Open using a previously accepted journal pin as a trusted lower bound.
+    pub fn open_since(
+        store: S,
+        credentials: Credentials<'_>,
+        trusted: Snapshot,
+    ) -> Result<RepositoryWriter<S>> {
+        let (authority, first) = unlock_owner(&store, credentials)?;
+        Self::writer_since(store, authority, first, trusted)
+    }
+    fn writer_since(
+        store: S,
+        authority: Owner,
+        first: Snapshot,
+        trusted: Snapshot,
+    ) -> Result<RepositoryWriter<S>> {
+        let view = Self::discover(store, authority.view_key()?, first, trusted)?;
         Ok(RepositoryWriter {
             parity: view.saved_parity()?,
             protection: None,

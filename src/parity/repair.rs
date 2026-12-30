@@ -76,18 +76,64 @@ impl<'a> Rescue<'a> {
         }
         Ok(None)
     }
+    pub fn unchanged(
+        source: &dyn ReadStore,
+        target: &impl WriteStore,
+        owner: &ViewKey,
+        head: Snapshot,
+    ) -> Result<Option<Snapshot>> {
+        let Some(dir) = Directory::find(source, owner, head)? else {
+            return Ok(None);
+        };
+        if dir.head != head {
+            return Ok(None);
+        }
+        let Some(other) = Directory::at(target, owner, dir.head.sequence)? else {
+            return Ok(None);
+        };
+        if dir.raw != other.raw {
+            return Ok(None);
+        }
+        // An interrupted earlier transfer may have published only some heads.
+        for i in 0..COPIES {
+            let key = root_name(dir.head.sequence, dir.level, i);
+            if target.get(&key)?.as_deref() != Some(&dir.raw) {
+                return Ok(None);
+            }
+            target.confirm_existing(&key)?;
+        }
+        Ok(Some(dir.head))
+    }
     pub fn has_catalog(&self) -> bool {
         !self.catalogs.is_empty()
     }
     /// Publish only after every member matches the destination. Regenerate
     /// absent parity using the verified destination, even if a source lost it.
-    pub fn copy(&self, target: &impl WriteStore, owner: &ViewKey) -> Result<Option<Snapshot>> {
+    pub fn copy(
+        &self,
+        target: &impl WriteStore,
+        owner: &ViewKey,
+        acknowledged: Option<Snapshot>,
+    ) -> Result<Option<Snapshot>> {
         let Some((source, c)) = self.catalogs.first() else {
             return Ok(None);
         };
         let pin = c.dir.head;
         private_root(owner, pin, &required(target, &commit_name(pin.sequence))?)?;
-        for group in &c.groups {
+        // Older pages are linked immutably. Inherit only a signed prefix of the
+        // exact same chain, at or before the caller's acknowledged checkpoint.
+        let mut pages = c.pages.len();
+        let mut groups = c.groups.len();
+        if let Some(after) = acknowledged
+            && let Some(old) = Directory::find(target, owner, after)?
+            && c.member(&commit_name(old.head.sequence))
+                .is_some_and(|(_, o)| o.digest == old.head.digest)
+            && let Some(index) = c.pages.iter().position(|(id, _)| *id == old.tail)
+        {
+            pages = index;
+            groups = c.offsets[index];
+        }
+        for group in &c.groups[..groups] {
             for o in group.objects() {
                 o.read(target)?;
             }
@@ -121,7 +167,7 @@ impl<'a> Rescue<'a> {
                 repository::publish(target, &parity.name, &raw)?;
             }
         }
-        for (id, _) in &c.pages {
+        for (id, _) in &c.pages[..pages] {
             let (raw, _) = read_page(self.sources[*source], owner, id)?;
             for i in 0..COPIES {
                 let name = page_name(id, i)?;
@@ -140,9 +186,9 @@ impl<'a> Rescue<'a> {
         for i in 0..COPIES {
             repository::ensure(target, &root_name(pin.sequence, c.dir.level, i), &c.dir.raw)?;
         }
-        let copied = Catalog::find(target, owner, pin)?
+        let copied = Directory::find(target, owner, pin)?
             .ok_or_else(|| invalid("missing destination protection"))?;
-        if copied.dir.level < c.dir.level {
+        if copied.head != pin || copied.level < c.dir.level {
             return Err(invalid("incomplete destination protection"));
         }
         Ok(Some(pin))

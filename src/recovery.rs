@@ -397,7 +397,7 @@ fn recover<T: WriteStore>(
     }
     unavailable.reverse();
     let protected_through = if unavailable.is_empty() {
-        rescue.copy(&target, &owner)?
+        rescue.copy(&target, &owner, None)?
     } else {
         None
     };
@@ -472,6 +472,12 @@ impl<S: ReadStore> Repository<S> {
         if self.publication_at(after.sequence)?.map(|(pin, _)| pin) != Some(after) {
             return Err(invalid("unrelated replica history"));
         }
+        if after == self.head
+            && let Some(pin) =
+                parity::Rescue::unchanged(&self.store, target, &self.owner, self.head)?
+        {
+            return Ok((after, Some(pin)));
+        }
         let sources: [&dyn ReadStore; 1] = [&self.store];
         let rescue = parity::Rescue::new(&sources, &self.owner, self.head);
         if !rescue.incidents()?.is_empty() {
@@ -516,6 +522,6 @@ impl<S: ReadStore> Repository<S> {
             current = next;
             old = root.indexes.0;
         }
-        Ok((current, rescue.copy(target, &self.owner)?))
+        Ok((current, rescue.copy(target, &self.owner, Some(after))?))
     }
 }

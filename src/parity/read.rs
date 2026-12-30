@@ -172,7 +172,7 @@ pub(crate) struct Healing<'a, 'b> {
     owner: &'a ViewKey,
     head: Snapshot,
     checked: Option<&'a Catalog>,
-    lazy: std::sync::OnceLock<Option<Catalog>>,
+    lazy: std::sync::OnceLock<Option<Directory>>,
     observer: Mutex<&'a mut Observer<'b>>,
     pack: Mutex<Option<(String, Vec<u8>)>>,
 }
@@ -186,11 +186,12 @@ impl Healing<'_, '_> {
             observer.damage(name, Damage::Unreadable)?;
             return Err(error);
         }
-        let catalog = if let Some(c) = self.checked {
-            Some(c)
+        let loaded;
+        let member = if let Some(c) = self.checked {
+            c.member(name)
         } else {
             if self.lazy.get().is_none() {
-                let found = match Catalog::for_restore(self.store, self.owner, self.head) {
+                let found = match Directory::for_read(self.store, self.owner, self.head) {
                     Ok(c) => c,
                     Err(e) => {
                         observer.damage(
@@ -205,17 +206,27 @@ impl Healing<'_, '_> {
                     }
                 };
                 observer.report.protected_through = found.as_ref().map(|c| {
-                    if c.dir.head.sequence > self.head.sequence {
+                    if c.head.sequence > self.head.sequence {
                         self.head
                     } else {
-                        c.dir.head
+                        c.head
                     }
                 });
                 let _ = self.lazy.set(found);
             }
-            self.lazy.get().and_then(Option::as_ref)
+            loaded = match self.lazy.get().and_then(Option::as_ref) {
+                Some(dir) => dir
+                    .group_for(self.store, self.owner, name)
+                    .inspect_err(|_| {
+                        let _ = observer.damage("k", Damage::Unreadable);
+                    })?,
+                None => None,
+            };
+            loaded
+                .as_ref()
+                .and_then(|g| g.objects().find(|o| o.name == name).map(|o| (g, o)))
         };
-        let Some((group, object)) = catalog.and_then(|c| c.member(name)) else {
+        let Some((group, object)) = member else {
             observer.damage(name, damage_kind(&error).unwrap_or(Damage::Unreadable))?;
             return Err(error);
         };
