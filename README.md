@@ -15,7 +15,7 @@ Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard 
 steady-backup = { path = "../steady-backup" }
 ```
 
-Add `features = ["s3"]` inside the dependency table for S3. Pin the revision and the application's lockfile when deploying from Git. The previous `v0.1.0` release uses format 2.
+Add `features = ["s3"]` inside the dependency table for S3. Pin the revision and the application's lockfile when deploying from Git. Release `v0.1.0` uses format 2. This checkout can read the original 0.2.0 format 3 fixture. Upgrade all readers before using `configure_parity`. Older readers cannot interpret its explicit setting.
 
 ## Everyday API
 
@@ -250,6 +250,17 @@ Enable the optional `s3` feature and supply HTTPS endpoint, bucket, region, pref
 
 Provider policy, app-specific metadata, background services, in-place deletion, bidirectional sync and old-format conversion remain outside the library. This keeps placement, retention, recovery policy and acceptance decisions in the caller.
 
+## Rehearse a restore on your storage
+
+Use a frozen, representative copy of a supported tree and a **separate private scratch directory**. Both directories must already exist and must be disjoint. Give the test exclusive use of the tree and scratch location. Allow space for two complete protected stores and one plaintext restore. Use an encrypted scratch volume for sensitive inputs. The test creates a random private subdirectory and an ephemeral key. It checks the source repository, copies it with `repair`, reopens the copy and compares every restored file, directory and byte with the input. It never uses an existing backup or its keys.
+
+```sh
+STEADY_TRIAL_SOURCE=/path/to/frozen-copy STEADY_TRIAL_SCRATCH=/private/scratch \
+  cargo test --locked --release --test field representative_tree -- --ignored --exact --nocapture
+```
+
+The test removes its own subdirectory on normal completion, including returned errors. An abrupt stop may leave plaintext files under `steady-trial-*`. Errors can include source paths. Keep logs private. The printed stored size counts object payloads in the primary copy. This exercise cannot validate crash durability, hardware behavior or long-term retention.
+
 ## Reproduce
 
 Use an isolated Cargo target directory. All inputs are synthetic. The optional prior test requires the trusted v1 roundtrip executable. Large tests need several GiB of temporary space.
@@ -261,7 +272,8 @@ sh scripts/consumer.sh
 cargo test --locked --release --test recovery -- --include-ignored --test-threads=2
 cargo test --locked --release --test scale read_latency -- --ignored --nocapture
 cargo test --locked --release --test scale levels -- --ignored --nocapture
-cargo test --locked --release --test scale million -- --ignored --nocapture
+cargo test --locked --release --test scale million -- --ignored --exact --nocapture
+cargo test --locked --release --test scale two_million_protected_files -- --ignored --exact --nocapture
 STEADY_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- --ignored --nocapture
 STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test disk real_prior_binary -- --ignored
 ```
