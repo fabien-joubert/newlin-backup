@@ -24,6 +24,98 @@ impl Drop for Lab {
     }
 }
 #[test]
+fn diff_opaque_streams_keep_their_own_namespace_and_exact_names() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let dir = lab.0.join("src");
+    fs::create_dir_all(dir.join("a"))?;
+    fs::write(dir.join("a/b"), b"same")?;
+    let mut repo = Repository::init(lab.disk(), Credentials::Key(&[62; 32]))?;
+    let tree = repo.backup_tree(&dir)?.id;
+    let streams = repo
+        .backup_streams(&mut [
+            Stream::new("a/b", &mut &b"same"[..]),
+            Stream::new("é", &mut &b"composed"[..]),
+            Stream::new("e\u{301}", &mut &b"decomposed"[..]),
+        ])?
+        .id;
+    let view = DiffView::Repository(&repo);
+    let mut added = vec![];
+    let mut removed = vec![];
+    let report = diff_snapshots((&view, tree), (&view, streams), DiffMode::Fast, |e| {
+        assert!(e.possible_rename.is_none());
+        match e.kind {
+            ChangeKind::Added => added.push(e.right.unwrap().name),
+            ChangeKind::Removed => removed.push(e.left.unwrap().name),
+            _ => panic!("a stream cannot replace a path"),
+        }
+        Ok(())
+    })?;
+    assert!(report.complete());
+    assert_eq!(removed, ["a", "a/b"]);
+    assert_eq!(added, ["a/b", "e\u{301}", "é"]);
+    let file = diff_files(
+        view.named(tree, "a/b")?,
+        view.named(streams, "a/b")?,
+        DiffBytes::Positions,
+        |_| panic!(),
+    )?;
+    assert_eq!(file.changes, 0);
+    Ok(())
+}
+
+#[test]
+fn diff_tree_types_and_external_file() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let dir = lab.0.join("src");
+    fs::create_dir(&dir)?;
+    let path = dir.join("file");
+    let changing = dir.join("changing");
+    fs::write(&path, [])?;
+    fs::write(&changing, vec![1; 262_144])?;
+    let mut repo = Repository::init(lab.disk(), Credentials::Key(&[62; 32]))?;
+    let left = repo.backup_tree(&dir)?.id;
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    let right = repo.backup_tree(&dir)?.id;
+    let view = DiffView::Repository(&repo);
+    let s = diff_snapshots((&view, left), (&view, right), DiffMode::Verify, |e| {
+        assert_eq!(e.kind, ChangeKind::TypeChanged);
+        assert_eq!(e.right.unwrap().kind, EntryKind::Directory);
+        Ok(())
+    })?;
+    assert_eq!(s.changes, 1);
+    assert!(view.named(right, "file").is_err());
+    let check = diff_files(
+        view.named(left, "changing")?,
+        DiffFile::external(&changing),
+        DiffBytes::Include,
+        |_| panic!(),
+    )?;
+    assert_eq!(check.changes, 0);
+    fs::write(&changing, vec![2; 262_144])?;
+    let mut changed = false;
+    let err = diff_files(
+        view.named(left, "changing")?,
+        DiffFile::external(&changing),
+        DiffBytes::Positions,
+        |_| {
+            if !changed {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&changing)?
+                    .set_len(262_145)?;
+                changed = true;
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(changed);
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("right input"));
+    Ok(())
+}
+#[test]
 fn roundtrip() -> std::io::Result<()> {
     let lab = Lab::new();
     let owner = Owner::generate()?;

@@ -124,7 +124,7 @@ jobs:
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
-              RESTORE.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
+              RESTORE.md DIFF.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
               scripts/check-v3.sh scripts/manual/{build.py,requirements.txt,style.css} \
               QUALIFICATION-v3.md QUALIFICATION-0.6.md scripts/release-notes.sh scripts/check-minio.sh \
               tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,v3-0.6.0.txt,rs8-v1.bin,README.md}; do
@@ -167,4 +167,5 @@ jobs:
             if [[ "$origin" == "$RUNNER_OS" ]]; then continue; fi
             cargo run --release --locked --example roundtrip -- read "foreign/synthetic-$origin"
             cargo run --release --locked --example roundtrip -- reader "foreign/synthetic-$origin"
+            cargo run --release --locked --example roundtrip -- compare "foreign/synthetic-$origin"
           done

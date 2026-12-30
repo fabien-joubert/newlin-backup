@@ -53,6 +53,18 @@ A streaming decoder holds the descent stack, the current block stripe and the st
 
 The verifier caches up to four ciphertext packs. Its proof table retains two 32-byte values per row and one coverage bit per row (64 MiB plus 128 KiB at capacity, excluding allocation overhead). Add pending snapshot headers, names for the current snapshot, page caches, work queues and codec buffers. Repair and strict verification have different costs and success conditions.
 
+## Compare backups
+
+The [comparison API](DIFF.md) reads existing V3 data. Indexes used to align files and group snapshots live only for the call.
+
+**Files.** Compare n and m bytes from two forward-only streams. Skip equal prefixes. On a mismatch, search outward in two L-byte windows (currently 16 KiB). Try short shifts and use eight-byte sequences as anchors. Each side keeps one candidate position per bucket. Confirm the bytes of a candidate before accepting a match. Collisions can widen an edit. They cannot establish equality. Repeated bytes may admit several valid alignments.
+
+Each search step tests a fixed number of bounded candidates. A hit at distance k consumes at least k bytes across the two inputs. If the windows fail to align, advance by half a window on the longer side, or finish the short tails after checking their common suffix. The windows slide without rescanning the underlying files. Total comparison work is O(n + m) for fixed L, including highly repetitive data. Two double buffers and two position tables take O(L) space. Add the two input pipelines, bounded transfer buffers, decoding, recovery reports and any data retained by the visitor. Storing K edit descriptors costs O(K). Retaining all changed bytes can cost O(n + m).
+
+**Snapshots.** For N entries and S bytes of names across both inputs, scan catalog rows and resolve each manifest. Ordered maps for exact names, content counts and changed paths use O(N log(N + 1)) key comparisons and O(N + S) working space. Add index probes, string comparisons and metadata hashing. Fast mode skips file payloads on healthy stores. Verification adds a complete restore to a sink for each entry, including unmatched entries.
+
+**Histories.** Compute an in-memory digest per snapshot in name order. Include snapshot kind, entry kind, length-delimited UTF-8 name, logical size and manifest digest. Compare timestamps and metadata outside that grouping. For H snapshots add O(H log(H + 1)) comparisons and O(H) group and rank storage to the sum of the inventory costs. Owner views retain one snapshot inventory at a time. Scoped readers group entries across their selected deliveries and retain those visible entries and IDs. A damaged catalog can require scanning surviving branches and tracking visited pages. Count diagnostics, caches, repair work and actual bytes read separately.
+
 ## Reed–Solomon groups
 
 Consider a new group of k data units of lengths `s[i]`, with `1 <= k <= 20`. Let `L = max(s[i])`, `Bgroup = sum(s[i])` and `r = ceil(k × p / 100)` for an active percentage p. Count positions in a group, including bundled metadata. The [wire format](FORMAT.md#optional-protection-records) defines the matrix.

@@ -27,6 +27,22 @@ Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. 
 - `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](scripts/manual/dependencies.json) to explain a package. A missing reason leaves the cell empty.
 - `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](scripts/manual/reference.py) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
 
+## Compare backups
+
+Use [three read-only comparisons](DIFF.md) independently on local and S3 storage. Start with `diff_repositories` for the history or `diff_snapshots` for paths. Both compare authenticated manifests by default. Select `DiffMode::Verify` to check availability. Use `diff_files` for byte offsets and optional plaintext fragments.
+
+```rust,no_run
+use steady_backup::{DiffView, DiffFile, DiffBytes, Id, ReadStore, Repository, diff_files};
+use std::{io, path::Path};
+
+fn changed(repo: &Repository<impl ReadStore>, saved: Id, path: &Path) -> io::Result<bool> {
+    let view = DiffView::Repository(repo);
+    let report = diff_files(view.version(saved), DiffFile::external(path),
+                            DiffBytes::Positions, |_| Ok(()))?;
+    Ok(report.changes != 0)
+}
+```
+
 ## Installation
 
 Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard reference is a test dependency. To try the current checkout from a sibling project, use a path dependency.

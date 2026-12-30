@@ -90,14 +90,56 @@ fn reader(path: &Path) -> Result<()> {
     assert_eq!(out, sample());
     Ok(())
 }
+
+// Run on a fixture after both releases have used it. Compare in place without
+// asking the older reader to understand the new Rust entry points.
+fn compare(path: &Path) -> Result<()> {
+    let key = fs::read(path.join("synthetic-secret"))?.try_into().unwrap();
+    let repo =
+        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&key))?;
+    let view = DiffView::Repository(&repo);
+    let snapshots = repo.snapshots()?;
+    let first = snapshots[0].id;
+    let last = snapshots[2].id;
+    let pair = diff_snapshots((&view, first), (&view, last), DiffMode::Verify, |entry| {
+        // Filesystem timestamp precision can differ on the two machines.
+        assert_eq!(entry.kind, ChangeKind::Metadata);
+        Ok(())
+    })?;
+    assert!(pair.complete());
+    let mut groups = 0;
+    let history = diff_repositories(&view, &view, DiffMode::Fast, |group| {
+        groups += 1;
+        if group.left[0].id == first {
+            assert_eq!(group.left[1].id, last);
+        }
+        Ok(())
+    })?;
+    assert!(history.complete());
+    assert_eq!((groups, history.changes), (2, 0));
+    let raw = fs::read(path.join("reader"))?;
+    let key = ReaderKey::from_secret(raw[..32].try_into().unwrap(), raw[32..].try_into().unwrap())?;
+    let reader = Reader::open(Disk::new(path.join("objects"))?, key)?;
+    let selected = DiffView::Granted(&reader, &[1]);
+    let file = diff_files(
+        selected.named(first, "report.bin")?,
+        DiffFile::external(&path.join("restored/report.bin")),
+        DiffBytes::Positions,
+        |_| panic!("different fixture bytes"),
+    )?;
+    assert!(file.complete() && file.left.restricted);
+    Ok(())
+}
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let mode = args.next().expect("provide write, reader or read");
+    let mode = args.next().expect("provide write, reader, compare or read");
     let path = PathBuf::from(args.next().expect("provide fixture directory"));
     if mode == "write" {
         write(&path)
     } else if mode == "reader" {
         reader(&path)
+    } else if mode == "compare" {
+        compare(&path)
     } else {
         assert_eq!(mode, "read");
         read(&path)

@@ -47,7 +47,14 @@ pub(crate) fn check_source(root: &Path, store: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
+pub(crate) fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (a.file_attributes() | b.file_attributes()) & 0x400 != 0 {
+            return Ok(false);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -60,7 +67,7 @@ fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
     Ok(a.file_type() == b.file_type() && a.len() == b.len() && a.modified()? == b.modified()?)
 }
 
-fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
+pub(crate) fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -75,7 +82,7 @@ fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
     }
     let file = options.open(path)?;
     if !same(before, &file.metadata()?)? {
-        return Err(invalid("source replaced during backup"));
+        return Err(invalid("source replaced while opening"));
     }
     Ok(file)
 }

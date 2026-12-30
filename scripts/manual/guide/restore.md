@@ -22,4 +22,6 @@ fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
 
 On success, the files in `restored` match the bytes saved in that snapshot. Open a file you know and check that you chose the right version.
 
+You can also [compare a saved file with a local file](../../../DIFF.md) before restoring anything.
+
 On error, some files may already exist. Keep the original backup, fix the problem and retry in a fresh folder. If damage prevents a full restore, [inventory the files you can still recover](../../../SALVAGE.md).

@@ -160,6 +160,12 @@ pub use parity::{
 pub use repository::{Repository, RepositoryWriter};
 mod disk;
 pub use disk::Disk;
+mod diff;
+pub use diff::{
+    ByteChange, ByteRange, ChangeKind, DiffBytes, DiffFile, DiffIssue, DiffMode, DiffReport,
+    DiffSide, DiffView, EntryChange, HistoryGroup, HistoryItem, diff_files, diff_repositories,
+    diff_snapshots,
+};
 mod file;
 pub use file::{FileInfo, Restore};
 mod backup;

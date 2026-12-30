@@ -28,6 +28,7 @@ GUIDE = {
 }
 TECHNICAL = {
     "RESTORE.md": ("Guide", "Restore a backup"),
+    "DIFF.md": ("Guide", "Compare backups"),
     "SALVAGE.md": ("Guide", "Salvage files"),
     "PARITY.md": ("Guide", "Protection & inspection"),
     "ARCHITECTURE.md": ("Guide", "Architecture & integrity"),

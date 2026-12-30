@@ -404,11 +404,19 @@ impl<S: ReadStore> Reader<S> {
     /// Find the granted capability and verify the full stream on success. O(g + bytes) work for g
     /// capabilities, O(g) space plus block buffers. Discard output on error.
     pub fn restore(&self, ordinal: u64, version: Id, out: impl Write) -> Result<FileInfo> {
+        self.restore_granted(version, &self.key_for(ordinal, version)?, out)
+    }
+    pub(crate) fn restore_granted(
+        &self,
+        version: Id,
+        capability: &[u8],
+        out: impl Write,
+    ) -> Result<FileInfo> {
         file::restore(
             &self.store,
             &self.key.repo,
             version,
-            &self.key_for(ordinal, version)?,
+            capability,
             out,
             Parallelism::default(),
             |_, _| Ok(()),

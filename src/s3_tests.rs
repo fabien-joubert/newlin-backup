@@ -243,6 +243,46 @@ impl Drop for Server {
     }
 }
 #[test]
+fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
+    let server = Server::new(true)?;
+    let mut remote = Repository::init(server.store()?, crate::Credentials::Key(&[18; 32]))?;
+    let old = remote.backup_streams(&mut [Stream::new("one", &mut &b"abcd"[..])])?;
+    let id = remote.entries(old.id)?[0].version;
+    let key = ReaderKey::generate(remote.snapshot().repository)?;
+    let grant = remote.grant(&key.recipient()?, &[id])?;
+    let reader = Reader::open(server.store()?, key)?;
+    let path = std::env::temp_dir().join(format!("diff-{}", utils::bin2hex(&crypto::random_id())));
+    std::fs::create_dir(&path)?;
+    let mut local = Repository::init(Disk::new(&path)?, crate::Credentials::Key(&[19; 32]))?;
+    let new = local.backup_streams(&mut [Stream::new("one", &mut &b"axbcd"[..])])?;
+    let before = server.2.load(Ordering::SeqCst);
+    let a = DiffView::Repository(&remote);
+    let b = DiffView::Repository(&local);
+    let hist = diff_repositories(&a, &b, DiffMode::Fast, |_| Ok(()))?;
+    assert_eq!(hist.changes, 2);
+    let diff = diff_snapshots((&a, old.id), (&b, new.id), DiffMode::Verify, |e| {
+        assert_eq!(e.kind, ChangeKind::Modified);
+        Ok(())
+    })?;
+    assert_eq!(diff.changes, 1);
+    assert!(diff.complete());
+    let restricted = DiffView::Granted(&reader, &[grant]);
+    let file = diff_files(
+        restricted.version(id),
+        b.named(new.id, "one")?,
+        DiffBytes::Include,
+        |edit| {
+            assert_eq!(edit.bytes.unwrap().1, b"x");
+            Ok(())
+        },
+    )?;
+    assert_eq!(file.changes, 1);
+    assert!(file.left.restricted);
+    assert_eq!(server.2.load(Ordering::SeqCst), before);
+    drop(local);
+    std::fs::remove_dir_all(path)
+}
+#[test]
 fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
     let server = Server::new(true)?;
     let key = crate::Credentials::Key(&[65; 32]);

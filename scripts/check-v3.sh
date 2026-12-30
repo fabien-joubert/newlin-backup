@@ -42,6 +42,8 @@ for base in $releases; do
         run "$from" roundtrip write "$root/$direction"
         run "$to" roundtrip read "$root/$direction"
         run "$to" roundtrip reader "$root/$direction"
+        echo "V3: compare $direction"
+        run . roundtrip compare "$root/$direction"
         for secret in key password; do
             for step in 0 1 2 3 4 5; do
                 case "$step" in
@@ -59,6 +61,8 @@ done
 cargo build --locked --release --lib
 release_dir="${CARGO_TARGET_DIR:-target}/release"
 rustdoc --edition 2024 --test SALVAGE.md -L "dependency=$release_dir/deps" \
+    --extern "steady_backup=$release_dir/libsteady_backup.rlib"
+rustdoc --edition 2024 --test DIFF.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
 # Execute the two examples together, including the documented second backup.
 # Use an isolated directory and binary content so a text conversion cannot pass.
@@ -95,6 +99,7 @@ echo "Offline guide round trip passed"
 
 cargo package --locked --list --allow-dirty > "$work/package-files"
 for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
+    DIFF.md src/diff/*.rs src/diff/bytes/*.rs tests/diff.rs \
     scripts/manual/reference.py scripts/manual/dependencies.json \
     scripts/manual/guide/*.md scripts/manual/figures/*.svg; do
     grep -Fx "$source" "$work/package-files" >/dev/null || {
