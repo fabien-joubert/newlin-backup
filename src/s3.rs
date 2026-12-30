@@ -253,6 +253,12 @@ impl S3 {
         if code == 404 {
             return Ok(None);
         }
+        if code == 416 && range.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "unsatisfied S3 range",
+            ));
+        }
         if code != if range.is_some() { 206 } else { 200 } {
             return Err(status(code));
         }

@@ -26,6 +26,7 @@ const HIDE_SECOND: usize = 6;
 const DENY_INDEX: usize = 7;
 const LOST_PACK: usize = 8;
 const LOST_TIP: usize = 9;
+const RANGE_UNSATISFIED: usize = 10;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -139,7 +140,13 @@ impl Server {
                             }
                         }
                         "GET" | "HEAD" => {
-                            if (scenario == LOST_PACK && path.starts_with("/bucket/lab/data/p"))
+                            if scenario == RANGE_UNSATISFIED
+                                && h.contains_key("range")
+                                && path.starts_with("/bucket/lab/data/p")
+                            {
+                                status = 416;
+                            } else if (scenario == LOST_PACK
+                                && path.starts_with("/bucket/lab/data/p"))
                                 || (scenario == LOST_TIP && path.ends_with("c0000000000000003"))
                             {
                                 status = 404;
@@ -216,7 +223,7 @@ fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
     repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
     let info = repo.backup_streams(&mut [Stream::new("two", &mut &b"new"[..])])?;
     let before = server.2.load(Ordering::SeqCst);
-    for scenario in [HIDE_SECOND, LOST_TIP, LOST_PACK] {
+    for scenario in [HIDE_SECOND, LOST_TIP, LOST_PACK, RANGE_UNSATISFIED] {
         server.3.store(scenario, Ordering::SeqCst);
         let fresh = Repository::open_read_only(server.store()?, key)?;
         assert_eq!(fresh.snapshot(), repo.snapshot());
@@ -389,6 +396,75 @@ fn live_s3() -> Result<()> {
             );
         }
     }
+    // Real requests against fresh, unrelated prefixes. Inject the loss only by
+    // masking reads from the client, without mutating a provider-side object.
+    struct MissingPack(S3, String);
+    impl ReadStore for MissingPack {
+        fn location(&self) -> Result<Id> {
+            self.0.location()
+        }
+        fn last_publication(&self) -> Result<u64> {
+            self.0.last_publication()
+        }
+        fn last_protection(&self) -> Result<u64> {
+            self.0.last_protection()
+        }
+        fn get(&self, k: &str) -> Result<Option<Vec<u8>>> {
+            if k == self.1 { Ok(None) } else { self.0.get(k) }
+        }
+        fn range(&self, k: &str, start: usize, len: usize) -> Result<Vec<u8>> {
+            if k == self.1 {
+                Err(io::ErrorKind::NotFound.into())
+            } else {
+                self.0.range(k, start, len)
+            }
+        }
+    }
+    let test_store = |prefix: &str| {
+        let (access, secret, token) = (access.clone(), secret.clone(), token.clone());
+        S3::new(config(prefix), move || {
+            Ok(match &token {
+                Some(t) => Credentials::new_with_token(&access, &secret, t),
+                None => Credentials::new(&access, &secret),
+            })
+        })
+    };
+    let fresh = || -> Result<String> {
+        Ok(format!(
+            "steady-v3-test-{}",
+            utils::bin2hex(&OperationId::generate()?.0)
+        ))
+    };
+    let owner = Owner::generate()?;
+    let key = crate::Credentials::Key(owner.secret());
+    let prefix = fresh()?;
+    let mut repo = Repository::init(test_store(&prefix)?, key)?;
+    repo.configure_parity(Parity::Ten)?;
+    let saved = repo.backup(&mut [Stream::new("bytes", &mut &b"test data"[..])])?;
+    let usage = repo.usage()?;
+    assert!(usage.objects > 5 && usage.bytes > 0);
+    let pack = repo
+        .storage()
+        .list(None)?
+        .names
+        .into_iter()
+        .find(|k| k.starts_with('p'))
+        .unwrap();
+    let source = Repository::open_read_only(MissingPack(test_store(&prefix)?, pack), key)?;
+    let mut restored = vec![];
+    let (_, report) = source
+        .restore_reported((saved.id, "bytes"), &mut restored, None)
+        .unwrap();
+    assert_eq!(restored, b"test data");
+    assert_eq!(report.incidents[0].resolution, Resolution::Reconstructed);
+    let (recovered, report) = source.repair(test_store(&fresh()?)?)?;
+    assert_eq!(report.protected_through, Some(repo.snapshot()));
+    assert!(recovered.check().unwrap().healthy());
+    let compact = fresh()?;
+    let (grouped, _) = repo.compact(test_store(&compact)?)?;
+    assert_eq!(grouped.saved_parity()?, Parity::Ten);
+    assert_eq!(Repository::open(test_store(&compact)?, key)?.verify()?, 1);
+    println!("S3 parity, masked pack recovery, verified repair and compaction passed");
     if let Ok(count) = env::var("STEADY_TEST_S3_HISTORY") {
         let count = count.parse::<u64>().expect("positive history size");
         assert!(count > 0);

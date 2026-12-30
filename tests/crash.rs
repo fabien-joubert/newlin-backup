@@ -155,14 +155,22 @@ fn crash_snapshot_child() -> Result<()> {
         cut: std::env::var("STEADY_CUT").unwrap(),
         pages: Default::default(),
     };
+    let parity = matches!(store.cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q');
     let mut repo = Repository::open(store, Credentials::Key(&OP))?;
+    if parity {
+        repo.set_parity(Parity::Ten);
+    }
     publish_three(&mut repo)?;
     panic!("expected abrupt termination")
 }
 
 #[test]
 fn observe_before_retry() -> Result<()> {
-    for cut in ["p0", "p1", "o0", "o1", "c0", "c1"] {
+    for cut in [
+        "p0", "p1", "o0", "o1", "c0", "c1", "y0", "y1", "k0", "k1", "b0", "b1", "q0", "q1",
+    ] {
+        let parity = matches!(cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q');
+        let committed = parity || cut == "c1";
         let root = std::env::temp_dir().join(format!(
             "steady-cut-{}",
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
@@ -185,22 +193,26 @@ fn observe_before_retry() -> Result<()> {
         );
         let mut observer = Repository::open(Disk::new(&root)?, key)?;
         let visible = observer.snapshots()?;
-        assert_eq!(visible.len(), if cut == "c1" { 2 } else { 1 });
+        assert_eq!(visible.len(), if committed { 2 } else { 1 });
         assert_eq!(visible[0], first);
         let mut out = vec![];
         observer.restore_stream(first.id, "original", &mut out)?;
         assert_eq!(out, INPUT);
-        if cut == "c1" {
+        if committed {
             assert_eq!(observer.entries(visible[1].id)?.len(), 3);
         }
         observer.verify()?;
         let completed = publish_three(&mut observer)?;
-        if cut == "c1" {
+        if committed {
             assert_eq!(visible[1], completed);
         }
         assert_eq!(completed, publish_three(&mut observer)?);
         assert_eq!(observer.snapshots()?, [first, completed]);
         assert_eq!(observer.verify()?, 4);
+        if parity {
+            assert_eq!(observer.parity(), Parity::Ten);
+            assert!(observer.check().unwrap().healthy());
+        }
         drop(observer);
         fs::remove_dir_all(&root)?;
     }

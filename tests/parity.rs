@@ -814,3 +814,102 @@ fn intact_genesis_can_find_protection_without_bootstrap_copies() -> Result<()> {
     assert_eq!(out, b"first");
     Ok(())
 }
+
+#[test]
+fn seeded_corruption_matrix_respects_group_budget() -> Result<()> {
+    let s = Memory::default();
+    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut versions = vec![];
+    for i in 0..20u8 {
+        let entry = save(&mut repo, &[i; 1024])?;
+        versions.push(repo.entries(entry.id)?[0].version);
+    }
+    let packs = keys(&s, 'p');
+    assert_eq!(packs.len(), 20);
+    let mut seed = 0xa374217fe6d839u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as usize
+    };
+    for level in [Parity::Five, Parity::Ten, Parity::Fifteen, Parity::Twenty] {
+        repo.protect(level)?;
+        let budget = level.shards(20)?;
+        let baseline = s.0.lock().unwrap().clone();
+        for trial in 0..12 {
+            let mut selected = std::collections::BTreeSet::new();
+            while selected.len() < budget {
+                let idx = next() % packs.len();
+                if !selected.insert(idx) {
+                    continue;
+                }
+                let name = &packs[idx];
+                let pos = next() % baseline[name].len();
+                match next() % 3 {
+                    0 => lose(&s, name),
+                    1 => s.0.lock().unwrap().get_mut(name).unwrap().truncate(pos),
+                    _ => s.0.lock().unwrap().get_mut(name).unwrap()[pos] ^= 1 << (next() % 8),
+                }
+            }
+            let check = repo.check().unwrap();
+            assert_eq!(check.incidents.len(), budget);
+            assert_eq!(check.protection, ProtectionStatus::RepairRequired);
+            assert!(
+                check
+                    .incidents
+                    .iter()
+                    .all(|i| i.resolution == Resolution::Reconstructed)
+            );
+            let (mut output, index) = (vec![], next() % versions.len());
+            repo.restore(versions[index], &mut output)?;
+            assert_eq!(output, vec![index as u8; 1024]);
+            let extra = (0..packs.len()).find(|n| !selected.contains(n)).unwrap();
+            lose(&s, &packs[extra]);
+            assert!(repo.check().is_err(), "rate={level:?} trial={trial}");
+            *s.0.lock().unwrap() = baseline.clone();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_disk_object_uses_parity_without_rewriting_it() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "steady-oversized-{}",
+        libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
+    ));
+    fs::create_dir(&path)?;
+    let outcome = (|| {
+        let mut repo = Repository::init(Disk::new(&path)?, KEY)?;
+        repo.set_parity(Parity::Ten);
+        let saved = save(&mut repo, b"valuable")?;
+        drop(repo);
+        let mut packs = vec![];
+        for shard in fs::read_dir(&path)? {
+            for entry in fs::read_dir(shard?.path())? {
+                let file = entry?;
+                if file.file_name().to_string_lossy().starts_with('p') {
+                    packs.push(file.path());
+                }
+            }
+        }
+        assert_eq!(packs.len(), 1);
+        let length = MAX_OBJECT as u64 + 1;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&packs[0])?
+            .set_len(length)?;
+        let r = Repository::open_read_only(Disk::new(&path)?, KEY)?;
+        let mut output = vec![];
+        let (_, report) = r
+            .restore_reported((saved.id, "one"), &mut output, None)
+            .unwrap();
+        assert_eq!(output, b"valuable");
+        assert_eq!(report.incidents[0].resolution, Resolution::Reconstructed);
+        assert_eq!(fs::metadata(&packs[0])?.len(), length);
+        Ok(())
+    })();
+    fs::remove_dir_all(&path)?;
+    outcome
+}

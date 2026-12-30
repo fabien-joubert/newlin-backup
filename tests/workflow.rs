@@ -257,3 +257,136 @@ fn replication_skips_accepted_pages_and_packs_but_copies_the_delta() -> Result<(
     assert!(copy.check().unwrap().healthy());
     Ok(())
 }
+
+struct Quota(Memory, u8);
+impl ReadStore for Quota {
+    fn get(&self, k: &str) -> Result<Option<Vec<u8>>> {
+        self.0.get(k)
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.0.last_publication()
+    }
+    fn last_protection(&self) -> Result<u64> {
+        self.0.last_protection()
+    }
+    fn location(&self) -> Result<Id> {
+        self.0.location()
+    }
+}
+impl WriteStore for Quota {
+    fn is_empty(&self) -> Result<bool> {
+        self.0.is_empty()
+    }
+    fn create(&self, k: &str, b: &[u8]) -> Result<()> {
+        if k.as_bytes()[0] == self.1 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.0.create(k, b)
+    }
+}
+#[test]
+fn out_of_space_never_loses_the_previous_snapshot_or_duplicates_a_retry() -> Result<()> {
+    for cut in b"pocykbq" {
+        let s = Memory::default();
+        let mut original = Repository::init(s.clone(), KEY)?;
+        let prior = original
+            .backup(&mut [Stream::new("one", &mut &b"first"[..])])?
+            .id;
+        let mut w = Repository::open(Quota(s.clone(), *cut), KEY)?;
+        w.set_parity(Parity::Ten);
+        let op = OperationId::generate()?;
+        let options = BackupOptions {
+            operation: Some(op),
+            ..Default::default()
+        };
+        let err = w
+            .backup_with_options(
+                &mut [Stream::new("two", &mut &b"second"[..])],
+                options,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(err.cause().kind(), io::ErrorKind::StorageFull);
+        let mut fresh = Repository::open(s.clone(), KEY)?;
+        let mut bytes = vec![];
+        fresh.restore((prior, "one"), &mut bytes)?;
+        assert_eq!(bytes, b"first");
+        if b"ykbq".contains(cut) {
+            let BackupError::ProtectionIncomplete(failure) = err else {
+                panic!("snapshot must be committed")
+            };
+            assert_eq!(fresh.snapshots()?.len(), 2);
+            fresh.resume_protection(failure.request)?;
+        } else {
+            assert_eq!(fresh.snapshots()?.len(), 1);
+            if *cut == b'c' {
+                assert!(
+                    matches!(err,BackupError::PublicationUncertain{operation:Some(id),..} if id==op)
+                );
+            } else {
+                assert!(matches!(err, BackupError::Failed(_)));
+            }
+            fresh.set_parity(Parity::Ten);
+        }
+        fresh.backup_with_options(
+            &mut [Stream::new("two", &mut &b"second"[..])],
+            options,
+            None,
+        )?;
+        assert_eq!(fresh.snapshots()?.len(), 2);
+        assert!(fresh.check().unwrap().healthy());
+    }
+    Ok(())
+}
+
+#[test]
+fn read_windows_020_fixture_then_extend_without_losing_grants() -> Result<()> {
+    // Public, disposable credentials and object bytes from the Windows 0.2.0 job.
+    let bytes = include_bytes!("fixtures/v3-windows-0.2.0.bin");
+    let key = Credentials::Key(bytes[..32].try_into().unwrap());
+    let reader = ReaderKey::from_secret(
+        bytes[32..64].try_into().unwrap(),
+        bytes[64..96].try_into().unwrap(),
+    )?;
+    let s = Memory::default();
+    let mut objects = &bytes[96..];
+    while let Some((&len, rest)) = objects.split_first() {
+        let (key, rest) = rest.split_at(usize::from(len));
+        let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        let (value, remaining) = rest[4..].split_at(size);
+        s.create(std::str::from_utf8(key).unwrap(), value)?;
+        objects = remaining;
+    }
+    let raw = s.0.lock().unwrap().clone();
+    let mut repo = Repository::open(s.clone(), key)?;
+    assert_eq!(repo.parity(), Parity::Ten);
+    let list = repo.snapshots()?;
+    assert_eq!(list.len(), 2);
+    assert_eq!(repo.verify_all(16, |_| Ok(()))?.snapshots(), 2);
+    // The old fixture granted access after the last protected backup.
+    assert_eq!(
+        repo.check().unwrap().protection,
+        ProtectionStatus::Incomplete
+    );
+    let mut output = vec![];
+    let info = repo.restore((list[1].id, "export"), &mut output)?;
+    assert_eq!(info.metadata, b"binary");
+    assert_eq!(output.len(), 5_000_123);
+    assert!(
+        output
+            .iter()
+            .enumerate()
+            .all(|(i, b)| *b == (i % 251) as u8)
+    );
+    assert_eq!(raw, *s.0.lock().unwrap());
+    repo.backup(&mut [Stream::new("new", &mut &b"new"[..])])?;
+    assert!(repo.check().unwrap().healthy());
+    let guest = Reader::open(s, reader)?;
+    let allowed = guest.entries(1)?;
+    assert_eq!(allowed.len(), 1);
+    assert_eq!(allowed[0].name, "report.bin");
+    let mut contents = vec![];
+    guest.restore(1, allowed[0].version, &mut contents)?;
+    assert_eq!(contents, output);
+    Ok(())
+}
