@@ -1,4 +1,6 @@
-# Steady Backup format 3 test record
+# Steady Backup format 3 test record for 0.2.0
+
+See the [0.6 test record](QUALIFICATION-0.6.md) for newer measurements, recovery scenarios and known gaps.
 
 These results cover the 0.2.0 working tree with synthetic inputs. Format 3 remains experimental. See the [API guide](README.md), [format specification](FORMAT.md) and [operating limits](GUARANTEES.md).
 

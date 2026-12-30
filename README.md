@@ -4,7 +4,7 @@
 
 A Rust library for encrypted, self-contained backups. Use a private local directory or an S3-compatible prefix directly. A fresh process with access to the store and the chosen repository secret can list snapshots, restore them and continue writing. Each repository contains its own journal, catalogs, indexes and data.
 
-**Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [V3 test record](QUALIFICATION-v3.md).
+**Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [current test record](QUALIFICATION-0.6.md).
 
 ## Installation
 
@@ -278,7 +278,7 @@ STEADY_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- -
 STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test disk real_prior_binary -- --ignored
 ```
 
-The [V2 measurements](QUALIFICATION-v2.md) are historical. See [V3 qualification](QUALIFICATION-v3.md) for running the opt-in live S3 test.
+See [the 0.6 test record](QUALIFICATION-0.6.md) for the disposable MinIO test, additional checks, results and remaining field work. The [0.2.0 format 3 measurements](QUALIFICATION-v3.md) and [format 2 measurements](QUALIFICATION-v2.md) are historical.
 
 ## License
 

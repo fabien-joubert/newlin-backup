@@ -95,7 +95,7 @@ jobs:
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
-              QUALIFICATION-v3.md scripts/release-notes.sh scripts/check-minio.sh \
+              QUALIFICATION-v3.md QUALIFICATION-0.6.md scripts/release-notes.sh scripts/check-minio.sh \
               tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,rs8-v1.bin,README.md}; do
             grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
           done

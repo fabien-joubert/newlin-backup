@@ -95,7 +95,7 @@ Format 3 enables the existing libc dependency on Linux for exclusive rename. Ver
 
 ## Qualification record
 
-**Historical V2 measurements only.** See the [V3 results](QUALIFICATION-v3.md) for the current format.
+**Historical V2 measurements only.** See the [0.6 test record](QUALIFICATION-0.6.md) for the current build.
 
 The measurements below use code revision `632fe4f219c607e28ffd5e81ddef7f782f6c9dc2`, Rust 1.95.0 release mode, Apple M1 Pro, 16 GiB RAM and macOS 27.3 ARM64. All input was synthetic. See the [reproduction commands](README.md#reproduce).
 
