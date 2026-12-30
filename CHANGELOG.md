@@ -1,0 +1,20 @@
+# Change log
+
+Headings name package versions. The release workflow takes the matching section directly from the tested source package.
+
+## 0.6.0
+
+This experimental build includes the changes since 0.2.0.
+
+- Recover unreadable local objects and truncated S3 ranges with authenticated parity. Preserve access and transport errors. Earlier pinned snapshots can use later protection without importing later versions.
+- Save the parity policy across restarts. New repositories start with protection off. Use 10% as a starting point. A single new pack can still require another full pack immediately.
+- Use `backup`, `check`, `restore_reported` and `repair` with typed backup outcomes, retry requests, optional callbacks and structured reports.
+- Stream protection pages for targeted recovery and incremental backups. Resume journal validation from a trusted external checkpoint and skip previously accepted packs during replication.
+- Regroup parity in a verified separate store with `compact`. Use `compact_snapshots` for selective retention with a new identity. Reissue grants after selective retention. Neither operation deletes the source.
+- Exercise interrupted writes, disk-full errors, randomized corruption, an older Windows repository, a two-million-file synthetic workload and an isolated MinIO service.
+
+**Upgrade guidance.** Back up the repository and keep the original reader. This build reads the 0.2.0 format 3 test repository. Older readers cannot interpret an explicit `configure_parity` record. Formats 1 and 2 are unsupported. Keep independent copies and recovery credentials. Field qualification and independent review remain open.
+
+## 0.2.0
+
+Introduced format 3 with autonomous snapshots, encrypted catalogs and optional adaptive repair parity.

@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      large_fixture:
+        description: Run the two-million-file protected disk test on Linux
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +30,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,13 +47,20 @@ jobs:
         run: sh scripts/check.sh
       - name: Exercise recovery and publication failures
         run: cargo test --release --locked --test recovery -- --include-ignored --test-threads=2
+      - name: Check parity, request counts and catalog flush boundaries
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --release --locked --test parity -- --ignored --nocapture --test-threads=1
+          cargo test --release --locked --features s3 --lib parity_request_costs -- --ignored --nocapture
+          cargo test --release --locked --test scale large_stream_snapshot -- --ignored --exact
+      - name: Verify two million logical files
+        if: runner.os == 'Linux' && inputs.large_fixture
+        run: cargo test --release --locked --test scale two_million_protected_files -- --ignored --exact --nocapture
       - name: Build a separate consumer
         run: sh scripts/consumer.sh
       - name: Write a synthetic repository
-        if: runner.os != 'Linux'
         run: cargo run --release --locked --example roundtrip -- write fixture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os != 'Linux'
         with:
           name: synthetic-${{ runner.os }}
           path: fixture/
@@ -61,9 +73,12 @@ jobs:
           cargo package --locked
           mkdir dist
           cp "$CARGO_TARGET_DIR/package/steady-backup-$version.crate" dist/
+          sh scripts/release-notes.sh "dist/steady-backup-$version.crate" > dist/RELEASE_NOTES.md
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
-          for file in LICENSE Cargo.lock README.md tests/fixtures/v1-genesis.bin; do
+          for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
+              QUALIFICATION-v3.md scripts/release-notes.sh scripts/check-minio.sh \
+              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,README.md}; do
             grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "steady-backup-$version.crate" > SHA256SUMS
@@ -76,16 +91,12 @@ jobs:
           if-no-files-found: error
 
   portability:
-    name: Restore ${{ matrix.from }} fixture on ${{ matrix.os }}
+    name: Restore both foreign fixtures on ${{ matrix.os }}
     needs: test
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            from: Windows
-          - os: windows-latest
-            from: macOS
+        os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -94,14 +105,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: synthetic-${{ matrix.from }}
+          pattern: synthetic-*
           path: foreign
-      - name: Verify the owner and restricted reader views
+      - name: Restore both snapshot types, append without a checkpoint and verify reader scope
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
           export CARGO_TARGET_DIR="$RUNNER_TEMP/foreign-build"
           if [[ "$RUNNER_OS" == Windows ]]; then
             export CARGO_BUILD_TARGET=x86_64-pc-windows-msvc
           fi
-          cargo run --release --locked --example roundtrip -- read foreign
-          cargo run --release --locked --example roundtrip -- reader foreign
+          for origin in Linux macOS Windows; do
+            if [[ "$origin" == "$RUNNER_OS" ]]; then continue; fi
+            cargo run --release --locked --example roundtrip -- read "foreign/synthetic-$origin"
+            cargo run --release --locked --example roundtrip -- reader "foreign/synthetic-$origin"
+          done

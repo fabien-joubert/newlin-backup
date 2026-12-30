@@ -61,7 +61,9 @@ jobs:
           version="${TAG#v}"
           crate="steady-backup-$version.crate"
           ref="ghcr.io/$GITHUB_REPOSITORY:$version"
-          sha256sum -c SHA256SUMS
+          test -s RELEASE_NOTES.md
+          test "$(head -n 1 RELEASE_NOTES.md)" = "## steady-backup $version"
+          test "$(sha256sum "$crate")" = "$(cat SHA256SUMS)"
           tar -xOzf "$crate" "steady-backup-$version/.cargo_vcs_info.json" |
             jq -e --arg sha "$REVISION" '.git.sha1 == $sha and (.git.dirty != true)'
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$REVISION"
@@ -83,7 +85,8 @@ jobs:
           oras pull "$ref" --output pulled
           cmp "$crate" "pulled/$crate"
           cmp SHA256SUMS pulled/SHA256SUMS
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$REVISION"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "steady-backup $version" \
-            --notes "Rust source package under MPL-2.0. Storage format 2 is experimental. Use the Git tag $TAG with Cargo. OCI artifact available at $ref." \
+            --notes-file RELEASE_NOTES.md \
             "$crate" SHA256SUMS
