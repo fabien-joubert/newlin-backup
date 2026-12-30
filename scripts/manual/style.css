@@ -107,11 +107,32 @@ aside a { padding-block: .33rem }
 .resources a { color: var(--link) }
 footer { margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; gap: 1rem; font-size: .9rem }
 footer a { text-decoration: none; font-weight: 600 }
+/* Short guide, package inventory and generated Rust declarations. */
+.guide th, .guide td, .api th, .api td { min-width: 0 }
+.guide td, .api td { overflow-wrap: normal }
+.guide td code, .api td code { overflow-wrap: anywhere }
+#guarantees ~ .table td:first-child { font: 600 .85rem var(--mono); color: var(--accent) }
+#guarantees ~ .table td:nth-child(2) { width: 23%; font-weight: 600 }
+#dependencies ~ .table td:last-child { width: 53% }
+.indirect summary { cursor: pointer; color: var(--link); margin: 0 0 1rem; font-weight: 600 }
+.api .table a { overflow-wrap: anywhere; text-decoration-color: #9ebbb4 }
+.api .table a code { font-weight: 650 }
+.api .table td:first-child { width: 28% }
+.api .table td:last-child a { font: .85rem/1.9 var(--mono) }
+.api h2 { overflow-wrap: anywhere }
+.api article:not(:has(table)) h2 { font: 600 1.17rem/1.4 var(--mono); letter-spacing: -.025em }
+.api aside nav a { overflow-wrap: anywhere }
+.api h2:target + pre { box-shadow: inset 4px 0 #f09763 }
+.api pre, .guide pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.api .overline a { color: inherit }
+.api pre a { color: #b6e4d7; text-decoration-color: #618b84 }
+.api pre a:hover, .api pre a:focus-visible { color: white; text-decoration-color: currentColor }
+.resources:first-child { margin-top: 0; padding-top: 0; border-top: 0 }
 @media (max-width: 74rem) {
   .layout { grid-template-columns: 15.5rem minmax(0, 48rem); justify-content: center; gap: 0 2.7rem }
   aside { position: static; grid-column: 2; padding: 0 0 2rem }
   aside nav { display: none }
-  .resources { margin: 0; display: flex; gap: 1.5rem }
+  .resources { margin: 0; display: flex; flex-wrap: wrap; gap: .25rem 1.5rem }
   main { padding-bottom: 2rem }
 }
 @media (max-width: 54rem) {
@@ -132,6 +153,14 @@ footer a { text-decoration: none; font-weight: 600 }
   table { font-size: .87rem }
   pre { padding: 1rem }
 }
+@media (max-width: 38rem) {
+  .guide th, .guide td, .api th, .api td { padding: .6rem .4rem; overflow-wrap: anywhere }
+  .api .table, #dependencies ~ .table { font-size: .83rem }
+  .api .table td:first-child { width: 33% }
+  #guarantees ~ .table td:nth-child(2) { width: 29% }
+  #dependencies ~ .table td:last-child { min-width: 11rem }
+  .api pre code, .guide pre code { font-size: .78rem }
+}
 @media print {
   .layout { display: block; padding: 0 }
   header, aside, footer, .skip { display: none }
@@ -141,6 +170,7 @@ footer a { text-decoration: none; font-weight: 600 }
   h2 { break-after: avoid }
   figure { max-width: 30rem }
   figcaption a { display: none }
+  .api pre a { color: inherit }
   pre, .table { overflow: visible }
   pre { white-space: pre-wrap; color: black; background: none; border: 1px solid #999 }
   tr { break-inside: avoid }

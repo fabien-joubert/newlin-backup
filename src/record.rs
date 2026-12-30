@@ -17,12 +17,16 @@ impl Snapshot {
             .checked_add(1)
             .ok_or_else(|| invalid("sequence exhausted"))
     }
+    /// Encode identity, position and digest as a fixed-size V3 CBOR record. O(1). Protect the
+    /// record’s provenance separately.
     pub fn to_bytes(self) -> Vec<u8> {
         encode(
             1,
             &[&self.repository, &self.sequence.to_be_bytes(), &self.digest],
         )
     }
+    /// Check canonical CBOR and field sizes in O(1) for this fixed record. Parsing alone cannot
+    /// establish trust in the position.
     pub fn from_bytes(raw: &[u8]) -> Result<Self> {
         let [repo, n, digest] = decode(raw, 1)?;
         Ok(Self {

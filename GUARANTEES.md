@@ -106,21 +106,9 @@ For repository-specific material see the [API guide](README.md), [parity guide](
 
 ## Dependencies and review scope
 
-The locked package declares six common production dependencies, one platform dependency on each supported target, two optional transport dependencies and one test dependency. There are eleven distinct direct package names across configurations, including both platform alternatives.
+The [offline manual](README.md#offline-v3-manual) generates its Dependencies page from the locked Cargo graph. It lists all targets, the S3 feature and test dependencies. [Package rationale](scripts/manual/dependencies.json) is maintained separately from the versions.
 
-| Direct package | Purpose |
-| --- | --- |
-| `libsodium-rs` 0.3.3 | One native provider for random generation, KDF, BLAKE2b, AEAD, X-Wing, signatures and transport checksums |
-| `fastcdc` 5.0.0 | Streaming content-defined boundaries without a custom rolling hash |
-| `tape-reed-solomon` 0.2.4 | Systematic GF(256) erasure coding with the scalar backend and no transitive dependencies |
-| `minicbor` 2.3.1 | Explicit deterministic records and bounded parsing |
-| `zeroize` 1.9.2 | Best-effort clearing of owned key and plaintext buffers |
-| `zstd-native` 0.5.1 | Rust codec and frame inspection with bounded decode |
-| `libc` 0.2.192 or `windows-sys` 0.61.2 | Platform-specific synchronization and no-replace operations |
-| `rusty-s3` 0.12.0 and `ureq` 3.6.1 | Optional request signing and XML, synchronous HTTPS with system trust |
-| `zstd` 0.14.6 | Test-only differential checks against the vendored C reference |
-
-Cargo.lock contains 154 external package versions across all targets and features. Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
+Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
 
 | Target and options | Normal | Normal plus build | Including development |
 | --- | ---: | ---: | ---: |

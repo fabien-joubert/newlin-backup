@@ -136,6 +136,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         Ok(Some((array(identity)?, array(v)?)))
     }
     /// Check a completed operation at this snapshot without needing its source.
+    /// Look up a single-file outcome and fully verify any hit into a sink. O(bytes) decoding on a
+    /// hit plus index lookups, bounded block buffers.
     pub fn completed(&self, id: Id) -> Result<Option<Id>> {
         if let Some((_, v)) = self.lookup(&id)? {
             self.restore(v, io::sink())?;
@@ -148,16 +150,19 @@ impl<S: WriteStore> RepositoryWriter<S> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OperationId(pub Id);
 impl OperationId {
+    /// Draw a fresh 32-byte retry ID in O(1). Store it before submitting the operation.
     pub fn generate() -> Result<Self> {
         init()?;
         Ok(Self(random_id()))
     }
 }
 impl From<Id> for OperationId {
+    /// Wrap the supplied bytes unchanged in O(1). Uniqueness is the caller’s responsibility.
     fn from(id: Id) -> Self {
         Self(id)
     }
 }
+/// A stream with a trusted length, digest and metadata for a retryable batch.
 pub struct Source<'a> {
     pub input: &'a mut dyn Read,
     pub size: u64,
@@ -259,6 +264,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
     }
     /// One atomic group. Each source has independently supplied bounds and a digest.
     /// Use the same intent and input order after a lost response.
+    /// Hash the intent and verify stored versions on replay. O(bytes) plus index work, bounded
+    /// block buffers and O(inputs) result IDs.
     pub fn batch_once(
         &mut self,
         operation: OperationId,
@@ -315,6 +322,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.commit(roots.bytes())?;
         Ok(versions)
     }
+    /// Fingerprint a seekable input and reuse checked staging from attempt zero. O(bytes) passes
+    /// plus index work with bounded buffers. A changed intent fails.
     pub fn resume(
         &mut self,
         id: impl Into<OperationId>,
@@ -325,6 +334,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.resume_attempt(id.into(), 0, input, metadata, compression)
     }
     /// A fresh attempt ignores prior staging while retaining the same operation binding.
+    /// Fingerprint before reusing verified blocks. O(bytes) passes plus index work, bounded block
+    /// and staging buffers.
     pub fn resume_attempt(
         &mut self,
         id: OperationId,

@@ -1,0 +1,16 @@
+# Guarantees
+
+These guarantees assume a trusted computer, a protected secret and a storage service that honors its write contract. They apply to the data the library actually reads and checks. V3 is experimental.
+
+| No. | Guarantee | What it means |
+| --- | --- | --- |
+| 01 | Independent restore | An intact repository and its owner secret are enough to reopen it. The original machine and cache are optional. |
+| 02 | Exact file contents | A successful full restore reproduces the saved bytes in order, bit for bit. A range read checks only the blocks it touches. |
+| 03 | Confidentiality | Files and paths are encrypted. Storage can still reveal sizes, timing and reuse. |
+| 04 | Integrity | Readers check signatures and authenticated data. A complete older copy can still look valid. |
+| 05 | Append-only history | Publishing adds a signed record and leaves previous snapshots intact. An interrupted write can leave unused objects. |
+| 06 | Write checks | New objects are read back. A successful backup does not prove that older objects still exist. |
+| 07 | Optional parity | A protected group with two check units can lose up to two units in total, including checks, if the necessary metadata survives. Parity is off by default. |
+| 08 | Limited access | A restricted reader can restore versions granted to it. Revocation stops future grants and cannot erase past access. |
+| 09 | File recovery | Salvage can recover complete, verifiable files across gaps. A recovered file proves neither the completeness nor the date of the backup. |
+| 10 | V3 compatibility | Starting at 0.6.0, V3 releases must read and append to each other’s repositories. This commitment covers stored data. |

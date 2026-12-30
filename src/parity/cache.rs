@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Writer index allocation, saturation and observed sources of protection pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProtectionCacheStats {
     pub index_bytes: usize,
@@ -228,6 +229,8 @@ impl Cache {
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Limit index allocation, not working buffers. Supply a separate, existing
     /// private directory to opt into encrypted disk caching across sessions.
+    /// Replace the cache and validate its path. O(path length) time and space plus adapter
+    /// identity work. A full index falls back to repository reads.
     pub fn configure_protection_cache(&mut self, bytes: usize, path: Option<&Path>) -> Result<()> {
         let local = if let Some(path) = path {
             disk::dir(path)?;
@@ -249,6 +252,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.parity_cache = Cache::new(bytes, local);
         Ok(())
     }
+    /// Copy current cache counters without reading or verifying storage. O(1).
     pub fn protection_cache_stats(&self) -> ProtectionCacheStats {
         let cache = &self.parity_cache;
         ProtectionCacheStats {

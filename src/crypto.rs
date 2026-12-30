@@ -43,22 +43,29 @@ impl ViewKey {
     pub(crate) fn derive(&self, ctx: &[u8; 8]) -> Result<Key> {
         self.seed.derive(ctx)
     }
+    /// Bind a fixed read seed to a supplied identity in O(1). Repository access is checked when
+    /// used.
     pub fn from_secret(repository: Id, seed: &Id) -> Result<Self> {
         Ok(Self {
             repository,
             seed: Secret::new(seed)?,
         })
     }
+    /// Borrow the repository-wide reading seed in O(1). Keep it confidential.
     pub fn secret(&self) -> &Id {
         self.seed.expose()
     }
+    /// Copy the bound public repository ID in O(1) without contacting storage.
     pub fn repository(&self) -> Id {
         self.repository
     }
 }
+/// A 32-byte BLAKE2b digest of the complete plaintext.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Digest(pub [u8; 32]);
 impl Digest {
+    /// Compute the unkeyed 32-byte BLAKE2b content digest. O(bytes) time and O(1) auxiliary
+    /// space. This alone proves no authorship.
     pub fn of(bytes: &[u8]) -> Result<Self> {
         init()?;
         Ok(Self(hash(bytes, None)?))
@@ -108,16 +115,23 @@ pub fn verify(pk: &Id, body: &[u8], signature: &[u8]) -> Result<()> {
 /// A unique high-entropy secret per repository. Keep its backup outside the store.
 pub struct Owner(Secret);
 impl Owner {
+    /// Draw a fresh 32-byte signing and decryption seed from the system-backed generator. O(1).
+    /// Preserve it outside the repository.
     pub fn generate() -> Result<Self> {
         Ok(Self(Secret::generate()?))
     }
     /// Restore a randomly generated secret. Never pass a password or a content hash.
+    /// Copy a fixed seed into zeroizing storage in O(1). Opening validates the repository
+    /// binding.
     pub fn from_secret(secret: &Id) -> Result<Self> {
         Ok(Self(Secret::new(secret)?))
     }
+    /// Explicitly borrow the full owner seed in O(1). Anyone with these bytes can read and sign.
     pub fn secret(&self) -> &Id {
         self.0.expose()
     }
+    /// Derive a separate owner-wide reading secret and bind the public identity. O(1) fixed-size
+    /// key work. The result cannot publish.
     pub fn view_key(&self) -> Result<ViewKey> {
         Ok(ViewKey {
             repository: self.identity()?,
@@ -130,6 +144,7 @@ impl Owner {
     fn signing(&self) -> Result<sig::KeyPair> {
         sig::KeyPair::from_seed(self.derive(b"SIGKEY01")?.as_ref()).map_err(failure)
     }
+    /// Derive the Ed25519 verification key deterministically from the owner seed. O(1), no I/O.
     pub fn identity(&self) -> Result<Id> {
         Ok(*self.signing()?.public_key.as_bytes())
     }

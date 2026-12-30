@@ -10,12 +10,14 @@ use zstd_native::{Compressor, Decompressor, FrameHeader, frame_compressed_size};
 const MIN: usize = 256 * 1024;
 pub(crate) const MAX: usize = 4 * 1024 * 1024;
 
+/// Store raw blocks or try a supported Zstandard level. The default level is 1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Compression {
     Raw,
     Zstd(i32),
 }
 impl Default for Compression {
+    /// Choose Zstandard level 1 in O(1). The encoder keeps compressed data only when smaller.
     fn default() -> Self {
         Self::Zstd(1)
     }

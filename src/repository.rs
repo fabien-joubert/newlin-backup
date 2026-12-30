@@ -112,6 +112,7 @@ pub struct Repository<S> {
     pub(crate) state: Plain,
     pub(crate) delivery: Plain,
 }
+/// A signing handle for one repository. It also exposes the read methods of `Repository`.
 pub struct RepositoryWriter<S> {
     pub(crate) view: Repository<S>,
     pub(crate) authority: Owner,
@@ -124,6 +125,7 @@ pub struct RepositoryWriter<S> {
 }
 impl<S> std::ops::Deref for RepositoryWriter<S> {
     type Target = Repository<S>;
+    /// Borrow the writer’s current read-only repository view. O(1), no storage access.
     fn deref(&self) -> &Self::Target {
         &self.view
     }
@@ -155,6 +157,8 @@ fn unlock_owner(store: &impl ReadStore, credentials: Credentials<'_>) -> Result<
 }
 impl<S: ReadStore> Repository<S> {
     /// Open an exact journal position supplied by a trusted caller.
+    /// Checks genesis and the selected root without walking earlier history. O(1) bounded reads
+    /// and buffers on intact storage.
     pub fn open_at(store: S, owner: ViewKey, head: Snapshot) -> Result<Self> {
         if owner.repository != head.repository
             || genesis(&crate::parity::genesis_bytes(&store)?)?
@@ -183,11 +187,15 @@ impl<S: ReadStore> Repository<S> {
         })
     }
     /// Discover a repository with an owner secret, without preparing writes.
+    /// Verifies predecessor links in order. O(names + publications) on a healthy local store, one
+    /// root plus listing state. A hidden suffix can go undetected.
     pub fn open_read_only(store: S, credentials: Credentials<'_>) -> Result<Self> {
         let (owner, first) = unlock_owner(&store, credentials)?;
         Self::discover(store, owner.view_key()?, first, first)
     }
     /// Discover using an owner-wide read-only key.
+    /// Walks the signed journal without an unlock step. O(names + publications) on a healthy
+    /// local store, one root plus listing state.
     pub fn open_view(store: S, owner: ViewKey) -> Result<Self> {
         let raw = crate::parity::genesis_bytes(&store)?;
         let first = genesis(&raw)?.0;
@@ -195,6 +203,8 @@ impl<S: ReadStore> Repository<S> {
     }
     /// Revalidate a caller-trusted prefix boundary and every successor.
     /// This skips earlier journal reads. Keep the checkpoint outside this store.
+    /// Sequential link checks take O(listing + suffix) work and one root plus listing state on
+    /// intact storage.
     pub fn open_read_only_since(
         store: S,
         credentials: Credentials<'_>,
@@ -246,15 +256,21 @@ impl<S: ReadStore> Repository<S> {
             delivery: root.delivery,
         })
     }
+    /// Copy the authenticated journal position of this view, including technical commits. O(1),
+    /// no I/O.
     pub fn snapshot(&self) -> Snapshot {
         self.head
     }
+    /// Borrow the underlying adapter without refreshing the view. O(1), no I/O.
     pub fn storage(&self) -> &S {
         &self.store
     }
 }
 impl<S: WriteStore> Repository<S> {
     /// Create an independent V3 repository. Never initializes over existing data.
+    /// Checks the namespace and publishes signed genesis. O(listed names) checks, one listing
+    /// page at a time plus S3 token history. Password mode adds a fixed 64 MiB Argon2id
+    /// workspace.
     pub fn init(mut store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
         if probe(&store)?.is_some() || !store.is_empty()? || store.last_publication()? != 0 {
             return Err(std::io::ErrorKind::AlreadyExists.into());
@@ -290,11 +306,15 @@ impl<S: WriteStore> Repository<S> {
 
     /// Discover all visible publications without a local checkpoint or anchor.
     /// The first mutation enables write probes, never this read-only discovery.
+    /// Follows the signed chain and loads the parity policy. O(names + publications) on a healthy
+    /// local store plus a catalog scan at worst. Keeps one root and listing state.
     pub fn open(store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
         let (authority, first) = unlock_owner(&store, credentials)?;
         Self::writer_since(store, authority, first, first)
     }
     /// Open using a previously accepted journal pin as a trusted lower bound.
+    /// Checks the linked suffix and loads the saved policy. O(listing + suffix) plus a possible
+    /// catalog scan, one root plus listing state.
     pub fn open_since(
         store: S,
         credentials: Credentials<'_>,
@@ -344,13 +364,19 @@ impl<S: WriteStore> RepositoryWriter<S> {
             prepared: true,
         })
     }
+    /// Derive a repository-wide read key without exporting signing authority. O(1) fixed-size key
+    /// derivation.
     pub fn view_key(&self) -> Result<ViewKey> {
         self.authority.view_key()
     }
     /// Low-level opt-in anchored publisher. Prefer Repository::init.
+    /// Bind the initial publication to an exclusive anchor. O(1) bounded records plus store
+    /// preparation, emptiness checks and anchor I/O.
     pub fn create(store: S, authority: Owner, anchor: impl AnchorStore + 'static) -> Result<Self> {
         Self::start(store, authority, anchor, true)
     }
+    /// Reconcile a locked anchor and its pending root. Reject unexpected successors. O(1) bounded
+    /// records plus adapter preparation and any saved policy scan.
     pub fn open(store: S, authority: Owner, anchor: impl AnchorStore + 'static) -> Result<Self> {
         Self::start(store, authority, anchor, false)
     }

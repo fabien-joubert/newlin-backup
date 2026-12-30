@@ -1,6 +1,7 @@
 """Build the portable V3 manual. Only the files below enter the archive."""
 import html
 from hashlib import sha256
+import posixpath
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -10,11 +11,22 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import mistune
 
+import reference
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NAME = "steady-backup-v3"
 OUTPUT = ROOT / "dist" / NAME
-CHAPTERS = {
+GUIDE = {
+    "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
+    "scripts/manual/guide/backup.md": ("Guide", "Backup"),
+    "scripts/manual/guide/restore.md": ("Guide", "Restore"),
+    "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),
+    "scripts/manual/guide/backends.md": ("Guide", "Backends"),
+    "DEPENDENCIES.md": ("Guide", "Dependencies"),
+    "API.md": ("Reference", "API Reference"),
+}
+TECHNICAL = {
     "RESTORE.md": ("Guide", "Restore a backup"),
     "SALVAGE.md": ("Guide", "Salvage files"),
     "PARITY.md": ("Guide", "Protection & inspection"),
@@ -26,6 +38,7 @@ CHAPTERS = {
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
+CHAPTERS = GUIDE | TECHNICAL
 FIXTURES = {
     "tests/fixtures/v3-0.6.0.txt": "89878b29b277edf5ca71ebe55602025a56c758b894dba20db6e49166ef7c7fce",
     "tests/fixtures/rs8-v1.bin": "e44cf94f10d9f226d4bc84317195f86009fe0e7ffdce0f559b680c0d9f294965",
@@ -33,11 +46,21 @@ FIXTURES = {
 
 
 def page(source):
-    return "index.html" if source == "RESTORE.md" else source[:-3].lower() + ".html"
+    if source == next(iter(GUIDE)):
+        return "index.html"
+    if source in ("RESTORE.md", "GUARANTEES.md"):
+        return source[:-3].lower() + "-details.html"
+    return Path(source).stem.lower() + ".html"
 
 
 def diagram(source):
-    return f"scripts/manual/figures/{Path(source).stem.lower()}.svg"
+    if source in TECHNICAL or Path(source).stem in ("introduction", "backup", "restore"):
+        return f"scripts/manual/figures/{Path(source).stem.lower()}.svg"
+    return None
+
+
+def relative(source, link):
+    return posixpath.normpath(posixpath.join(posixpath.dirname(source), link))
 
 
 def check_svg(data):
@@ -60,13 +83,16 @@ def check_svg(data):
 
 
 class Chapter(mistune.HTMLRenderer):
-    def __init__(self, source):
+    def __init__(self, source, api_types):
         super().__init__(escape=True)
         self.sections = []
+        self.source = source
+        self.api_types = api_types
         self.diagram = diagram(source)
         self.has_diagram = False
 
     def image(self, text, url, title=None):
+        url = relative(self.source, url)
         if url != self.diagram or self.has_diagram or not text.strip() or not title:
             raise ValueError(f"expected one labeled diagram at {self.diagram}")
         self.has_diagram = True
@@ -76,6 +102,21 @@ class Chapter(mistune.HTMLRenderer):
                 f'<figcaption>{html.escape(title)} '
                 f'<a href="{path}" aria-label="Open diagram at full size">SVG ↗</a>'
                 '</figcaption></figure>')
+
+    def block_code(self, code, info=None):
+        marked = super().block_code(code, info)
+        if not self.source.startswith("API-"):
+            return marked
+
+        def link_type(match):
+            name = match[0]
+            key = "s3-" + name if self.source.startswith("API-s3-") else name
+            target = self.api_types.get(key, self.api_types.get(name))
+            if not target or target == self.source:
+                return name
+            return f'<a href="{page(target)}">{name}</a>'
+
+        return re.sub(r"\b[A-Z]\w*\b", link_type, marked)
 
     def paragraph(self, text):
         if text.startswith("<figure>") and text.endswith("</figure>"):
@@ -92,7 +133,9 @@ class Chapter(mistune.HTMLRenderer):
 
     def link(self, text, url, title=None):
         path, marker, fragment = url.partition("#")
-        if path in CHAPTERS:
+        if path:
+            path = relative(self.source, path)
+        if path in CHAPTERS or path.startswith("API-"):
             path = page(path)
         elif path in FIXTURES:
             path = "text/" + path
@@ -135,10 +178,10 @@ def validate(files):
                 raise ValueError(f"{name}: missing section {url}")
 
 
-def navigation(current):
+def navigation(current, sections):
     items = []
     section = None
-    for n, (source, (group, title)) in enumerate(CHAPTERS.items(), 1):
+    for n, (source, (group, title)) in enumerate(sections.items(), 1):
         if group != section:
             items.append(f'<p class="label">{group}</p>')
             section = group
@@ -147,23 +190,42 @@ def navigation(current):
     return "".join(items)
 
 
-def render(source, markdown):
-    renderer = Chapter(source)
+def render(source, markdown, api_types):
+    renderer = Chapter(source, api_types)
     convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
     # Mistune emits inline styles for aligned table cells. Keep the offline
     # policy strict and put the corresponding rules in the local stylesheet.
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
-    if not renderer.has_diagram:
+    if renderer.diagram and not renderer.has_diagram:
         raise ValueError(f"{source}: missing diagram")
+    if source == "DEPENDENCIES.md":
+        anchor, label = renderer.sections.pop()
+        overview, heading, tail = body.partition(f'<h2 id="{anchor}">{label}</h2>')
+        if not heading:
+            raise ValueError("missing indirect dependencies")
+        body = (overview + f'<details class="indirect" id="{anchor}">'
+                f'<summary>{label}</summary>' + tail + '</details>')
     body = body.replace("<table>", '<div class="table" tabindex="0"><table>').replace(
         "</table>", "</table></div>"
     )
     contents = "".join(f'<a href="#{key}">{text}</a>' for key, text in renderer.sections)
-    index = list(CHAPTERS).index(source)
-    group, title = CHAPTERS[source]
-    next_page = list(CHAPTERS)[(index + 1) % len(CHAPTERS)]
-    next_title = html.escape(CHAPTERS[next_page][1])
-    nav = navigation(source)
+    technical = source in TECHNICAL
+    sections = TECHNICAL if technical else GUIDE
+    current = "API.md" if source.startswith("API-") else source
+    index = list(sections).index(current)
+    group, title = sections[current]
+    next_page = list(sections)[(index + 1) % len(sections)]
+    if current != source:
+        title = markdown.splitlines()[0].removeprefix("# ")
+        group = '<a href="api.html">API Reference</a>'
+        next_page = "API.md"
+    next_title = html.escape(sections[next_page][1])
+    nav = navigation(current, sections)
+    more = ('<a href="index.html">← Simple guide</a>' if technical else
+            '<a href="restore-details.html">Technical manual ↗</a>')
+    toc = (f'<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>'
+           if contents else "")
+    kind = "technical" if technical else "api" if current == "API.md" else "guide"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -173,7 +235,7 @@ def render(source, markdown):
 <title>{html.escape(title)} · Steady Backup</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="{kind}">
 <a class="skip" href="#main">Skip to content</a>
 <div class="layout">
 <header>
@@ -187,13 +249,14 @@ def render(source, markdown):
 <div class="edition"><b>Offline manual</b><br>Format 3 · 0.6.0 baseline</div>
 </header>
 <main id="main">
-<div class="overline"><span>{index + 1:02} / {len(CHAPTERS):02}</span> {group}</div>
+<div class="overline"><span>{index + 1:02} / {len(sections):02}</span> {group}</div>
 <article>{body}</article>
 <footer><a href="#main">Back to top ↑</a><a href="{page(next_page)}">{next_title} →</a></footer>
 </main>
 <aside>
-<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>
+{toc}
 <div class="resources">
+{more}
 <a href="text/{source}">Markdown source ↗</a>
 <a href="text/LICENSE.txt">MPL-2.0 ↗</a>
 </div>
@@ -212,17 +275,22 @@ def build():
         if sha256(data).hexdigest() != digest:
             raise ValueError(f"{name}: reference bytes have changed")
         files["text/" + name] = data
-    for source in CHAPTERS:
+    generated = reference.generate()
+    api_types = {name[4:-3]: name for name in generated if name.startswith("API-")}
+    for source in dict.fromkeys([*CHAPTERS, *generated]):
         # Keep historical qualification logs and repository-only links in Git.
-        markdown = (ROOT / source).read_text(encoding="utf-8")
+        markdown = generated.get(source) or (ROOT / source).read_text(encoding="utf-8")
         chapter = markdown.partition("<!-- end of offline chapter -->")[0].rstrip() + "\n"
         files["text/" + source] = chapter.encode()
         # Preserve the Markdown's relative image links inside the ZIP.
         path = diagram(source)
-        data = (ROOT / path).read_bytes()
-        check_svg(data)
-        files["text/" + path] = data
-        files[page(source)] = render(source, chapter)
+        if path:
+            data = (ROOT / path).read_bytes()
+            check_svg(data)
+            files["text/" + path] = data
+        if page(source) in files:
+            raise ValueError(f"duplicate page for {source}")
+        files[page(source)] = render(source, chapter, api_types)
     validate(files)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     # Write only the manifest, even if a previous local build left other files.
@@ -232,7 +300,7 @@ def build():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
-    print(f"Checked {len(CHAPTERS)} chapters. Open {OUTPUT / 'index.html'}")
+    print(f"Checked the guide, {len(generated) - 2} API items and {len(TECHNICAL)} technical chapters. Open {OUTPUT / 'index.html'}")
 
 
 if __name__ == "__main__":

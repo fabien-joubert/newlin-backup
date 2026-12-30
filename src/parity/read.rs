@@ -364,6 +364,8 @@ impl<S: ReadStore> Repository<S> {
         .map(|r| r.0)
         .map_err(|e| e.cause)
     }
+    /// Stream one version, checking the final length and digest. O(bytes) decoding with bounded
+    /// blocks plus a report proportional to incidents. Discard partial output on error.
     pub fn restore_with_report(
         &self,
         version: Id,
@@ -376,6 +378,8 @@ impl<S: ReadStore> Repository<S> {
     }
     /// Optional total position budget across this file. None searches exhaustively.
     /// Returning an error from a Searching event also stops the search.
+    /// Stream a verified version in O(bytes) decoding time. Each damaged object can add a journal
+    /// and parity scan, retaining visited page IDs and incidents.
     pub fn restore_with_search(
         &self,
         version: Id,
@@ -387,6 +391,8 @@ impl<S: ReadStore> Repository<S> {
             repo.restore_raw(version, out, Parallelism::default())
         })
     }
+    /// Stage verified bytes and install exclusively. O(bytes) streaming and output space, bounded
+    /// block buffers plus incidents. Reconstruction leaves the source unchanged.
     pub fn restore_file_with_report(
         &self,
         version: Id,
@@ -408,6 +414,8 @@ impl<S: ReadStore> Repository<S> {
             })
         })
     }
+    /// Resolve n entries and report reconstruction for a named stream. O(n log(n+1)) name
+    /// comparisons, n lookups and O(bytes) decoding. Retain names, buffers and incidents.
     pub fn restore_stream_with_report(
         &self,
         id: SnapshotId,
@@ -419,6 +427,9 @@ impl<S: ReadStore> Repository<S> {
             repo.restore_stream_raw(id, name, out)
         })
     }
+    /// Stage files individually and report damage. O(n log(n+1)) name comparisons and n lookups
+    /// for n entries plus O(bytes) decoding. Retain names and incidents. Earlier files may
+    /// survive an error.
     pub fn restore_tree_with_report(
         &self,
         id: SnapshotId,
@@ -429,6 +440,8 @@ impl<S: ReadStore> Repository<S> {
             repo.restore_tree_raw(id, path)
         })
     }
+    /// Restore one version into a sink and report its integrity. O(bytes) decoding with bounded
+    /// buffers plus incidents. No output file is created.
     pub fn check_file(
         &self,
         version: Id,
@@ -436,11 +449,16 @@ impl<S: ReadStore> Repository<S> {
     ) -> IntegrityResult<FileInfo> {
         self.restore_with_report(version, io::sink(), callback)
     }
+    /// Inspect originals and parity, then verify the readable view. O(bytes visited) decoding
+    /// plus index and recovery work. Retain the protection map and report. Check healthy() even
+    /// on success.
     pub fn check(&self) -> std::result::Result<IntegrityReport, IntegrityError> {
         self.check_integrity(None)
     }
     /// Read all original objects, including redundant copies, with fresh caches.
     /// Successful logical verification of a repaired view is not a receipt for the source.
+    /// Scan groups and verify with progress. O(bytes visited) decoding plus index and
+    /// reconstruction work. Keep the protection map, verifier state and incidents.
     pub fn check_integrity(
         &self,
         callback: IntegrityCallback<'_>,

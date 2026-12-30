@@ -2,6 +2,7 @@
 use super::*;
 use crate::index::{CATALOG, Tree};
 
+/// The strongest signed coverage found for a backup and the position it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProtectionCoverage {
     pub backup: SnapshotId,
@@ -11,6 +12,8 @@ pub struct ProtectionCoverage {
     pub through: Option<Snapshot>,
 }
 impl ProtectionCoverage {
+    /// Compare signed coverage to the requested rate in O(1). No physical inspection is
+    /// performed.
     pub fn incomplete(&self) -> bool {
         self.confirmed < self.requested
     }
@@ -24,6 +27,8 @@ pub struct GroupMargin {
     pub valid_checks: usize,
 }
 impl GroupMargin {
+    /// Subtract missing data units from valid checks in O(1). A negative result indicates a
+    /// deficit for this group.
     pub fn remaining(&self) -> i32 {
         self.valid_checks as i32 - self.missing_units as i32
     }
@@ -121,11 +126,15 @@ impl<S: ReadStore> Repository<S> {
     }
     /// Recompute outstanding requests without a saved token or local cache.
     /// This authenticates directory signatures, not continued shard availability.
+    /// Merge headers and walk history backwards. O(publications + catalog scan) work and
+    /// O(snapshots) retained headers and gaps.
     pub fn protection_gaps(&self) -> Result<Vec<ProtectionCoverage>> {
         self.coverage(&self.store, self.snapshots_raw()?, true)
     }
     /// Re-read all units of the groups touching the selected file versions.
     /// A group absent from the returned margins has no measured tolerance.
+    /// Trace references before reading whole groups. O(bytes visited) plus ordered map lookups.
+    /// Keep the protection map, selected pack names and measured margins.
     pub fn inspect_versions(
         &self,
         versions: &[Id],

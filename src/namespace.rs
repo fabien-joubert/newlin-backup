@@ -1,6 +1,7 @@
 //! The caller owns the name mapping. Paths never reach the host filesystem.
 use crate::*;
 
+/// A directory or file ID in the caller’s virtual namespace.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Node {
     Directory(Id),
@@ -9,10 +10,16 @@ pub enum Node {
 /// Directory names themselves are caller-supplied metadata. Scope them to the
 /// session, including empty directories. File authority is always checked here.
 pub trait Namespace: Sync {
+    /// Supply the scoped root directory ID. One adapter lookup and an O(1) result. Lookup costs
+    /// depend on the name store.
     fn root(&self) -> Id;
+    /// Resolve a single child or report absence. One adapter lookup with an O(1) node result. The
+    /// session separately checks file access.
     fn lookup(&self, parent: Id, name: &str) -> Result<Option<Node>>;
     /// Streaming enumeration, strictly increasing bytewise after the cursor.
     /// Stop immediately when the visitor returns false.
+    /// Make O(visited names) callbacks with a streaming cursor. Ordering and storage costs depend
+    /// on the adapter.
     fn list(
         &self,
         parent: Id,
@@ -36,6 +43,7 @@ pub struct VirtualFs<'a, 'store, S, N> {
     names: &'a N,
 }
 impl<'store, S: ReadStore> ReadSession<'store, S> {
+    /// Borrow the session and caller’s namespace as a read-only tree. O(1) setup without I/O.
     pub fn filesystem<'a, N: Namespace>(&'a self, names: &'a N) -> VirtualFs<'a, 'store, S, N> {
         VirtualFs {
             session: self,
@@ -51,6 +59,8 @@ impl<S: ReadStore, N: Namespace> VirtualFs<'_, '_, S, N> {
         }
     }
     /// Paths are relative to the virtual root. The empty string denotes root.
+    /// Validate each component and hide unauthorized files. O(path bytes) parsing, one lookup per
+    /// component plus file authorization. O(1) traversal state.
     pub fn lookup(&self, path: &str) -> Result<Option<Node>> {
         let mut node = Node::Directory(self.names.root());
         if !path.is_empty() {
@@ -70,6 +80,8 @@ impl<S: ReadStore, N: Namespace> VirtualFs<'_, '_, S, N> {
         }
         Ok(Some(node))
     }
+    /// Check name order and filter files by capability before visiting them. O(name bytes)
+    /// validation plus path, listing and access checks. Keep one previous name.
     pub fn read_dir(
         &self,
         path: &str,
@@ -95,6 +107,8 @@ impl<S: ReadStore, N: Namespace> VirtualFs<'_, '_, S, N> {
             visit(name, node)
         })
     }
+    /// Resolve one authorized path and authenticate its manifest. O(path bytes) validation plus
+    /// adapter and capability lookups. Keep one manifest and session cache.
     pub fn open(&self, path: &str) -> Result<VirtualFile<'_, S>> {
         let Some(Node::File(id)) = self.lookup(path)? else {
             return Err(invalid("file unavailable"));

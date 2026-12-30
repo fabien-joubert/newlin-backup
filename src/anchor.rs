@@ -14,7 +14,12 @@ use std::{
 /// Exclusively lock on first load, retain the lock until Drop. Save must
 /// durably replace the complete value or leave its predecessor recoverable.
 pub trait AnchorStore: Send + Sync {
+    /// Acquire and retain the publisher lock, returning the last record or None. FileAnchor reads
+    /// O(record bytes) time and space. Other implementations set their own costs.
     fn load(&mut self) -> Result<Option<Vec<u8>>>;
+    /// Replace a locked record durably. FileAnchor writes and syncs a temporary file before
+    /// renaming. O(bytes) I/O and temporary storage. Other adapters must preserve the previous
+    /// value on failure before replacement.
     fn save(&mut self, bytes: &[u8]) -> Result<()>;
 }
 
@@ -24,6 +29,8 @@ pub struct FileAnchor {
     lock: Option<File>,
 }
 impl FileAnchor {
+    /// Store the supplied directory path. Up to O(path length) time and space to own it. The
+    /// exclusive lock is acquired on load.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             root: path.into(),

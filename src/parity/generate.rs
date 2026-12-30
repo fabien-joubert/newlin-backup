@@ -305,16 +305,21 @@ impl<S: WriteStore> Output<'_, S> {
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Set the policy for subsequent high-level backups on this handle.
     /// Persisted with the next user snapshot. Use configure_parity for an immediate publication.
+    /// O(1) in-memory assignment, no immediate parity writes.
     pub fn set_parity(&mut self, level: Parity) {
         self.parity = level;
     }
+    /// Read the current handle’s policy in O(1). It can differ from the saved policy.
     pub fn parity(&self) -> Parity {
         self.parity
     }
+    /// Copy the protection receipt held by this writer, if any. O(1) with no physical scan.
     pub fn last_protection(&self) -> Option<ProtectionReceipt> {
         self.protection
     }
     /// Read and encode without creating, confirming or preparing any objects.
+    /// Model retained groups and Reed–Solomon checks. O(bytes encoded × check rows) plus catalog
+    /// traversal and grouping. Keep inventory and one group of parity buffers.
     pub fn estimate_protection(&self, level: Parity) -> Result<ProtectionCost> {
         if level == Parity::Off {
             let mut cost = ProtectionCost::default();
@@ -402,6 +407,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         )
     }
     /// Protect the current journal without creating another user backup.
+    /// Encode and read back new Reed–Solomon checks. O(bytes encoded × check rows) plus grouping
+    /// and catalog lookup. Keep inventory, cache and one group of buffers.
     pub fn protect(&mut self, level: Parity) -> Result<ProtectionReceipt> {
         self.resume_protection(ProtectionRequest::new(
             &self.authority,
@@ -410,9 +417,14 @@ impl<S: WriteStore> RepositoryWriter<S> {
             level,
         )?)
     }
+    /// Authenticate the request and retry parity without reading the original files. O(bytes
+    /// encoded × check rows) plus history and catalog work. Keep inventory and group buffers.
     pub fn resume_protection(&mut self, request: ProtectionRequest) -> Result<ProtectionReceipt> {
         self.resume_inner(request, &mut None)
     }
+    /// Validate the bound request before resuming protection. O(bytes encoded × check rows) plus
+    /// history and grouping. Retain inventory and group buffers. Cancellation leaves the snapshot
+    /// committed.
     pub fn resume_with_progress(
         &mut self,
         request: ProtectionRequest,

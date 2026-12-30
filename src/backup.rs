@@ -26,6 +26,8 @@ pub struct Stream<'a> {
     pub digest: Option<Digest>,
 }
 impl<'a> Stream<'a> {
+    /// Borrow a named input without reading it. O(1). Length and digest checks are opt-in, so EOF
+    /// alone can end the stream.
     pub fn new(name: &'a str, input: &'a mut dyn Read) -> Self {
         Self {
             name,
@@ -36,32 +38,38 @@ impl<'a> Stream<'a> {
         }
     }
 }
+/// A directory or a collection of named streams for one snapshot.
 pub enum BackupSource<'a, 'b> {
     Directory(&'a Path),
     Streams(&'a mut [Stream<'b>]),
 }
 
 impl<'a> From<&'a Path> for BackupSource<'a, 'a> {
+    /// Borrow a directory path without traversing it. O(1), no filesystem validation yet.
     fn from(p: &'a Path) -> Self {
         Self::Directory(p)
     }
 }
 impl<'a> From<&'a std::path::PathBuf> for BackupSource<'a, 'a> {
+    /// Borrow a path buffer as a directory source. O(1), no allocation or I/O.
     fn from(p: &'a std::path::PathBuf) -> Self {
         Self::Directory(p)
     }
 }
 impl<'a, 'b> From<&'a mut [Stream<'b>]> for BackupSource<'a, 'b> {
+    /// Wrap a mutable stream slice in its existing order. O(1), no bytes consumed.
     fn from(streams: &'a mut [Stream<'b>]) -> Self {
         Self::Streams(streams)
     }
 }
 impl<'a, 'b, const N: usize> From<&'a mut [Stream<'b>; N]> for BackupSource<'a, 'b> {
+    /// Borrow a fixed stream array as a slice without reordering. O(1), no bytes consumed.
     fn from(streams: &'a mut [Stream<'b>; N]) -> Self {
         Self::Streams(streams)
     }
 }
 
+/// Compression and optional retry identity for a single backup.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BackupOptions {
     pub compression: Compression,
@@ -69,6 +77,7 @@ pub struct BackupOptions {
     pub operation: Option<OperationId>,
 }
 
+/// The published snapshot, its protection result and evidence about the preceding backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupReceipt {
     pub snapshot: SnapshotInfo,
@@ -80,10 +89,13 @@ pub struct BackupReceipt {
 }
 impl std::ops::Deref for BackupReceipt {
     type Target = SnapshotInfo;
+    /// Borrow this publication’s snapshot information directly in O(1). Protection status stays
+    /// on the receipt.
     fn deref(&self) -> &SnapshotInfo {
         &self.snapshot
     }
 }
+/// Distinguishes a failed operation, uncertain publication and pending protection.
 #[derive(Debug)]
 pub enum BackupError {
     Failed(io::Error),
@@ -96,6 +108,8 @@ pub enum BackupError {
     ProtectionIncomplete(Box<ProtectionError>),
 }
 impl BackupError {
+    /// Borrow the underlying I/O error by matching the failure stage. O(1). Inspect the variant
+    /// before retrying.
     pub fn cause(&self) -> &io::Error {
         match self {
             Self::Failed(e) | Self::PublicationUncertain { cause: e, .. } => e,
@@ -104,6 +118,8 @@ impl BackupError {
     }
 }
 impl std::fmt::Display for BackupError {
+    /// Format the recorded failure stage or wrapped cause. O(1) dispatch plus the cause
+    /// formatter, no storage reads.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Failed(e) => e.fmt(f),
@@ -115,11 +131,14 @@ impl std::fmt::Display for BackupError {
     }
 }
 impl std::error::Error for BackupError {
+    /// Expose the saved I/O cause by reference in O(1). No retry is performed.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(self.cause())
     }
 }
 impl From<BackupError> for io::Error {
+    /// Convert by matching the variant in O(1). Keeps a protection failure as an inner error but
+    /// loses the operation ID for an uncertain publication.
     fn from(err: BackupError) -> Self {
         match err {
             BackupError::Failed(e) | BackupError::PublicationUncertain { cause: e, .. } => e,
@@ -182,12 +201,18 @@ impl<S: WriteStore> Transaction<'_, '_, S> {
 }
 
 impl<S: WriteStore> RepositoryWriter<S> {
+    /// Publish one tree or stream set. FastCDC scans O(bytes) with bounded blocks. Add name
+    /// sorting, index merges and optional parity. `ProtectionIncomplete` means the snapshot already
+    /// exists.
     pub fn backup<'a, 'b: 'a>(
         &mut self,
         source: impl Into<BackupSource<'a, 'b>>,
     ) -> std::result::Result<BackupReceipt, BackupError> {
         self.backup_with_options(source, BackupOptions::default(), None)
     }
+    /// Bind retries to an optional operation ID and report progress. O(bytes) chunking plus name
+    /// sorting, index merges and parity. Retain active names, worker buffers and indexes. A retry
+    /// rereads the input.
     pub fn backup_with_options<'a, 'b: 'a>(
         &mut self,
         source: impl Into<BackupSource<'a, 'b>>,
@@ -224,6 +249,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
             protection,
         })
     }
+    /// Publish a sorted directory walk with default compression. O(bytes) chunking plus sorting,
+    /// index merges and parity. Keep unvisited siblings and bounded block buffers. Use backup for
+    /// a full receipt.
     pub fn backup_tree(&mut self, path: impl AsRef<Path>) -> Result<SnapshotInfo> {
         self.backup_with(
             BackupSource::Directory(path.as_ref()),
@@ -231,10 +259,15 @@ impl<S: WriteStore> RepositoryWriter<S> {
             None,
         )
     }
+    /// Reject duplicate names before a single publication. For n streams, O(n log(n+1)) name
+    /// comparisons and O(bytes) chunking plus indexing and parity. Keep n names and block
+    /// buffers.
     pub fn backup_streams(&mut self, streams: &mut [Stream<'_>]) -> Result<SnapshotInfo> {
         self.backup_with(BackupSource::Streams(streams), Compression::default(), None)
     }
     /// Retry this exact ordered set of inputs. New backups need no saved ID.
+    /// Recheck a replay by hashing the input. O(bytes) plus traversal, index and protection work.
+    /// Keep active names and bounded streaming buffers.
     pub fn backup_once(
         &mut self,
         operation: OperationId,
@@ -242,6 +275,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
     ) -> Result<SnapshotInfo> {
         self.backup_with(source, Compression::default(), Some(operation))
     }
+    /// Publish with the chosen codec and optional replay ID. O(bytes) chunking plus traversal,
+    /// index merges and parity. Keep active names and block buffers. Returns only the snapshot
+    /// information.
     pub fn backup_with(
         &mut self,
         source: BackupSource<'_, '_>,

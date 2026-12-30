@@ -1,0 +1,19 @@
+# Backends
+
+Steady Backup deliberately supports two storage backends. Both store the same encrypted objects and use the same backup and restore operations.
+
+## Local disk
+
+Choose `Disk` for a backup you can use without a network, for example on a separate drive. Give it a private directory on one local filesystem. The library writes a temporary file, flushes it and publishes it without replacing an existing object.
+
+Keep the repository outside the folder you back up. Two folders on the same drive share the risk of losing that drive.
+
+## S3-compatible storage
+
+Choose `s3::S3` when you want a copy away from the machine. Enable the `s3` feature and dedicate a bucket or prefix to the repository. The service must support HTTPS, reliable listings, range reads and conditional creation. The library tests that a second write to the same test key is refused.
+
+Your S3 credentials let you reach the objects. You still need the repository password or key to read the files. Keep an independent copy in case the account or bucket disappears.
+
+## Why just two?
+
+The goal is to cover offline and remote storage with the same rules for reading, listing and safely creating objects. Keeping two built-in adapters lets us test these rules directly on each one.

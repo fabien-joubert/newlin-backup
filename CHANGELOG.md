@@ -4,6 +4,7 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- Add a six-page offline guide and generate the public Rust API reference and dependency inventory from the build, including optional S3 support.
 - Recover a requested V3 version through older signed protection when recent catalog pages fail. Report its provenance and keep the original position.
 - Inventory surviving versions and export selected files to a private directory with `Salvage`. Honor each recipient's original decisions across mailbox gaps.
 - Distinguish publication, signed coverage and physical tolerance. Use `scope_clean()` for a targeted read. `healthy()` now requires repository scope.

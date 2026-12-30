@@ -18,18 +18,23 @@ pub struct ReaderKey {
     seed: Secret,
 }
 impl ReaderKey {
+    /// Generate an independent random reader seed for a trusted repository ID. O(1) fixed-size
+    /// work. Access still needs a grant.
     pub fn generate(repository: Id) -> Result<Self> {
         Ok(Self {
             repo: repository,
             seed: Secret::generate()?,
         })
     }
+    /// Recreate the scoped key from a seed and trusted repository ID. O(1) fixed-size copy. No
+    /// grants are fetched.
     pub fn from_secret(repository: Id, seed: &Id) -> Result<Self> {
         Ok(Self {
             repo: repository,
             seed: Secret::new(seed)?,
         })
     }
+    /// Borrow the private reader seed directly in O(1). Protect all copies of it.
     pub fn secret(&self) -> &Id {
         self.seed.expose()
     }
@@ -39,6 +44,8 @@ impl ReaderKey {
     fn signer(&self) -> Result<Owner> {
         Owner::from_secret(&*self.seed.derive(b"DELEGSIG")?)
     }
+    /// Derive the public encryption and request-signing keys without exposing either seed. O(1)
+    /// fixed-size key work.
     pub fn recipient(&self) -> Result<Recipient> {
         Ok(Recipient {
             repo: self.repo,
@@ -54,9 +61,13 @@ pub struct Recipient {
     signer: Id,
 }
 impl Recipient {
+    /// Serialize the public keys and repository binding as fixed-size CBOR in O(1). No private
+    /// seed is included.
     pub fn to_bytes(&self) -> Vec<u8> {
         encode(20, &[&self.repo, self.public.as_bytes(), &self.signer])
     }
+    /// Validate canonical CBOR and key encodings in O(1) for this fixed record. Authenticate the
+    /// recipient separately.
     pub fn from_bytes(raw: &[u8]) -> Result<Self> {
         init()?;
         let [repo, k, s] = decode(raw, 20)?;
@@ -66,6 +77,8 @@ impl Recipient {
             signer: array(s)?,
         })
     }
+    /// Hash the canonical descriptor to a 32-byte mailbox identity. O(1) fixed-size work, no
+    /// storage lookup.
     pub fn identity(&self) -> Result<Id> {
         hash(&self.to_bytes(), None)
     }
@@ -140,6 +153,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
     }
     /// Remember only authenticated starting pins of affected journal windows.
     /// Replay each window oldest first, including decisions since revoked.
+    /// O(publications + delivery bytes) replay work, with one saved pin per affected window of
+    /// 128 publications.
     pub fn deliver_pending(&mut self) -> Result<()> {
         self.ready()?;
         const WINDOW: u64 = 128;
@@ -190,10 +205,15 @@ impl<S: WriteStore> RepositoryWriter<S> {
             delivery: self.deliver(&bytes),
         })
     }
+    /// Check g distinct versions, then publish and deliver read access. Delivery can fail after
+    /// commit. O(g log(g+1) + bytes verified) plus index work, O(g) capabilities and bounded
+    /// buffers.
     pub fn grant(&mut self, recipient: &Recipient, versions: &[Id]) -> Result<u64> {
         self.grant_once(OperationId::generate()?, recipient, versions)?
             .delivered()
     }
+    /// Bind a read grant to an operation ID and report delivery separately. O(g log(g+1) + bytes
+    /// verified) for g versions plus index work, O(g) capabilities. A replay reuses the decision.
     pub fn grant_once(
         &mut self,
         id: OperationId,
@@ -202,6 +222,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
     ) -> Result<GrantReceipt> {
         self.direct(id, recipient, versions, false)
     }
+    /// Bind g delegation mandates to an operation ID. O(g log(g+1) + bytes verified) plus index
+    /// work and O(g) capabilities. Check the returned delivery result.
     pub fn grant_delegable_once(
         &mut self,
         id: OperationId,
@@ -313,6 +335,8 @@ pub struct Reader<S> {
     rid: Id,
 }
 impl<S: ReadStore> Reader<S> {
+    /// Check genesis against the trusted reader identity and derive the mailbox ID. O(1)
+    /// fixed-size key work and one bounded read. No grants are fetched yet.
     pub fn open(store: S, key: ReaderKey) -> Result<Self> {
         if crate::repository::probe(&store)? != Some(key.repo) {
             return Err(invalid("foreign repository"));
@@ -349,6 +373,8 @@ impl<S: ReadStore> Reader<S> {
     }
     /// Check the authenticated prefix promised by an independently saved ordinal.
     /// No listing can prove the absence of a withheld suffix.
+    /// Authenticate deliveries in order. O(ordinals + capability bytes) work and one bounded
+    /// envelope at a time.
     pub fn require_through(&self, expected: u64) -> Result<()> {
         for ordinal in 1..=expected {
             self.envelope(ordinal)?
@@ -357,6 +383,8 @@ impl<S: ReadStore> Reader<S> {
         Ok(())
     }
     /// Enumerate a single grant. Start at one and stop at the first missing ordinal.
+    /// Authenticate and decrypt the envelope before returning IDs. O(g) work and space for g
+    /// capabilities. A missing envelope yields None.
     pub fn versions(&self, ordinal: u64) -> Result<Option<Vec<Id>>> {
         self.envelope(ordinal)?
             .map(|v| v.chunks_exact(pack::WIDTH).map(pack::version).collect())
@@ -373,6 +401,8 @@ impl<S: ReadStore> Reader<S> {
         }
         Err(invalid("not granted"))
     }
+    /// Find the granted capability and verify the full stream on success. O(g + bytes) work for g
+    /// capabilities, O(g) space plus block buffers. Discard output on error.
     pub fn restore(&self, ordinal: u64, version: Id, out: impl Write) -> Result<FileInfo> {
         file::restore(
             &self.store,
@@ -393,6 +423,8 @@ impl<S: ReadStore> Reader<S> {
             _ => error,
         })
     }
+    /// Verify a granted version before exclusive installation. O(g + bytes) work for g
+    /// capabilities, O(g) memory plus block buffers and one staged file.
     pub fn restore_file(
         &self,
         ordinal: u64,
@@ -411,6 +443,8 @@ fn mandate(who: &Id, version: &Id) -> Result<Id> {
 impl ReaderKey {
     /// Sign a one-use, read-only request for submission to the publisher.
     /// Send via a private channel because requests identify versions.
+    /// Bind the head, recipient and selection in O(versions) time and space. The publisher must
+    /// still verify the mandate.
     pub fn request(&self, head: Snapshot, to: &Recipient, versions: &[Id]) -> Result<Vec<u8>> {
         if self.repo != head.repository
             || to.repo != self.repo
@@ -439,9 +473,13 @@ impl<S: WriteStore> RepositoryWriter<S> {
         Ok(())
     }
     /// Permanently refuse new grants to or from this encryption key in this repository.
+    /// Append a revocation marker. O(1) new records plus index work and merge buffers. Previously
+    /// committed access survives.
     pub fn revoke(&mut self, recipient: &Recipient) -> Result<Snapshot> {
         self.revoke_once(OperationId::generate()?, recipient)
     }
+    /// Bind a revocation to one operation ID. O(1) new records plus rights and operation index
+    /// work with bounded merge buffers. Existing deliveries remain usable.
     pub fn revoke_once(&mut self, id: OperationId, recipient: &Recipient) -> Result<Snapshot> {
         let (op, prior) = self.inspect(id, 4, &recipient.to_bytes())?;
         if let Some(row) = prior {
@@ -458,15 +496,22 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.commit_operation(roots, &op, outcome(seq, 0), vec![])
     }
     /// Explicit opt-in. The recipient can request read access for others only.
+    /// Record mandates alongside g verified versions. O(g log(g+1) + bytes verified) plus index
+    /// work and O(g) capabilities. Delegation still requires publisher approval.
     pub fn grant_delegable(&mut self, to: &Recipient, versions: &[Id]) -> Result<u64> {
         self.grant_delegable_once(OperationId::generate()?, to, versions)?
             .delivered()
     }
     /// Authorize exactly one signed request against the current checkpoint.
+    /// Check each mandate and issue read access only. O(g log(g+1) + bytes verified) for g
+    /// versions plus index work, O(g) capabilities.
     pub fn accept(&mut self, request: &[u8]) -> Result<u64> {
         self.accept_once(OperationId::generate()?, request)?
             .delivered()
     }
+    /// Bind the signed request to one decision. On retry, return that outcome even if the head
+    /// moved. O(g log(g+1) + bytes verified) for g new selections plus index work and O(g)
+    /// capabilities.
     pub fn accept_once(&mut self, id: OperationId, request: &[u8]) -> Result<GrantReceipt> {
         if request.len() > 65536 {
             return Err(invalid("oversized request"));

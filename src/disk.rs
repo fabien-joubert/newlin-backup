@@ -297,6 +297,8 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 impl Disk {
+    /// Canonicalize an existing private directory and remember its identity for replacement
+    /// checks. O(path length) local storage and path processing plus filesystem calls.
     pub fn new(path: impl AsRef<Path>) -> Result<Self> {
         dir(path.as_ref())?;
         crypto::init()?;

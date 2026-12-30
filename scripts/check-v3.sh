@@ -60,8 +60,43 @@ cargo build --locked --release --lib
 release_dir="${CARGO_TARGET_DIR:-target}/release"
 rustdoc --edition 2024 --test SALVAGE.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
+# Execute the two examples together, including the documented second backup.
+# Use an isolated directory and binary content so a text conversion cannot pass.
+guide="$work/guide"
+mkdir -p "$guide/documents" "$guide/objects"
+for action in backup restore; do
+    sed -n '/^```rust,no_run$/,/^```$/ { /^```/d; s/^fn /pub fn /; p; }' \
+        "scripts/manual/guide/$action.md" > "$guide/$action.rs"
+done
+sed 's/Repository::init(/Repository::open(/' "$guide/backup.rs" > "$guide/again.rs"
+cat > "$guide/main.rs" <<'RS'
+mod backup;
+mod again;
+mod restore;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let password = b"disposable test password";
+    let path = "documents/example";
+    let bytes = [0, 255, 13, 10, 128];
+    std::fs::write(path, bytes)?;
+    let first = backup::backup(password)?;
+    std::fs::write(path, b"changed")?;
+    let second = again::backup(password)?;
+    assert_ne!(first, second);
+    restore::restore(password, first)?;
+    assert_eq!(std::fs::read("restored/example")?, bytes);
+    assert_eq!(std::fs::read(path)?, b"changed");
+    Ok(())
+}
+RS
+rustc --edition 2024 "$guide/main.rs" -L "dependency=$release_dir/deps" \
+    --extern "steady_backup=$release_dir/libsteady_backup.rlib" -o "$guide/roundtrip"
+(cd "$guide" && ./roundtrip)
+echo "Offline guide round trip passed"
+
 cargo package --locked --list --allow-dirty > "$work/package-files"
-for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs scripts/manual/figures/*.svg; do
+for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
+    scripts/manual/reference.py scripts/manual/dependencies.json \
+    scripts/manual/guide/*.md scripts/manual/figures/*.svg; do
     grep -Fx "$source" "$work/package-files" >/dev/null || {
         echo "Missing from package: $source" >&2
         exit 1

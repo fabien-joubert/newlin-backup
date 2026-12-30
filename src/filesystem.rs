@@ -175,6 +175,8 @@ fn set_directory_time(path: &Path, time: SystemTime) -> Result<()> {
 impl<S: ReadStore> Repository<S> {
     /// Restore into a new or empty private directory. An interrupted restore can
     /// leave complete files. Retry into a fresh destination, never overwrite.
+    /// Resolves n entries with n lookups and O(n log(n+1)) name comparisons, then verifies each
+    /// file in O(bytes) decoding time. Keeps names and bounded block buffers.
     pub fn restore_tree(&self, id: SnapshotId, destination: impl AsRef<Path>) -> Result<()> {
         self.restore_tree_with_report(id, destination, None)
             .map(|r| r.0)

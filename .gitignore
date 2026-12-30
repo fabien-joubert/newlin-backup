@@ -2,3 +2,4 @@
 /fixture/
 /foreign/
 /dist/
+__pycache__/

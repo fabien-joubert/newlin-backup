@@ -31,6 +31,7 @@ pub(crate) fn fetch(store: &impl ReadStore, id: &Id) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+/// Authenticated metadata for one version, with a snapshot entry when available.
 pub struct FileInfo {
     pub version: Id,
     pub size: u64,
@@ -182,6 +183,7 @@ pub(crate) fn restore(
     Ok(manifest.info)
 }
 
+/// New and reused blocks observed so far in a batch.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Stats {
     pub new_blocks: u64,
@@ -244,6 +246,7 @@ impl<'a, S: WriteStore> Batch<'a, S> {
             compressors: vec![compression.compressor()?],
         })
     }
+    /// Copy the batch’s current counters in O(1). They do not imply publication.
     pub fn stats(&self) -> Stats {
         self.stats
     }
@@ -277,9 +280,13 @@ impl<'a, S: WriteStore> Batch<'a, S> {
         self.stats.new_blocks += 1;
         Ok(r)
     }
+    /// Stage one stream with FastCDC and byte-checked reuse. O(bytes) scanning plus index work
+    /// with bounded blocks. The ID becomes durable only when the batch commits.
     pub fn add(&mut self, input: impl Read, metadata: &[u8]) -> Result<Id> {
         self.add_cancellable(input, metadata, &AtomicBool::new(false))
     }
+    /// Compare final length and digest to caller-supplied values. A mismatch aborts the batch.
+    /// O(bytes) hashing plus chunk and index work with bounded buffers.
     pub fn add_checked(
         &mut self,
         input: impl Read,
@@ -291,6 +298,7 @@ impl<'a, S: WriteStore> Batch<'a, S> {
         self.add(input, metadata)
     }
     /// Cooperatively cancel at chunk boundaries. Always aborts the whole batch on error.
+    /// Check the flag during the O(bytes) FastCDC pass. Add index work and bounded block buffers.
     pub fn add_cancellable(
         &mut self,
         input: impl Read,
@@ -398,6 +406,9 @@ impl<'a, S: WriteStore> Batch<'a, S> {
 }
 
 impl<S: WriteStore> RepositoryWriter<S> {
+    /// Stage versions and publish one root on success. O(bytes) chunking plus callback and index
+    /// work. Use up to four input slots and a pack buffer. Failed batches may leave unreachable
+    /// objects.
     pub fn batch<T>(
         &mut self,
         compression: Compression,
@@ -412,9 +423,13 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.commit(roots.bytes())?;
         Ok(result)
     }
+    /// Store a low-level version with default compression and one commit. O(bytes) FastCDC pass
+    /// plus index work. Bounded block and pack buffers. No user snapshot is created.
     pub fn add(&mut self, input: impl Read, metadata: &[u8]) -> Result<Id> {
         self.add_with(input, metadata, Compression::default())
     }
+    /// Publish a version with explicit compression, reusing byte-checked blocks. O(bytes)
+    /// scanning plus index work with bounded block and pack buffers.
     pub fn add_with(
         &mut self,
         input: impl Read,
@@ -428,6 +443,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
 /// to a writer. Only a successful return authenticates the complete output.
 pub trait Restore<D> {
     type Output;
+    /// Dispatch to the reporting method and keep the result or cause. O(1) wrapper overhead plus
+    /// the selected restore. Only success authenticates the complete built-in output.
     fn restore_from(self, repo: &Repository<impl ReadStore>, destination: D) -> Result<Self::Output>
     where
         Self: Sized,
@@ -436,6 +453,9 @@ pub trait Restore<D> {
             .map(|p| p.0)
             .map_err(|e| e.cause)
     }
+    /// Restore a tree to a path or a stream or version to a writer, retaining incidents.
+    /// Built-ins use O(bytes) decoding with bounded blocks plus catalog work for snapshots.
+    /// Discard failed stream output.
     fn restore_reported(
         self,
         repo: &Repository<impl ReadStore>,
@@ -483,9 +503,15 @@ impl<S: ReadStore> Repository<S> {
             .ok_or_else(|| invalid("unknown version"))
     }
     /// Only a successful return authenticates the complete stream.
+    /// Dispatch a tree ID to a path, or a version or named stream to a writer. O(bytes) streaming
+    /// with bounded block buffers plus entry resolution for snapshots. Discard failed stream
+    /// output.
     pub fn restore<D, R: Restore<D>>(&self, source: R, destination: D) -> Result<R::Output> {
         source.restore_from(self, destination)
     }
+    /// Restore and report any reconstruction. Check length and digest before accepting a file.
+    /// O(bytes) decoding with bounded blocks plus snapshot lookup work, retained names and
+    /// incidents.
     pub fn restore_reported<D, R: Restore<D>>(
         &self,
         source: R,
@@ -494,6 +520,8 @@ impl<S: ReadStore> Repository<S> {
     ) -> IntegrityResult<R::Output> {
         source.restore_reported(self, destination, callback)
     }
+    /// Decode one version in ordered stripes with explicit worker limits. Accept only on success.
+    /// O(bytes) decoding, O(slots × maximum block size) buffers plus codec state.
     pub fn restore_with(
         &self,
         version: Id,
@@ -518,6 +546,8 @@ impl<S: ReadStore> Repository<S> {
             |_, _| Ok(()),
         )
     }
+    /// Verify a version in a temporary file before exclusive installation. O(bytes) streaming
+    /// with bounded RAM and O(bytes) output space. Existing names are preserved.
     pub fn restore_file(&self, version: Id, path: impl AsRef<Path>) -> Result<FileInfo> {
         self.restore_file_with_report(version, path, None)
             .map(|p| p.0)
@@ -525,6 +555,7 @@ impl<S: ReadStore> Repository<S> {
     }
     /// Visit versions in ascending order, resuming after an optional identifier.
     /// Use the same snapshot between calls. Return false to stop.
+    /// The sorted run merge takes O(rows + runs × emitted IDs) work and one cursor per run.
     pub fn versions(
         &self,
         after: Option<Id>,
@@ -532,17 +563,23 @@ impl<S: ReadStore> Repository<S> {
     ) -> Result<()> {
         Tree::new(self, VERSIONS)?.scan(&self.store, after, |id, _| visit(id))
     }
+    /// Strictly verify this view with a progress interval of 4,096 and return the version count.
+    /// O(bytes visited) plus index probes. Uses bounded proof tables and catalog state.
     pub fn verify(&self) -> Result<u64> {
         self.verify_batches(4096, |_| Ok(()))
     }
     /// Verify this snapshot without changing it. The callback receives the
     /// cumulative version count. Only the return value means completion.
+    /// Scan history and decode every version. O(bytes visited) plus index probes. Keep bounded
+    /// pack and proof caches, pending headers and current names.
     pub fn verify_batches(&self, limit: u64, report: impl FnMut(u64) -> Result<()>) -> Result<u64> {
         Ok(self.verify_all(limit, report)?.versions())
     }
 }
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Rebuild the private accelerator from authenticated manifests.
+    /// Rehash every decoded block before publishing. O(logical bytes) plus index insertions and
+    /// merges. Keep bounded block buffers and pending index rows.
     pub fn rebuild_block_index(&mut self) -> Result<Snapshot> {
         self.ready()?;
         let mut tree = Tree::with_root(&self.owner, BLOCKS, Table::default())?;

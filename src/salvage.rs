@@ -26,6 +26,7 @@ pub struct SalvageEntry {
     pub manifest: Option<FileInfo>,
 }
 
+/// A gap, conflict or read problem observed during inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SalvageIssue {
     Listing(io::ErrorKind),
@@ -153,6 +154,8 @@ fn signed_position(store: &impl ReadStore, repo: Id, n: u64) -> Result<bool> {
 impl<S: ReadStore> Salvage<S> {
     /// A password needs a surviving signed unlock envelope. A raw key also
     /// identifies the repository independently of the genesis copies.
+    /// Inventory authenticated versions without writing files. For n visited rows, O(n log(n+1))
+    /// map work plus discovery and recovery. Keep candidate metadata, page IDs and diagnostics.
     pub fn open(store: S, credentials: Credentials<'_>) -> Result<Self> {
         let authority = match credentials {
             Credentials::Key(k) => Owner::from_secret(k)?,
@@ -165,6 +168,9 @@ impl<S: ReadStore> Salvage<S> {
         Self::from_view(store, authority.view_key()?)
     }
 
+    /// Check signed positions independently across gaps. For n visited rows, O(n log(n+1)) map
+    /// work plus discovery, manifests and recovery. Keep candidate metadata, page IDs and
+    /// diagnostics.
     pub fn from_view(store: S, owner: ViewKey) -> Result<Self> {
         let mut inventory = Inventory::default();
         let mut last = 0;
@@ -252,6 +258,8 @@ impl<S: ReadStore> Salvage<S> {
 
     /// Probe only this recipient's mailbox. There is at most one delivery
     /// per publication, and a missing ordinal does not end discovery.
+    /// Scan signed hints then probe O(publications) ordinals plus ordered capability insertion
+    /// and manifest reads. Retain candidates and issues. No owner catalog is exposed.
     pub fn restricted(store: S, key: ReaderKey) -> Result<Self> {
         let mut issues = Vec::new();
         let hints =
@@ -270,6 +278,8 @@ impl<S: ReadStore> Salvage<S> {
         Err(invalid("no signed publication for recipient"))
     }
     /// For adapters granting access to exact keys without listing permissions.
+    /// Probe O(last) ordinals, skipping holes and checking signed deliveries. Add ordered
+    /// insertion and manifest checks. Retain only scoped candidates and diagnostics.
     pub fn restricted_through(store: S, key: ReaderKey, last: u64) -> Result<Self> {
         let reader = Reader::for_salvage(store, key)?;
         let mut inventory = Inventory::default();
@@ -361,17 +371,23 @@ impl<S: ReadStore> Salvage<S> {
             inventory,
         })
     }
+    /// Iterate candidate metadata by version ID. Payloads still need verification. O(n) traversal
+    /// of n entries with a borrowed ordered-map cursor.
     pub fn entries(&self) -> impl ExactSizeIterator<Item = &SalvageEntry> {
         self.inventory.entries.values().map(|c| &c.entry)
     }
+    /// Borrow recorded failures and gaps in O(1). An empty slice cannot prove a complete listing.
     pub fn issues(&self) -> &[SalvageIssue] {
         &self.inventory.issues
     }
+    /// Borrow the inventory’s reconstruction sources in O(1). Extraction reports its own repairs.
     pub fn recoveries(&self) -> &[RecoverySource] {
         &self.inventory.recoveries
     }
 
     /// Export every candidate into a new private directory using exact version IDs.
+    /// Skip known directory entries. For n selected files, O(n log(n+1)) selection work plus full
+    /// restores. Keep IDs and outcomes, staging one file at a time.
     pub fn extract_all(&self, destination: impl AsRef<Path>) -> Result<Vec<Extraction>> {
         self.extract(
             &self
@@ -388,6 +404,9 @@ impl<S: ReadStore> Salvage<S> {
         )
     }
     /// Export a selection. Check each outcome even when the batch returns Ok.
+    /// Reject unknown or duplicate IDs before writing. For n selections from v versions, O(n
+    /// log(v+1)) checks plus restores. Retain n outcomes and stage one file at a time. Only
+    /// verified files are installed.
     pub fn extract(
         &self,
         selected: &[Id],
