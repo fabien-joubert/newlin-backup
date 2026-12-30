@@ -12,6 +12,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// The full identifier of a user backup, combining a sequence and a random suffix.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SnapshotId(pub Id);
 impl SnapshotId {
@@ -20,11 +21,14 @@ impl SnapshotId {
         bytes[..8].copy_from_slice(&sequence.to_be_bytes());
         Self(bytes)
     }
+    /// Decode the big-endian journal sequence from the first eight bytes in O(1). Keep the full
+    /// ID for selection.
     pub fn sequence(self) -> u64 {
         u64::from_be_bytes(self.0[..8].try_into().expect("fixed ID width"))
     }
 }
 
+/// How to restore a snapshot, as a directory tree or as named streams.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum SnapshotKind {
@@ -32,6 +36,7 @@ pub enum SnapshotKind {
     Streams = 2,
 }
 
+/// A user backup’s identity, type, requested parity, creation time and entry count.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SnapshotInfo {
     pub id: SnapshotId,
@@ -70,7 +75,7 @@ impl SnapshotInfo {
             )),
         )
     }
-    fn parse(key: Id, value: &[u8], head: u64) -> Result<Self> {
+    pub(crate) fn parse(key: Id, value: &[u8], head: u64) -> Result<Self> {
         let [id, kind, created, entries] = decode(value, 43)?;
         let id = SnapshotId(array(id)?);
         if id.sequence() < 2 || id.sequence() > head || key != row(0, id.sequence()) {
@@ -129,6 +134,7 @@ impl SnapshotInfo {
     }
 }
 
+/// The role of one entry in a snapshot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum EntryKind {
@@ -246,6 +252,8 @@ fn policy(value: &[u8], head: u64) -> Result<(u64, Parity)> {
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Persist a policy immediately, without a backup. The next backup creates
     /// protection. Use protect() as well to cover existing data immediately.
+    /// Compare the saved setting, then append at most one policy row. O(1) new rows plus a
+    /// possible header scan and index merges, using one cursor per run.
     pub fn configure_parity(&mut self, level: Parity) -> Result<()> {
         self.ready()?;
         if self.saved_parity()? != level {
@@ -268,6 +276,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
 
 impl<S: ReadStore> Repository<S> {
     /// The last committed setting, including an interrupted protection attempt.
+    /// Try two indexed keys before falling back to a header scan. O(rows + runs × snapshots)
+    /// worst-case scan, one cursor per run.
     pub fn saved_parity(&self) -> Result<Parity> {
         self.read_recovering(|repo| repo.policy_raw())
     }
@@ -301,6 +311,8 @@ impl<S: ReadStore> Repository<S> {
     }
 
     /// Ordered by publication, oldest first, regardless of clock drift.
+    /// Merge catalog headers in O(rows + runs × snapshots) work. Keep one cursor per run and
+    /// O(snapshots) results.
     pub fn snapshots(&self) -> Result<Vec<SnapshotInfo>> {
         self.read_recovering(|repo| repo.snapshots_raw())
     }
@@ -310,15 +322,19 @@ impl<S: ReadStore> Repository<S> {
         Ok(found)
     }
 
+    /// Return the last visible backup or None. Scan all headers in O(rows + runs × snapshots)
+    /// work with one cursor per run and one retained header.
     pub fn latest(&self) -> Result<Option<SnapshotInfo>> {
         self.read_recovering(|repo| repo.latest_raw())
     }
-    fn latest_raw(&self) -> Result<Option<SnapshotInfo>> {
+    pub(crate) fn latest_raw(&self) -> Result<Option<SnapshotInfo>> {
         let mut latest = None;
         self.headers(|info| latest = Some(info))?;
         Ok(latest)
     }
 
+    /// Look up the sequence and compare the entire ID, including its random suffix. O(runs × tree
+    /// height) page probes and one descent path.
     pub fn snapshot_info(&self, id: SnapshotId) -> Result<SnapshotInfo> {
         self.read_recovering(|repo| repo.snapshot_info_raw(id))
     }
@@ -335,6 +351,8 @@ impl<S: ReadStore> Repository<S> {
     }
 
     /// Resolve only entries explicitly included in this backup.
+    /// Merge rows and check manifests and names. For n entries, add n index lookups and O(n
+    /// log(n+1)) name comparisons to the scan. Keep O(n + name bytes) entry data.
     pub fn entries(&self, id: SnapshotId) -> Result<Vec<SnapshotEntry>> {
         self.read_recovering(|repo| repo.entries_raw(id))
     }
@@ -357,6 +375,8 @@ impl<S: ReadStore> Repository<S> {
         Ok(result)
     }
 
+    /// Resolve the name against every entry before verifying the selected bytes. O(n log(n+1))
+    /// comparisons and n lookups for n entries, O(bytes) decoding. Keep names and block buffers.
     pub fn restore_stream(&self, id: SnapshotId, name: &str, out: impl Write) -> Result<FileInfo> {
         self.restore_stream_with_report(id, name, out, None)
             .map(|r| r.0)
@@ -420,6 +440,8 @@ impl<S: ReadStore> Repository<S> {
 impl<S: ReadStore> Reader<S> {
     /// Reconstruct the granted projection from capabilities alone, including
     /// on a host without any previous catalog. Unrelated names stay private.
+    /// Resolve each granted manifest in a scoped session. O(g log(g+1)) map work plus g manifest
+    /// reads for g capabilities. Retain capabilities and names.
     pub fn entries(&self, ordinal: u64) -> Result<Vec<SnapshotEntry>> {
         let session = self.read_session(ordinal, ReadOptions::default())?;
         let mut entries = Vec::new();

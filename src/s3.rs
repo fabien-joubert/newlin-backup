@@ -12,6 +12,7 @@ use ureq::{
 };
 
 const TTL: Duration = Duration::from_secs(120);
+/// An HTTPS endpoint, bucket, region, dedicated prefix and URL addressing style.
 pub struct Config {
     pub endpoint: String,
     pub bucket: String,
@@ -20,6 +21,7 @@ pub struct Config {
     pub prefix: String,
     pub style: UrlStyle,
 }
+/// A synchronous S3-compatible store with a fresh credentials callback per request.
 pub struct S3 {
     bucket: Bucket,
     prefix: String,
@@ -27,10 +29,12 @@ pub struct S3 {
     credentials: Box<dyn Fn() -> Result<Credentials> + Send + Sync>,
     writable: bool,
 }
+/// The current object’s size and optional provider version ID.
 pub struct Metadata {
     pub size: u64,
     pub version: Option<String>,
 }
+/// One page of object names relative to the prefix, with an optional continuation token.
 pub struct Page {
     pub names: Vec<String>,
     pub next: Option<String>,
@@ -80,6 +84,8 @@ fn segment(s: &str) -> bool {
 }
 impl S3 {
     /// Start read-only. Only probe conditional writes after verifying the repository format.
+    /// Validate the HTTPS address, bucket and prefix and retain the credential callback.
+    /// O(configuration bytes) parsing and storage plus TLS setup.
     pub fn new(
         c: Config,
         credentials: impl Fn() -> Result<Credentials> + Send + Sync + 'static,
@@ -209,6 +215,8 @@ impl S3 {
             None => Err(failure.unwrap_or_else(|| invalid("unconfirmed S3 publication"))),
         }
     }
+    /// Sign one HEAD request and validate size. Only a 404 yields None. O(header bytes) parsing
+    /// and at most one version string retained.
     pub fn head(&self, name: &str) -> Result<Option<Metadata>> {
         let path = self.key(name)?;
         let creds = self.creds()?;
@@ -229,6 +237,8 @@ impl S3 {
             n => Err(status(n)),
         }
     }
+    /// Fetch one named provider version and check the returned version ID. O(object bytes) time
+    /// and space. Repository authentication is still required.
     pub fn get_version(&self, name: &str, version: &str) -> Result<Option<Vec<u8>>> {
         self.read(name, Some(version), None)
     }
@@ -290,6 +300,8 @@ impl S3 {
         Ok(Some(body(r, MAX_OBJECT)?))
     }
     /// Discovery only. A listing is never authority for completeness.
+    /// Check ordered keys and reject token cycles. For p pages, O(response bytes + p log(p+1))
+    /// work. Keep one page and O(p) token hashes.
     pub fn list_pages(
         &self,
         max_pages: usize,
@@ -330,6 +342,8 @@ impl S3 {
         }
         Err(invalid("pagination limit"))
     }
+    /// Fetch a single ListObjectsV2 page with up to 1,000 names and validate the prefix and
+    /// continuation. O(response bytes) work and space, capped at 2 MiB of XML.
     pub fn list(&self, token: Option<&str>) -> Result<Page> {
         self.list_prefix("", token)
     }
@@ -442,6 +456,34 @@ impl ReadStore for S3 {
             Ok(())
         })?;
         Ok(last)
+    }
+    fn salvage_candidates(
+        &self,
+        issue: &mut dyn FnMut(io::ErrorKind),
+    ) -> Result<Box<dyn Iterator<Item = u64>>> {
+        let mut positions = std::collections::BTreeSet::new();
+        let mut failure = None;
+        for prefix in ["c", "q"] {
+            if let Err(e) = self.pages(prefix, 1_000_000, |page| {
+                for name in &page.names {
+                    if let Ok(n) =
+                        repository::sequence(name).or_else(|_| parity::root_sequence(name))
+                    {
+                        positions.insert(n);
+                    }
+                }
+                Ok(())
+            }) {
+                issue(e.kind());
+                failure = Some(e);
+            }
+        }
+        if positions.is_empty()
+            && let Some(e) = failure
+        {
+            return Err(e);
+        }
+        Ok(Box::new(positions.into_iter().rev()))
     }
     fn last_publication(&self) -> Result<u64> {
         let mut last = 0u64;

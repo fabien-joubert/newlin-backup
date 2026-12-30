@@ -136,7 +136,7 @@ impl<S: WriteStore> Output<'_, S> {
         }
         Ok(())
     }
-    fn page(&mut self, plain: &[u8]) -> Result<Id> {
+    fn page(&mut self, plain: &[u8], cache: &Cache) -> Result<Id> {
         let owner = &self.writer.owner;
         let id = page_id(owner, plain)?;
         let mut raw = None;
@@ -156,12 +156,16 @@ impl<S: WriteStore> Output<'_, S> {
         for i in 0..COPIES {
             self.put(&page_name(&id, i)?, &bytes)?;
         }
+        if self.write {
+            cache.persist(owner, &id, &bytes);
+        }
         Ok(id)
     }
     fn run(
         mut self,
         request: ProtectionRequest,
         previous: &mut Option<Snapshot>,
+        cache: &mut Cache,
         callback: &mut IntegrityCallback<'_>,
     ) -> Result<ProtectionReceipt> {
         let w = self.writer;
@@ -177,45 +181,61 @@ impl<S: WriteStore> Output<'_, S> {
         let mut tail = [0; 32];
         let mut keep = 0;
         let mut existing = None;
+        let mut inherited = None;
+        if prior.is_none() {
+            cache.reset();
+        }
         if let Some(dir) = prior {
             let append = level <= dir.level;
             let reuse = append && head != dir.head;
-            let old_name = commit_name(dir.head.sequence);
-            let mut bound = false;
-            for page in dir.pages(store, &w.owner) {
-                let page = page?;
-                if append {
-                    if head == dir.head {
-                        // A prior attempt may have lost the last acknowledgment.
-                        let (raw, _) = read_page(store, &w.owner, &page.id)?;
-                        for i in 0..COPIES {
-                            self.put(&page_name(&page.id, i)?, &raw)?;
-                        }
-                    } else {
-                        self.cost.catalog_bytes += (page.size * COPIES as usize) as u64;
-                    }
-                }
-                for g in page.groups {
-                    for obj in g.objects() {
-                        if obj.name == old_name && obj.digest == dir.head.digest {
-                            bound = true;
-                        }
-                        if obj.name == genesis_name {
-                            first = Some(obj.clone());
-                        }
-                        if new.remove(&obj.name).is_some_and(|new| new != *obj) {
-                            return Err(invalid("conflicting protected object"));
-                        }
-                    }
-                    if reuse {
-                        self.cost.record(&g, level.shards(g.units.len())?);
-                    } else {
-                        groups.push(g);
-                    }
-                }
+            if head != dir.head {
+                inherited = Some(dir.head);
             }
-            if !bound {
-                return Err(invalid("missing protected head"));
+            let stable = reuse && level == dir.level;
+            if stable && let Some((cost, genesis)) = cache.reuse(store, &w.owner, &dir, &mut new)? {
+                self.cost = cost;
+                first = Some(genesis);
+            } else {
+                cache.reset();
+                let old_name = commit_name(dir.head.sequence);
+                let mut bound = false;
+                let mut cursor = dir.pages(store, &w.owner);
+                while cursor.next_id() != [0; 32] {
+                    let page = cursor.decode(stable.then_some(&mut *cache))?;
+                    if append {
+                        if head == dir.head {
+                            // A prior attempt may have lost the last acknowledgment.
+                            let (raw, _) = read_page(store, &w.owner, &page.id)?;
+                            for i in 0..COPIES {
+                                self.put(&page_name(&page.id, i)?, &raw)?;
+                            }
+                        } else {
+                            self.cost.catalog_bytes += (page.size * COPIES as usize) as u64;
+                        }
+                    }
+                    for g in page.groups {
+                        for obj in g.objects() {
+                            cache.insert(obj)?;
+                            if obj.name == old_name && obj.digest == dir.head.digest {
+                                bound = true;
+                            }
+                            if obj.name == genesis_name {
+                                first = Some(obj.clone());
+                            }
+                            if new.remove(&obj.name).is_some_and(|new| new != *obj) {
+                                return Err(invalid("conflicting protected object"));
+                            }
+                        }
+                        if reuse {
+                            self.cost.record(&g, level.shards(g.units.len())?);
+                        } else {
+                            groups.push(g);
+                        }
+                    }
+                }
+                if !bound {
+                    return Err(invalid("missing protected head"));
+                }
             }
             if append {
                 keep = groups.len();
@@ -224,6 +244,9 @@ impl<S: WriteStore> Output<'_, S> {
                     existing = Some(dir);
                 }
             }
+        }
+        for obj in new.values() {
+            cache.insert(obj)?;
         }
         groups.extend(group(new.into_values().collect()));
         for (index, g) in groups.iter_mut().enumerate() {
@@ -246,7 +269,8 @@ impl<S: WriteStore> Output<'_, S> {
             }
             progress(callback, Phase::Protection, (index + 1) as u64)?;
         }
-        tail = pages(&groups[keep..], tail, |bytes| self.page(bytes))?;
+        tail = pages(&groups[keep..], tail, |bytes| self.page(bytes, cache))?;
+        let totals = self.cost;
         let genesis = required(store, &commit_name(1))?;
         let obj = first.ok_or_else(|| invalid("missing protected genesis"))?;
         if !obj.valid(&genesis)? {
@@ -266,25 +290,36 @@ impl<S: WriteStore> Output<'_, S> {
         for i in 0..COPIES {
             self.put(&root_name(head.sequence, rate, i), &raw)?;
         }
+        if level == rate {
+            cache.bind(head, rate, tail, obj, totals);
+        } else {
+            cache.reset();
+        }
         Ok(ProtectionReceipt {
             request,
             cost: self.cost,
+            inherited,
         })
     }
 }
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Set the policy for subsequent high-level backups on this handle.
     /// Persisted with the next user snapshot. Use configure_parity for an immediate publication.
+    /// O(1) in-memory assignment, no immediate parity writes.
     pub fn set_parity(&mut self, level: Parity) {
         self.parity = level;
     }
+    /// Read the current handle’s policy in O(1). It can differ from the saved policy.
     pub fn parity(&self) -> Parity {
         self.parity
     }
+    /// Copy the protection receipt held by this writer, if any. O(1) with no physical scan.
     pub fn last_protection(&self) -> Option<ProtectionReceipt> {
         self.protection
     }
     /// Read and encode without creating, confirming or preparing any objects.
+    /// Model retained groups and Reed–Solomon checks. O(bytes encoded × check rows) plus catalog
+    /// traversal and grouping. Keep inventory and one group of parity buffers.
     pub fn estimate_protection(&self, level: Parity) -> Result<ProtectionCost> {
         if level == Parity::Off {
             let mut cost = ProtectionCost::default();
@@ -312,7 +347,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             write: false,
             cost: Default::default(),
         }
-        .run(request, &mut None, &mut None)?
+        .run(request, &mut None, &mut Cache::disabled(), &mut None)?
         .cost)
     }
     pub(crate) fn protect_backup(
@@ -372,6 +407,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         )
     }
     /// Protect the current journal without creating another user backup.
+    /// Encode and read back new Reed–Solomon checks. O(bytes encoded × check rows) plus grouping
+    /// and catalog lookup. Keep inventory, cache and one group of buffers.
     pub fn protect(&mut self, level: Parity) -> Result<ProtectionReceipt> {
         self.resume_protection(ProtectionRequest::new(
             &self.authority,
@@ -380,9 +417,14 @@ impl<S: WriteStore> RepositoryWriter<S> {
             level,
         )?)
     }
+    /// Authenticate the request and retry parity without reading the original files. O(bytes
+    /// encoded × check rows) plus history and catalog work. Keep inventory and group buffers.
     pub fn resume_protection(&mut self, request: ProtectionRequest) -> Result<ProtectionReceipt> {
         self.resume_inner(request, &mut None)
     }
+    /// Validate the bound request before resuming protection. O(bytes encoded × check rows) plus
+    /// history and grouping. Retain inventory and group buffers. Cancellation leaves the snapshot
+    /// committed.
     pub fn resume_with_progress(
         &mut self,
         request: ProtectionRequest,
@@ -409,6 +451,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             return Err(invalid("invalid protection request"));
         }
         let mut previous = self.protection.map(|r| r.request.snapshot);
+        let mut cache = std::mem::take(&mut self.parity_cache);
         let result = (|| {
             self.ready()?;
             if let Some(id) = request.backup {
@@ -419,8 +462,12 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 write: true,
                 cost: Default::default(),
             }
-            .run(request, &mut previous, callback)
+            .run(request, &mut previous, &mut cache, callback)
         })();
+        if result.is_err() {
+            cache.reset();
+        }
+        self.parity_cache = cache;
         let receipt = result.map_err(|cause: io::Error| {
             io::Error::new(
                 cause.kind(),

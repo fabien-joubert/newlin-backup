@@ -330,6 +330,38 @@ impl Tree {
         }
         Ok(())
     }
+    /// One inaccessible branch must not suppress a surviving sibling.
+    /// Only traverse links decoded from authenticated pages of this table.
+    pub(crate) fn salvage(
+        &self,
+        store: &impl ReadStore,
+        id: Id,
+        seen: &mut std::collections::BTreeSet<Id>,
+        mut visit: impl FnMut(Result<(Id, Plain)>),
+    ) {
+        let mut stack = vec![(id, None)];
+        while let Some(child) = stack.pop() {
+            if seen.contains(&child.0) {
+                continue;
+            }
+            match self.read(store, child) {
+                Ok((level, entries)) => {
+                    seen.insert(child.0);
+                    for (key, value) in entries {
+                        if level == 0 {
+                            visit(Ok((key, value)));
+                        } else {
+                            match array(&value) {
+                                Ok(next) => stack.push((next, Some((level - 1, key)))),
+                                Err(e) => visit(Err(e)),
+                            }
+                        }
+                    }
+                }
+                Err(e) => visit(Err(e)),
+            }
+        }
+    }
     fn next_leaf(
         &self,
         store: &impl ReadStore,

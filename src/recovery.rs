@@ -35,6 +35,8 @@ pub(crate) fn inventory(
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Rebuild all search checkpoints, including permissions and operation outcomes,
     /// without trusting the old checkpoints or altering historical objects.
+    /// Replay signed changes and merge runs. O(publications + rows visited including merges)
+    /// work. Keep the current root and bounded run cursors.
     pub fn rebuild_indexes(&mut self) -> Result<Snapshot> {
         self.ready()?;
         let mut indexes = Tree::all(&self.owner, Roots::default())?;
@@ -167,6 +169,7 @@ impl<T: WriteStore> ReadStore for Copying<'_, T> {
         Ok(Some(self.exact(name, array(&digest)?)?))
     }
 }
+/// How much historical index availability a recovery must preserve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RecoveryMode {
     /// Preserve the pinned view and journal. Report inaccessible older views.
@@ -175,6 +178,7 @@ pub enum RecoveryMode {
     /// Require every historical search checkpoint.
     FullHistory,
 }
+/// The destination receipt, reconstruction incidents, protection position and any unavailable views.
 #[derive(Debug)]
 pub struct RecoveryReport {
     pub receipt: VerificationReceipt,
@@ -185,6 +189,8 @@ pub struct RecoveryReport {
 }
 
 /// Reconstruct the entire history in an empty namespace.
+/// Authenticate sources against the supplied position, copy backwards and verify. O(bytes
+/// visited) plus index and reconstruction work. Keep the protection map and verifier state.
 pub fn recover_to<T: WriteStore>(
     sources: &[&dyn ReadStore],
     target: T,
@@ -196,6 +202,8 @@ pub fn recover_to<T: WriteStore>(
 }
 
 /// Always authenticate the exact externally supplied pin. Genesis is published last.
+/// Walk backwards and report missing historical views allowed by the selected mode. O(bytes
+/// visited) plus index and recovery work. Keep protection and verification tables and gap ranges.
 pub fn recover_with_options<T: WriteStore>(
     sources: &[&dyn ReadStore],
     target: T,
@@ -216,6 +224,8 @@ pub fn recover_with_options<T: WriteStore>(
 
 /// Start or resume a single recovery using a dedicated, exclusive external
 /// record. Never supply the publisher's anchor. Keep the record until success.
+/// Recheck existing objects against the pinned transfer. O(bytes revisited) plus remaining copy
+/// and verification work. Keep protection and verification tables and one resume record.
 pub fn recover_resumable<T: WriteStore>(
     sources: &[&dyn ReadStore],
     target: T,
@@ -284,6 +294,7 @@ impl RecoveryPermit {
         })
     }
     /// Check the location and exclusive claim before enabling conditional writes.
+    /// O(1) marker reads plus adapter identity work, at most one bounded object in memory.
     pub fn check(&self, target: &impl ReadStore) -> Result<()> {
         if target.location()? != self.location
             || target.get(&self.marker)?.as_deref() != Some(&self.digest)
@@ -456,9 +467,14 @@ fn recover<T: WriteStore>(
 
 impl<S: ReadStore> Repository<S> {
     /// Reconstruct and verify the full history in a fresh store. Never mutate the source.
+    /// Walk backwards and copy authenticated objects, then verify. O(bytes visited) plus index
+    /// and repair work. Keep the protection map, incidents and verifier state.
     pub fn repair<T: WriteStore>(&self, target: T) -> Result<(Repository<T>, RecoveryReport)> {
         self.repair_with_progress(target, None)
     }
+    /// Rebuild into a separate empty store and verify before returning. O(bytes visited) plus
+    /// index and repair work. Keep the protection map and report. Cancellation can leave a
+    /// partial destination.
     pub fn repair_with_progress<T: WriteStore>(
         &self,
         target: T,
@@ -493,10 +509,14 @@ impl<S: ReadStore> Repository<S> {
     /// Push only signed successors to an existing copy. The caller retains
     /// the last acknowledged pin. Replaying a lost response is safe. This
     /// returns a copied pin, never a full verification receipt.
+    /// Walk successor roots and transfer dependencies. O(bytes visited) plus protection lookup
+    /// and transfer. Keep adjacent index directories and the protection map.
     pub fn copy_since<T: WriteStore>(&self, target: &mut T, after: Snapshot) -> Result<Snapshot> {
         self.copy_since_with_protection(target, after).map(|p| p.0)
     }
     /// Returns both the copied journal pin and the confirmed parity coverage.
+    /// Check the common pin and copy signed successors. O(bytes visited) plus protection work,
+    /// with adjacent directories and a protection map in memory. Verify the copy separately.
     pub fn copy_since_with_protection<T: WriteStore>(
         &self,
         target: &mut T,

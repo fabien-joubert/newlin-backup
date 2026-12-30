@@ -1,0 +1,184 @@
+//! Generate real V3 tree manifests without two million host directory entries.
+//! Keep writer buffers, reader allocations and the streaming oracle independent.
+use super::*;
+use std::{env, fs, path::PathBuf, process::Command, time::Instant};
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+const BUDGET: usize = 4 << 20;
+fn options() -> BrowseOptions {
+    BrowseOptions {
+        sort_bytes: BUDGET,
+        read: ReadOptions {
+            cache_bytes: 8 << 20,
+        },
+        ..Default::default()
+    }
+}
+fn name(i: u64, root: u64) -> String {
+    match i {
+        0 => "album".into(),
+        i if i < root => format!("photo-{i:08}"),
+        _ => format!("album/child-{:08}", i - root),
+    }
+}
+fn generate(path: &Path, n: u64, root: u64) -> Result<()> {
+    let owner = Owner::generate()?;
+    fs::write(path.join("key"), owner.secret())?;
+    fs::create_dir(path.join("objects"))?;
+    let mut repo = Repository::init(
+        Disk::new(path.join("objects"))?,
+        Credentials::Key(owner.secret()),
+    )?;
+    repo.set_index_options(options())?;
+    let now = Instant::now();
+    let (info, capture) = repo.publish_snapshot(
+        SnapshotKind::Tree,
+        None,
+        BackupOptions::default(),
+        &mut None,
+        |tx| {
+            // Parent first, then reverse logical order to exercise all merge runs.
+            for i in std::iter::once(0).chain((1..n).rev()) {
+                let bytes = (i % 1024).to_be_bytes();
+                let mut input = if i == 0 { &[][..] } else { &bytes[..] };
+                tx.add(
+                    if i == 0 {
+                        EntryKind::Directory
+                    } else {
+                        EntryKind::File
+                    },
+                    Some(UNIX_EPOCH),
+                    Stream::new(&name(i, root), &mut input),
+                )?;
+                if (n - i).is_multiple_of(250000) && i != 0 {
+                    println!("{} entries written in {:?}", n - i, now.elapsed());
+                }
+            }
+            Ok(())
+        },
+    )?;
+    assert_eq!(info.entries, n);
+    repo.after_backup(info, capture);
+    let stats = repo.last_index_attempt().unwrap().result.unwrap();
+    assert!(stats.peak_batch_bytes <= BUDGET);
+    assert_eq!(stats.scans, 0);
+    assert!(stats.spill_bytes > 0);
+    println!(
+        "writer {:?}, {stats:?}, {:?}",
+        now.elapsed(),
+        repo.storage().usage()?
+    );
+    Ok(())
+}
+fn read(path: &Path, n: u64, root: u64) -> Result<()> {
+    let seed: Id = fs::read(path.join("key"))?.try_into().unwrap();
+    let repo =
+        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&seed))?;
+    let info = repo.latest()?.unwrap();
+    assert_eq!(info.entries, n);
+    let now = Instant::now();
+    let view = repo.browse(info.id, options())?;
+    assert!(view.indexed());
+    for i in [1, n / 2, n - 1] {
+        let mut bytes = Vec::new();
+        view.restore_path(&name(i, root), &mut bytes)?;
+        assert_eq!(bytes, (i % 1024).to_be_bytes());
+    }
+    assert!(matches!(view.lookup("album/missing")?, PathLookup::Absent));
+    let mut pos = None;
+    let mut count = 0;
+    for limit in [417, usize::MAX] {
+        let start = pos.take();
+        let report = view.stream(start.as_deref(), |entry, cursor| {
+            assert_eq!(entry.name, name(count, root));
+            assert_eq!(entry.size, if count == 0 { 0 } else { 8 });
+            count += 1;
+            if count == limit as u64 {
+                pos = Some(cursor.cursor()?);
+                return Ok(false);
+            }
+            Ok(true)
+        })?;
+        assert!(report.indexed && !report.manifests_checked);
+        assert_eq!(report.complete, pos.is_none());
+    }
+    assert_eq!(count, n);
+    let mut i = root;
+    loop {
+        let page = view.read_dir(
+            "album",
+            pos.as_deref(),
+            if pos.is_some() { 4093 } else { 417 },
+        )?;
+        assert!(page.report.indexed);
+        for entry in page.entries {
+            assert_eq!(entry.name, name(i, root));
+            i += 1;
+        }
+        pos = page.next;
+        if page.report.complete {
+            break;
+        }
+        assert!(pos.is_some());
+    }
+    assert_eq!(i, n);
+    println!(
+        "reader {:?}, {count} ordered entries and {} children",
+        now.elapsed(),
+        n - root
+    );
+    #[cfg(target_os = "linux")]
+    println!(
+        "{:?}",
+        fs::read_to_string("/proc/self/status")?
+            .lines()
+            .find(|line| line.starts_with("VmHWM:"))
+    );
+    Ok(())
+}
+fn run(test: &str, n: u64, children: u64) -> Result<()> {
+    if let Some(path) = env::var_os("STEADY_NAVIGATION_READ") {
+        return read(Path::new(&path), n, n - children);
+    }
+    let dir = Scratch(env::temp_dir().join(format!(
+        "steady-nav-{}",
+        libsodium_rs::utils::bin2hex(&Owner::generate()?.identity()?)
+    )));
+    fs::create_dir(&dir.0)?;
+    generate(&dir.0, n, n - children)?;
+    #[cfg(target_os = "macos")]
+    let mut child = {
+        let mut timed = Command::new("/usr/bin/time");
+        timed.arg("-l").arg(env::current_exe()?);
+        timed
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut child = Command::new(env::current_exe()?);
+    let result = child
+        .args(["--include-ignored", "--exact", test, "--nocapture"])
+        .env("STEADY_NAVIGATION_READ", &dir.0)
+        .output()?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    println!("{stdout}{}", String::from_utf8_lossy(&result.stderr));
+    assert!(
+        result.status.success() && stdout.contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(())
+}
+#[test]
+#[ignore = "full independent snapshot qualification"]
+fn two_million_entries() -> Result<()> {
+    run("backup::scale::two_million_entries", 2_000_000, 300_000)
+}
+#[test]
+#[ignore = "smaller disk and external sort check"]
+fn navigation_runs() -> Result<()> {
+    run("backup::scale::navigation_runs", 36_000, 10_000)
+}

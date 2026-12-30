@@ -7,6 +7,7 @@ use crate::{
     *,
 };
 use std::sync::Mutex;
+/// Evidence of a completed strict verification at a particular location and journal position.
 #[derive(Debug)]
 pub struct VerificationReceipt {
     snapshot: Snapshot,
@@ -19,24 +20,32 @@ pub struct VerificationReceipt {
 }
 impl VerificationReceipt {
     /// Number of complete user backups, excluding technical publications.
+    /// O(1) saved counter lookup, no rescan.
     pub fn snapshots(&self) -> u64 {
         self.snapshots
     }
+    /// Copy the exact journal position covered by this successful verification. O(1), no refresh.
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot
     }
+    /// Return the checked storage identity in O(1). The receipt does not cover a different copy.
     pub fn location(&self) -> Id {
         self.location
     }
+    /// Read the number of fully verified versions in O(1) from the receipt.
     pub fn versions(&self) -> u64 {
         self.versions
     }
+    /// Copy the verified logical byte count, including repeated content, in O(1).
     pub fn logical_bytes(&self) -> u64 {
         self.bytes
     }
+    /// Return the stored count of verified pack visits in O(1), without listing storage.
     pub fn packs(&self) -> u64 {
         self.packs
     }
+    /// Read the count of checked block index entries in O(1). Repeated file references do not
+    /// increase this count.
     pub fn blocks(&self) -> u64 {
         self.blocks
     }
@@ -135,6 +144,7 @@ impl<S: ReadStore> ReadStore for Fresh<'_, S> {
     }
 }
 
+/// The current stage of a strict verification pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerificationPhase {
     History,
@@ -164,6 +174,9 @@ fn add(n: &mut u64, amount: u64) -> Result<u64> {
 }
 impl<S: ReadStore> Repository<S> {
     /// Only the returned receipt attests completion. Progress can stop at any point.
+    /// Check original packs, history, grants, indexes and full versions without repair. O(bytes
+    /// visited) plus index probes. Keep bounded proof and pack caches, pending headers and
+    /// current names.
     pub fn verify_all(
         &self,
         limit: u64,
@@ -184,6 +197,8 @@ impl<S: ReadStore> Repository<S> {
 
     /// The first notification precedes the journal scan. Return an error from
     /// any callback to stop. No existing read session participates.
+    /// Walk original history and verify every version. O(bytes visited) plus index probes. Retain
+    /// up to 2^20 block proofs, four cached packs, pending headers and current names.
     pub fn verify_with_progress(
         &self,
         limit: u64,

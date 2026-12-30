@@ -6,6 +6,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// A seekable version. A successful range read authenticates only the content it touches.
 pub struct VirtualFile<'a, S> {
     store: &'a S,
     repo: Id,
@@ -15,6 +16,8 @@ pub struct VirtualFile<'a, S> {
     cache: Option<&'a session::Cache>,
 }
 impl<S: ReadStore> Repository<S> {
+    /// Look up a version and authenticate its manifest. O(1) manifests plus one index search, one
+    /// manifest in memory. Payload verification is deferred.
     pub fn open_file(&self, version: Id) -> Result<VirtualFile<'_, S>> {
         VirtualFile::open(
             &self.store,
@@ -26,6 +29,8 @@ impl<S: ReadStore> Repository<S> {
     }
 }
 impl<S: ReadStore> Reader<S> {
+    /// Search one authenticated grant and load only the matching manifest. O(g) work and space
+    /// for g capabilities. No owner-wide parity access.
     pub fn open_file(&self, ordinal: u64, version: Id) -> Result<VirtualFile<'_, S>> {
         VirtualFile::open(
             &self.store,
@@ -54,18 +59,23 @@ impl<'a, S: ReadStore> VirtualFile<'a, S> {
             cache,
         })
     }
+    /// Borrow authenticated manifest metadata in O(1). Payloads can still be unread.
     pub fn metadata(&self) -> &FileInfo {
         &self.manifest.info
     }
     pub(crate) fn expected_digest(&self) -> Digest {
         self.manifest.digest
     }
+    /// Read the manifest’s logical byte count in O(1) without fetching content.
     pub fn len(&self) -> u64 {
         self.manifest.info.size
     }
+    /// Compare the authenticated length to zero in O(1), without reading blocks.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Decode into a sink and compare full length and digest. O(bytes) streaming plus reference
+    /// pages, bounded block buffers. Leave the cursor unchanged.
     pub fn verify_all(&self) -> Result<FileInfo> {
         file::restore(
             self.store,
@@ -110,6 +120,8 @@ impl<'a, S: ReadStore> VirtualFile<'a, S> {
         }
         Err(invalid("invalid manifest"))
     }
+    /// Binary-search extents without moving the cursor. O(touched blocks × depth + decoded bytes)
+    /// at fixed page size. Keep a page and block plus cache. Unread bytes remain unchecked.
     pub fn read_at(&self, mut offset: u64, out: &mut [u8]) -> Result<usize> {
         let mut done = 0;
         while offset < self.len() && done < out.len() {
@@ -124,6 +136,8 @@ impl<'a, S: ReadStore> VirtualFile<'a, S> {
     }
 }
 impl<S: ReadStore> Read for VirtualFile<'_, S> {
+    /// Read authenticated ranges at the cursor and advance by the returned length. O(touched
+    /// blocks × depth + decoded bytes), bounded buffers plus cache.
     fn read(&mut self, out: &mut [u8]) -> Result<usize> {
         let n = self.read_at(self.pos, out)?;
         self.pos += n as u64;
@@ -131,6 +145,8 @@ impl<S: ReadStore> Read for VirtualFile<'_, S> {
     }
 }
 impl<S: ReadStore> Seek for VirtualFile<'_, S> {
+    /// Move the cursor with checked offset arithmetic. Invalid offsets fail before assignment.
+    /// O(1), no I/O.
     fn seek(&mut self, from: SeekFrom) -> Result<u64> {
         self.pos = match from {
             SeekFrom::Start(n) => Some(n),
@@ -143,6 +159,8 @@ impl<S: ReadStore> Seek for VirtualFile<'_, S> {
 }
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Explicit re-encryption into another repository. Grants are never imported.
+    /// Rewind and verify the source digest through an identified batch. O(bytes) transfer plus
+    /// source lookups and destination indexing, bounded block buffers.
     pub fn reimport<T: ReadStore>(
         &mut self,
         id: OperationId,

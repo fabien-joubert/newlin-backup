@@ -22,6 +22,7 @@ impl StoreUsage {
         Ok(())
     }
 }
+/// Which user snapshots to re-encrypt when creating a separate history.
 #[derive(Clone, Debug)]
 pub enum Retention {
     /// All user snapshots. Excludes low-level versions, grants and operation IDs.
@@ -32,6 +33,7 @@ pub enum Retention {
     Only(Vec<SnapshotId>),
 }
 
+/// The verified destination, source incidents and mapping of retained snapshot IDs.
 #[derive(Debug)]
 pub struct CompactionReport {
     pub source: Snapshot,
@@ -97,6 +99,8 @@ fn finish<T: WriteStore>(
 }
 
 impl<S: ReadStore> Repository<S> {
+    /// Count all visible object payloads, including unreachable writes. O(names) local scan with
+    /// constant extra space. S3 retains one page and token hashes.
     pub fn usage(&self) -> Result<StoreUsage> {
         self.store.usage()
     }
@@ -118,6 +122,8 @@ impl<S: ReadStore> Repository<S> {
     }
     /// Re-encrypt a selection with fresh credentials in an empty repository.
     /// Permissions and low-level versions are deliberately excluded.
+    /// Stream selected snapshots in order and verify the result. O(bytes visited) plus selection,
+    /// indexing and parity work. Keep snapshot mappings, per-tree names and verifier state.
     pub fn compact_snapshots<T: WriteStore>(
         &self,
         target: T,
@@ -127,6 +133,8 @@ impl<S: ReadStore> Repository<S> {
     ) -> Result<(Repository<T>, CompactionReport)> {
         self.compact_snapshots_with_progress(target, credentials, retention, level, None)
     }
+    /// Re-encrypt selected backups in a fresh store and verify before returning. O(bytes visited)
+    /// plus selection, index and parity work. Keep mappings, active names and reports.
     pub fn compact_snapshots_with_progress<T: WriteStore>(
         &self,
         target: T,
@@ -194,9 +202,13 @@ impl<S: WriteStore> RepositoryWriter<S> {
     /// Copy the entire signed history, discard unreachable objects and regenerate
     /// parity in larger groups. The destination alone receives a new checkpoint.
     /// Quiesce all writers before switching locations.
+    /// Walk reachable history and verify the new copy. O(bytes visited) plus index and parity
+    /// work. Keep a protection map, snapshot mapping and verifier state.
     pub fn compact<T: WriteStore>(&self, target: T) -> Result<(Repository<T>, CompactionReport)> {
         self.compact_with_progress(target, None)
     }
+    /// Rebuild reachable history, regroup parity and verify the new copy. O(bytes visited) plus
+    /// index and parity work. Retain mappings and reports. Cancellation can leave partial output.
     pub fn compact_with_progress<T: WriteStore>(
         &self,
         target: T,

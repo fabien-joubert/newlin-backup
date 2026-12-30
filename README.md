@@ -6,6 +6,43 @@ A Rust library for encrypted, self-contained backups. Use a private local direct
 
 **Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [current test record](QUALIFICATION-0.6.md).
 
+## Offline V3 manual
+
+Read the [introduction](scripts/manual/guide/introduction.md), [back up a folder](scripts/manual/guide/backup.md) and [restore it](scripts/manual/guide/restore.md). The short guide also covers [guarantees](scripts/manual/guide/guarantees.md), the [two storage backends](scripts/manual/guide/backends.md) and the resolved dependencies. The **API Reference** includes optional S3 support.
+
+Download the `steady-backup-v3` artifact from CI, extract it and open `index.html`. The archive includes Markdown, standalone SVGs, the license and public test objects. No server, scripts or network connection are needed to read it. Never use example credentials for real data.
+
+The **Technical manual** link opens the detailed [restore](RESTORE.md), [navigation](NAVIGATION.md), [salvage](SALVAGE.md) and [protection](PARITY.md) procedures. It also covers [architecture](ARCHITECTURE.md), [threat scenarios](GUARANTEES.md#threat-scenarios), [format 3](FORMAT.md), [reader implementation](READER.md), [vectors](VECTORS.md), [complexity](ALGORITHMS.md) and [compatibility](COMPATIBILITY.md).
+
+Build from the repository root with Python 3.10 or later, the native build prerequisites below and Rust 1.95.0 as used in CI. On Windows use `Scripts/python.exe` inside the virtual environment.
+
+```sh
+python3 -m venv target/manual-env
+target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/requirements.txt
+target/manual-env/bin/python scripts/manual/build.py
+```
+
+Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. The builder checks local links, section anchors and the standalone diagrams. The [compatibility checks](COMPATIBILITY.md#how-to-check-a-change) exercise both directions against v0.6.0.
+
+- `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](scripts/manual/dependencies.json) to explain a package. A missing reason leaves the cell empty.
+- `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](scripts/manual/reference.py) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
+
+## Compare backups
+
+Use [three read-only comparisons](DIFF.md) independently on local and S3 storage. Start with `diff_repositories` for the history or `diff_snapshots` for paths. Both compare authenticated manifests by default. Select `DiffMode::Verify` to check availability. Use `diff_files` for byte offsets and optional plaintext fragments.
+
+```rust,no_run
+use steady_backup::{DiffView, DiffFile, DiffBytes, Id, ReadStore, Repository, diff_files};
+use std::{io, path::Path};
+
+fn changed(repo: &Repository<impl ReadStore>, saved: Id, path: &Path) -> io::Result<bool> {
+    let view = DiffView::Repository(repo);
+    let report = diff_files(view.version(saved), DiffFile::external(path),
+                            DiffBytes::Positions, |_| Ok(()))?;
+    Ok(report.changes != 0)
+}
+```
+
 ## Installation
 
 Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard reference is a test dependency. To try the current checkout from a sibling project, use a path dependency.
@@ -229,6 +266,8 @@ Generate and save the fresh key before starting. Alternatively supply a fresh pa
 Stop writers during full compaction. Publishing independently to the old and new locations can fork history. If the original used an anchor, keep it with the original only. Use autonomous open on the new copy. Full compaction uses the highest of the snapshot requests, the saved policy, the active catalog rate and the minimum rate needed to explain each retained group's shard count. It keeps the saved setting for future backups. You can interrupt the copy through the `Phase::Repair` progress callback in `compact_with_progress`. It can change which failures are recoverable together. Compacting small repositories may increase their size. Compare `usage()` at rest on both locations. It includes unreachable objects but excludes directory allocation, provider versions and billing overhead. Reclaim physical space by retiring the old location under your own retention policy after acceptance.
 
 ## Large repositories
+
+Use [snapshot navigation](NAVIGATION.md) for a single tree file, a directory page or a resumable walk. `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?` verifies the selected version and installs it exclusively. `entries(id)` still validates the full catalog. New backups build an optional signed path index. Check `writer.last_index_attempt()` for an independent warning and call `writer.build_path_index(id, Default::default())?` for older backups.
 
 If your application already accepted a verified journal position, retain its `Snapshot::to_bytes()` outside the repository. Pass that trusted position to `Repository::open_since(store, credentials, trusted)` or `open_read_only_since`. These operations authenticate genesis, check that exact boundary and verify each later publication. A stale listing or mismatched boundary fails. Use ordinary open on a new client and `verify_all` to recheck the complete history.
 

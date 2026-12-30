@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 222"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="17" fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Two snapshots share unchanged blocks</title>
+  <desc id="description">Monday's file uses A, B and C. On Tuesday only C changes to D. Both snapshots reuse A and B. Four blocks are stored altogether.</desc>
+  <rect width="540" height="222" fill="#f3f6f1"/>
+  <g stroke="#14675e" stroke-width="1.5" fill="#cde4da">
+    <rect x="170" y="26" width="70" height="42" rx="5"/>
+    <rect x="258" y="26" width="70" height="42" rx="5"/>
+    <rect x="346" y="26" width="70" height="42" rx="5" fill="#fffefa"/>
+    <rect x="170" y="154" width="70" height="42" rx="5"/>
+    <rect x="258" y="154" width="70" height="42" rx="5"/>
+    <rect x="434" y="154" width="70" height="42" rx="5" fill="#ffd7b7" stroke="#aa401b"/>
+  </g>
+  <g fill="#14675e" stroke="#14675e" stroke-width="1.5">
+    <rect x="170" y="90" width="70" height="42" rx="5"/>
+    <rect x="258" y="90" width="70" height="42" rx="5"/>
+    <rect x="346" y="90" width="70" height="42" rx="5" fill="#466460" stroke="#466460"/>
+    <rect x="434" y="90" width="70" height="42" rx="5" fill="#aa401b" stroke="#aa401b"/>
+  </g>
+  <g fill="none" stroke="#477974" stroke-width="2">
+    <path d="M205 69V86M200 81L205 86 210 81M293 69V86M288 81L293 86 298 81M381 69V86M376 81L381 86 386 81"/>
+    <path d="M205 153V136M200 141L205 136 210 141M293 153V136M288 141L293 136 298 141"/>
+    <path stroke="#aa401b" d="M469 153V136M464 141L469 136 474 141"/>
+  </g>
+  <g font-weight="bold">
+    <text x="24" y="53">Monday</text>
+    <text x="24" y="117">Stored blocks</text>
+    <text x="24" y="181">Tuesday</text>
+    <g text-anchor="middle" font-size="19">
+      <text x="205" y="54">A</text><text x="293" y="54">B</text><text x="381" y="54">C</text>
+      <g fill="#fffefa">
+        <text x="205" y="118">A</text><text x="293" y="118">B</text>
+        <text x="381" y="118">C</text><text x="469" y="118">D</text>
+      </g>
+      <text x="205" y="182">A</text><text x="293" y="182">B</text><text x="469" y="182">D</text>
+    </g>
+  </g>
+  <text x="416" y="181" text-anchor="end" fill="#aa401b" font-size="15">New</text>
+</svg>

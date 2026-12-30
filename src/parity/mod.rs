@@ -11,15 +11,22 @@ use std::{
     sync::Mutex,
 };
 
+mod cache;
 mod catalog;
+pub(crate) use cache::Cache;
+pub use cache::ProtectionCacheStats;
 mod codec;
 mod generate;
+mod inspect;
+pub use inspect::{GroupMargin, ProtectionCoverage};
 mod read;
 mod repair;
+mod search;
+pub(crate) use catalog::signed_hint;
 use catalog::*;
 pub(crate) use catalog::{bootstrap, last_hint, root_sequence};
 use codec::*;
-pub(crate) use read::{genesis_bytes, open_root};
+pub(crate) use read::{genesis_bytes, open_root, salvage_read};
 pub(crate) use repair::Rescue;
 
 #[doc = include_str!("../../PARITY.md")]
@@ -34,6 +41,7 @@ pub enum Parity {
     Twenty = 20,
 }
 impl Parity {
+    /// Ten percent, which adds two checks to a full group of twenty data units.
     pub const RECOMMENDED: Self = Self::Ten;
     pub(crate) fn active(rate: u8) -> Result<Self> {
         LEVELS
@@ -41,10 +49,14 @@ impl Parity {
             .find(|p| p.percent() == rate)
             .ok_or_else(|| invalid("invalid parity level"))
     }
+    /// Return the configured percentage by enum conversion in O(1). Actual storage overhead
+    /// depends on group sizes.
     pub fn percent(self) -> u8 {
         self as u8
     }
     /// Count for a single group, including an incomplete final group.
+    /// Round units times percentage up to a whole check count. O(1) integer arithmetic. More than
+    /// 20 units fails.
     pub fn shards(self, units: usize) -> Result<usize> {
         if units > 20 {
             return Err(invalid("parity group exceeds 20 units"));
@@ -90,6 +102,8 @@ impl ProtectionRequest {
         })
     }
     /// Save a retry token without keeping the writer or the input stream alive.
+    /// O(1) bounded CBOR encoding includes the authenticated binding, snapshot and requested
+    /// level.
     pub fn to_bytes(self) -> Vec<u8> {
         encode(
             49,
@@ -100,6 +114,7 @@ impl ProtectionRequest {
         )
     }
     /// Parse the token. The writer authenticates its binding before resuming.
+    /// Check bounded CBOR shapes and reject inactive rates. O(1) fixed-field processing.
     pub fn from_bytes(raw: &[u8]) -> Result<Self> {
         let [body, binding] = decode(raw, 49)?;
         let [snapshot, backup, rate] = decode(body, 48)?;
@@ -116,6 +131,7 @@ impl ProtectionRequest {
         })
     }
 }
+/// Payload bytes and group counts for protection, separating new writes from retained data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProtectionCost {
     pub pack_bytes: u64,
@@ -133,15 +149,20 @@ pub struct ProtectionCost {
     pub added_parity_bytes: u64,
 }
 impl ProtectionCost {
+    /// Divide active parity and catalog bytes by protected payload bytes. O(1) arithmetic.
+    /// Returns None for zero payload.
     pub fn overhead_percent(self) -> Option<f64> {
         let data = self.pack_bytes + self.metadata_bytes;
         (data != 0).then(|| (self.parity_bytes + self.catalog_bytes) as f64 * 100.0 / data as f64)
     }
 }
+/// A confirmed protection request and the portion inherited without physical inspection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProtectionReceipt {
     pub request: ProtectionRequest,
     pub cost: ProtectionCost,
+    /// Prefix reused without a physical inspection. New objects are read back.
+    pub inherited: Option<Snapshot>,
 }
 /// Downcast the inner error of an io::Error to recover the committed pin.
 #[derive(Debug)]
@@ -151,6 +172,8 @@ pub struct ProtectionError {
     pub cause: io::Error,
 }
 impl std::fmt::Display for ProtectionError {
+    /// Format the committed sequence and error kind without exposing the retry token. O(1)
+    /// bounded formatting.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -161,11 +184,13 @@ impl std::fmt::Display for ProtectionError {
     }
 }
 impl std::error::Error for ProtectionError {
+    /// Borrow the original protection error’s I/O cause in O(1), leaving the request intact.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.cause)
     }
 }
 
+/// The storage role of an object involved in an incident.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
     Pack,
@@ -175,12 +200,14 @@ pub enum ObjectKind {
     Catalog,
     Bootstrap,
 }
+/// How an object failed its read or validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Damage {
     Missing,
     Corrupt,
     Unreadable,
 }
+/// The result of an attempt to obtain valid bytes for a damaged object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolution {
     Pending,
@@ -198,8 +225,10 @@ pub struct Incident {
     pub damage: Damage,
     pub resolution: Resolution,
 }
+/// Which part of the repository a diagnostic covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckScope {
+    Groups,
     File,
     Tree,
     Repository,
@@ -215,6 +244,14 @@ pub enum ProtectionStatus {
     Degraded,
     RepairRequired,
 }
+/// The signed directory and parity rate used to recover an object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoverySource {
+    pub object: String,
+    pub directory: Snapshot,
+    pub level: Parity,
+}
+/// Findings for a specific scope. Inspect completion and incidents even after a successful restore.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrityReport {
     pub scope: CheckScope,
@@ -222,6 +259,13 @@ pub struct IntegrityReport {
     pub protected_through: Option<Snapshot>,
     pub incidents: Vec<Incident>,
     pub checked_groups: usize,
+    /// Only groups fully examined during this call, even on interruption.
+    pub margins: Vec<GroupMargin>,
+    pub inspection: Option<(Id, std::time::SystemTime)>,
+    pub gaps: Vec<ProtectionCoverage>,
+    pub recoveries: Vec<RecoverySource>,
+    pub searched_positions: u64,
+    pub search_incomplete: bool,
     pub configured: Option<Parity>,
     pub active: Option<Parity>,
     pub protection: ProtectionStatus,
@@ -229,8 +273,16 @@ pub struct IntegrityReport {
 }
 impl IntegrityReport {
     /// A successful reconstruction never makes the original source healthy.
+    /// Require whole-repository scope and a clean, complete report. O(1) flag and
+    /// collection-length checks.
     pub fn healthy(&self) -> bool {
+        self.scope == CheckScope::Repository && self.scope_clean()
+    }
+    /// True only for the selected scope. A file check cannot certify the repository.
+    /// Test completion, gaps, incidents and protection flags in O(1) without re-reading storage.
+    pub fn scope_clean(&self) -> bool {
         self.complete
+            && self.gaps.is_empty()
             && self.incidents.is_empty()
             && !matches!(
                 self.protection,
@@ -246,6 +298,12 @@ impl IntegrityReport {
             protected_through: None,
             incidents: vec![],
             checked_groups: 0,
+            margins: vec![],
+            inspection: None,
+            gaps: vec![],
+            recoveries: vec![],
+            searched_positions: 0,
+            search_incomplete: false,
             configured: None,
             active: None,
             protection: ProtectionStatus::Unchecked,
@@ -253,22 +311,27 @@ impl IntegrityReport {
         }
     }
 }
+/// The underlying I/O failure and the partial report collected before it occurred.
 #[derive(Debug)]
 pub struct IntegrityError {
     pub cause: io::Error,
     pub report: Box<IntegrityReport>,
 }
 impl std::fmt::Display for IntegrityError {
+    /// Delegate to the cause without dumping the report. O(1) dispatch plus the cause formatter.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.cause.fmt(f)
     }
 }
 impl std::error::Error for IntegrityError {
+    /// Borrow the original I/O cause in O(1), preserving the partial report.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.cause)
     }
 }
+/// A result paired with its integrity report on both success and failure.
 pub type IntegrityResult<T> = std::result::Result<(T, IntegrityReport), IntegrityError>;
+/// The operation currently reporting progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Backup,
@@ -282,6 +345,7 @@ pub(crate) fn progress(cb: &mut IntegrityCallback<'_>, phase: Phase, completed: 
     }
     Ok(())
 }
+/// A progress update or integrity finding delivered during an operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IntegrityEvent {
     /// Cumulative completed items in the current phase.
@@ -291,6 +355,9 @@ pub enum IntegrityEvent {
     },
     Incident(Incident),
     GroupChecked(usize),
+    Searching {
+        sequence: u64,
+    },
     Verification {
         phase: VerificationPhase,
         publications: u64,
@@ -301,16 +368,19 @@ pub enum IntegrityEvent {
         success: bool,
     },
 }
+/// An optional observer. Returning an error interrupts the operation.
 pub type IntegrityCallback<'a> =
     Option<&'a mut (dyn FnMut(IntegrityEvent) -> Result<()> + Send + 'a)>;
 
 struct Observer<'a> {
     report: IntegrityReport,
     callback: IntegrityCallback<'a>,
+    budget: Option<u64>,
 }
 impl<'a> Observer<'a> {
     fn new(head: Snapshot, scope: CheckScope, callback: IntegrityCallback<'a>) -> Self {
         Self {
+            budget: None,
             report: IntegrityReport::new(head, scope),
             callback,
         }

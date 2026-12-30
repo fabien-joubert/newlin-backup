@@ -1,0 +1,31 @@
+# Restore a folder
+
+Use the `objects` folder and password from [your backup](backup.md). Pick a new destination called `restored` beside it. Leave your original documents untouched.
+
+![A repository and its password open a read-only view. The selected files are checked for length and content.](../figures/restore.svg "You can do this on another machine with the same repository and password.")
+
+## Choose a snapshot
+
+Use the ID returned by `backup`. If you lost it, open the repository as shown below and call `repo.snapshots()?`. The list runs from oldest to newest. Pick a directory snapshot and use its full `id`. A new repository may have no snapshots yet.
+
+```rust,no_run
+use steady_backup::{Credentials, Disk, Repository, SnapshotId};
+
+fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
+    let store = Disk::new("objects")?;
+    let repo = Repository::open_read_only(store, Credentials::Password(password))?;
+    repo.restore(id, "restored")
+}
+```
+
+## Restore just one file
+
+For one file, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`. Choose a new destination. You can also [list a folder or resume a long search](../../../NAVIGATION.md).
+
+## Check the result
+
+On success, the files in `restored` match the bytes saved in that snapshot. Open a file you know and check that you chose the right version.
+
+You can also [compare a saved file with a local file](../../../DIFF.md) before restoring anything.
+
+On error, some files may already exist. Keep the original backup, fix the problem and retry in a fresh folder. If damage prevents a full restore, [inventory the files you can still recover](../../../SALVAGE.md).

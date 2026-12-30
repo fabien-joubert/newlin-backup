@@ -8,7 +8,7 @@ use crate::{
 use libsodium_rs::crypto_pwhash as pwhash;
 use zeroize::Zeroizing;
 
-/// Storage credentials (e.g. the S3 callback) are passed to the store separately.
+/// The original key or password bytes that unlock a repository. Pass S3 credentials to the store separately.
 /// Generate a fresh key with `Owner::generate` and retain it before initialization.
 #[derive(Clone, Copy)]
 pub enum Credentials<'a> {

@@ -47,7 +47,14 @@ pub(crate) fn check_source(root: &Path, store: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
+pub(crate) fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (a.file_attributes() | b.file_attributes()) & 0x400 != 0 {
+            return Ok(false);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -60,7 +67,7 @@ fn same(a: &fs::Metadata, b: &fs::Metadata) -> Result<bool> {
     Ok(a.file_type() == b.file_type() && a.len() == b.len() && a.modified()? == b.modified()?)
 }
 
-fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
+pub(crate) fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -75,7 +82,7 @@ fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
     }
     let file = options.open(path)?;
     if !same(before, &file.metadata()?)? {
-        return Err(invalid("source replaced during backup"));
+        return Err(invalid("source replaced while opening"));
     }
     Ok(file)
 }
@@ -144,7 +151,7 @@ fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, '_, S>
     Ok(())
 }
 
-fn make_dir(path: &Path) -> Result<()> {
+pub(crate) fn make_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -175,6 +182,8 @@ fn set_directory_time(path: &Path, time: SystemTime) -> Result<()> {
 impl<S: ReadStore> Repository<S> {
     /// Restore into a new or empty private directory. An interrupted restore can
     /// leave complete files. Retry into a fresh destination, never overwrite.
+    /// Resolves n entries with n lookups and O(n log(n+1)) name comparisons, then verifies each
+    /// file in O(bytes) decoding time. Keeps names and bounded block buffers.
     pub fn restore_tree(&self, id: SnapshotId, destination: impl AsRef<Path>) -> Result<()> {
         self.restore_tree_with_report(id, destination, None)
             .map(|r| r.0)

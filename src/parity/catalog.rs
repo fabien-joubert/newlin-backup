@@ -61,6 +61,18 @@ pub(crate) fn last_hint(store: &dyn ReadStore, owner: &ViewKey, listed: u64) -> 
     Ok(listed)
 }
 
+pub(crate) fn signed_hint(store: &dyn ReadStore, owner: &ViewKey, n: u64) -> Result<bool> {
+    for level in LEVELS {
+        for i in 0..COPIES {
+            if let Some(raw) = read::candidate(store, &root_name(n, level, i))?.0
+                && Directory::parse(owner, n, level, &raw).is_ok()
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
 pub(super) struct Directory {
     pub head: Snapshot,
     pub level: Parity,
@@ -71,7 +83,7 @@ impl Directory {
     pub fn body(head: Snapshot, level: Parity, tail: &Id) -> Vec<u8> {
         encode(44, &[&head.to_bytes(), &[level as u8], CODEC, tail])
     }
-    fn parse(owner: &ViewKey, seq: u64, level: Parity, raw: &[u8]) -> Result<Self> {
+    pub(super) fn parse(owner: &ViewKey, seq: u64, level: Parity, raw: &[u8]) -> Result<Self> {
         let [body, sig] = decode(raw, 2)?;
         crypto::verify(&owner.repository, body, sig)?;
         let [pin, rate, codec, tail] = decode(body, 44)?;
@@ -161,26 +173,6 @@ impl Directory {
             seen: BTreeSet::new(),
         }
     }
-    /// Locate the directory for a targeted read, without retaining its entire index.
-    pub fn for_read(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
-        let at = Self::find(store, owner, pin)?;
-        if at.as_ref().is_some_and(|d| d.head == pin) {
-            return Ok(at);
-        }
-        let hint = store.last_protection()?;
-        if hint > pin.sequence
-            && let Some(later) = Self::at(store, owner, hint)?
-        {
-            let name = commit_name(pin.sequence);
-            if let Some(g) = later.group_for(store, owner, &name)?
-                && g.objects()
-                    .any(|o| o.name == name && o.digest == pin.digest)
-            {
-                return Ok(Some(later));
-            }
-        }
-        Ok(at)
-    }
     pub fn group_for(
         &self,
         store: &dyn ReadStore,
@@ -198,12 +190,18 @@ impl Directory {
     }
 }
 impl Pages<'_> {
-    fn decode(&mut self) -> Result<Page> {
+    pub fn next_id(&self) -> Id {
+        self.tail
+    }
+    pub(super) fn decode(&mut self, cache: Option<&mut Cache>) -> Result<Page> {
         let id = self.tail;
         if !self.seen.insert(id) {
             return Err(invalid("cyclic protection catalog"));
         }
-        let (raw, plain) = read_page(self.store, self.owner, &id)?;
+        let (raw, plain) = match cache {
+            Some(cache) => cache.page(self.store, self.owner, &id, self.seen.len() == 1)?,
+            None => read_page(self.store, self.owner, &id)?,
+        };
         let [prev, mut data] = decode(&plain, 47)?;
         self.tail = array(prev)?;
         if data.is_empty() || data.len() > PAGE_LIMIT {
@@ -230,7 +228,7 @@ impl Iterator for Pages<'_> {
         if self.tail == [0; 32] {
             return None;
         }
-        let result = self.decode();
+        let result = self.decode(None);
         if result.is_err() {
             self.tail = [0; 32];
         }
@@ -330,21 +328,6 @@ impl Catalog {
         Ok(c.member(&commit_name(pin.sequence))
             .is_some_and(|(_, o)| o.digest == pin.digest)
             .then_some(c))
-    }
-    pub fn for_restore(
-        store: &dyn ReadStore,
-        owner: &ViewKey,
-        pin: Snapshot,
-    ) -> Result<Option<Self>> {
-        let at = Self::find(store, owner, pin)?;
-        if at.as_ref().is_some_and(|c| c.dir.head == pin) {
-            return Ok(at);
-        }
-        match Self::later(store, owner, pin) {
-            Ok(c) => Ok(c.or(at)),
-            Err(_) if at.is_some() => Ok(at),
-            Err(e) => Err(e),
-        }
     }
     pub fn member(&self, name: &str) -> Option<(&Group, &Object)> {
         let group = &self.groups[*self.members.get(name)?];

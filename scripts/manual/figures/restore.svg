@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 222"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="18" fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Restore a file from a repository and its secret</title>
+  <desc id="description">The owner opens a read-only view, selects an exact version and verifies the ordered bytes, length and digest before accepting the file.</desc>
+  <rect width="520" height="222" fill="#f3f6f1"/>
+  <!-- The owner supplies two independent inputs. -->
+  <g stroke="#183c3a" stroke-width="2">
+    <g transform="translate(30 22)">
+      <path d="M0 47 44 29 88 47V59L44 77 0 59Z" fill="#4a9186"/>
+      <path d="M0 29 44 11 88 29V41L44 59 0 41Z" fill="#7fb6ab"/>
+      <path d="M0 11 44 -7 88 11V23L44 41 0 23Z" fill="#b9dad0"/>
+      <path d="M0 11 44 29 88 11M44 29V41M0 29 44 47 88 29M44 47V59M0 47 44 65 88 47M44 65V77" fill="none"/>
+      <path d="M20 11 44 1 68 11 44 21Z" fill="#fffefa" stroke-width="1.5"/>
+      <path d="M10 22 17 25M10 40 17 43M10 58 17 61" stroke="#fffefa" stroke-width="3"/>
+    </g>
+    <path d="M64 150a16 16 0 1 0 0 16h13v6h10v-6h10v-6h11v-10Z" fill="#f5b081"/>
+    <circle cx="45" cy="158" r="4.5" fill="#fffefa"/>
+  </g>
+  <g fill="none" stroke="#477974" stroke-width="2">
+    <path d="M132 59H151Q161 59 161 69V149Q161 159 151 159H124M161 109H196"/>
+    <path d="M189 102 196 109 189 116"/>
+    <path d="M319 109H373M366 102 373 109 366 116"/>
+  </g>
+  <circle cx="161" cy="109" r="4" fill="#14675e"/>
+  <!-- A manifest orders three ranges of different sizes. -->
+  <rect x="209" y="52" width="97" height="96" rx="7" fill="#fffefa" stroke="#183c3a" stroke-width="2"/>
+  <path d="M210 78H305M223 92H277M223 102H262" fill="none" stroke="#537470" stroke-width="2"/>
+  <circle cx="225" cy="65" r="4" fill="#be5125"/>
+  <path d="M237 65H282" stroke="#183c3a" stroke-width="3"/>
+  <path fill="#14675e" d="M222 116h30v18h-30zM270 116h23v18h-23z"/>
+  <path fill="#d55b2a" d="M255 116h12v18h-12z"/>
+  <g stroke="#183c3a" stroke-width="2">
+    <path d="M394 50H444L468 74V148H394Z" fill="#fffefa"/>
+    <path d="M444 50V74H468" fill="#badad1"/>
+    <path d="M408 89H451M408 101H441M408 113H430" stroke="#537470"/>
+  </g>
+  <circle cx="463" cy="133" r="23" fill="#14675e" stroke="#f3f6f1" stroke-width="4"/>
+  <path d="M454 133l6 6 12-14" stroke="#fffefa" stroke-width="3.5" fill="none"/>
+  <g font-weight="bold" text-anchor="middle">
+    <text x="74" y="121">Repository</text>
+    <text x="74" y="200">Owner secret</text>
+    <text x="258" y="179">Select version</text>
+    <text x="434" y="179">Verify file</text>
+  </g>
+  <g font-size="16" text-anchor="middle" fill="#466460">
+    <text x="258" y="201">Read-only view</text>
+    <text x="434" y="201">Length + digest</text>
+  </g>
+</svg>

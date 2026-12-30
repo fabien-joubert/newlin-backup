@@ -10,12 +10,15 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 use zeroize::Zeroizing;
+/// Per-session memory budget for optional caching.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOptions {
     /// Payload and page budget. Zero disables optional caching.
     pub cache_bytes: usize,
 }
 impl Default for ReadOptions {
+    /// Set a lazy 64 MiB cache budget per session. O(1) setup without allocating the payload
+    /// budget.
     fn default() -> Self {
         Self {
             cache_bytes: 64 << 20,
@@ -115,6 +118,7 @@ enum Scope {
     Owner(Box<Tree>),
     Grant(BTreeMap<Id, Arc<Plain>>),
 }
+/// A read-only view of one owner index or one delivery, with a private cache.
 pub struct ReadSession<'a, S> {
     store: &'a S,
     repo: Id,
@@ -122,6 +126,8 @@ pub struct ReadSession<'a, S> {
     cache: Cache,
 }
 impl<S: ReadStore> Repository<S> {
+    /// Pin the version index and create an isolated, lazy cache. O(index directory size) setup
+    /// and space, plus cached pages and payloads as used.
     pub fn read_session(&self, options: ReadOptions) -> Result<ReadSession<'_, S>> {
         let mut tree = Tree::new(self, VERSIONS)?;
         let pages = (options.cache_bytes / (4 * 65536)).min(128);
@@ -135,6 +141,8 @@ impl<S: ReadStore> Repository<S> {
     }
 }
 impl<S: ReadStore> Reader<S> {
+    /// Authenticate one delivery and reject duplicate versions. O(g log(g+1)) ordered insertion
+    /// and O(g) space for g capabilities plus the configured cache.
     pub fn read_session(&self, ordinal: u64, options: ReadOptions) -> Result<ReadSession<'_, S>> {
         let grant = self
             .envelope(ordinal)?
@@ -163,12 +171,16 @@ impl<S: ReadStore> ReadSession<'_, S> {
             Scope::Grant(map) => map.get(&version).cloned(),
         })
     }
+    /// Check authority before loading a manifest. One owner index lookup or O(log(g+1)) search
+    /// among g grant entries, one manifest plus cache space.
     pub fn open_file(&self, version: Id) -> Result<VirtualFile<'_, S>> {
         let cap = self
             .capability(version)?
             .ok_or_else(|| invalid("version unavailable"))?;
         VirtualFile::open(self.store, self.repo, version, cap, Some(&self.cache))
     }
+    /// Visit authorized IDs after the cursor. Merge owner runs in O(rows + runs × emitted IDs)
+    /// with one cursor per run, or filter g ordered grant IDs in O(g) time.
     pub fn versions(
         &self,
         after: Option<Id>,

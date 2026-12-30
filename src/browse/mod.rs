@@ -1,0 +1,228 @@
+//! Optional navigation over immutable V3 snapshots. Only the publisher can
+//! certify a complete ordered projection. Restore still uses the V3 authorities.
+use crate::{
+    index::{CATALOG, Tree},
+    record::{array, decode, encode},
+    *,
+};
+use std::path::Path;
+mod pages;
+mod sort;
+mod view;
+pub use view::{BrowsePage, BrowsePosition, BrowseReport, PathLookup, SnapshotView};
+
+/// Resource and verification choices for one view or index build.
+#[derive(Clone, Copy, Debug)]
+pub struct BrowseOptions {
+    /// Budget for buffered sort records. At least 16 KiB. I/O buffers, pages
+    /// and the independent V3 session cache have separate fixed limits.
+    pub sort_bytes: usize,
+    /// Allow encrypted temporary runs outside the repository. Disable to rescan.
+    pub temporary: bool,
+    /// Check V3 membership and the manifest of every listed entry.
+    pub verify_manifests: bool,
+    /// V3 lookup and payload cache used during a scan.
+    pub read: ReadOptions,
+}
+impl Default for BrowseOptions {
+    /// Select a 16 MiB sort batch and authenticated index reads in O(1).
+    /// Temporary files are permitted. Manifest checks on restore are unconditional.
+    fn default() -> Self {
+        Self {
+            sort_bytes: 16 << 20,
+            temporary: true,
+            verify_manifests: false,
+            read: ReadOptions::default(),
+        }
+    }
+}
+impl BrowseOptions {
+    fn check(self) -> Result<()> {
+        if self.sort_bytes < 16384 {
+            return Err(invalid("navigation sort budget below 16 KiB"));
+        }
+        Ok(())
+    }
+}
+/// Work counters for one completed sort, excluding storage caches and fixed buffers.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SortStats {
+    /// Largest accounted batch after admission.
+    pub peak_batch_bytes: usize,
+    /// Cumulative encrypted scratch bytes written, including intermediate merges.
+    pub spill_bytes: u64,
+    /// Number of source scans. Zero for an index built directly from the writer.
+    pub scans: u64,
+}
+/// Outcome of an optional navigation index attempt, separate from data and parity.
+#[derive(Debug, Clone, Copy)]
+pub struct IndexAttempt {
+    pub snapshot: SnapshotId,
+    pub result: std::result::Result<SortStats, io::ErrorKind>,
+}
+
+struct Row {
+    rank: u64,
+    entry: SnapshotEntry,
+}
+fn key(parent: &str, child: &str) -> Vec<u8> {
+    [parent.as_bytes(), b"\0", child.as_bytes()].concat()
+}
+fn tree_key(path: &str) -> Vec<u8> {
+    let (parent, child) = path.rsplit_once('/').unwrap_or(("", path));
+    key(parent, child)
+}
+fn entry_key(e: &SnapshotEntry) -> Vec<u8> {
+    if e.kind == EntryKind::Stream {
+        key("", &e.name)
+    } else {
+        tree_key(&e.name)
+    }
+}
+fn encode_entry(rank: u64, e: &SnapshotEntry) -> Result<Vec<u8>> {
+    Ok(encode(
+        1001,
+        &[
+            &rank.to_be_bytes(),
+            &e.version,
+            &e.size.to_be_bytes(),
+            &catalog::descriptor(e.kind, &e.name, e.modified)?,
+        ],
+    ))
+}
+fn decode_entry(id: SnapshotId, raw: &[u8]) -> Result<Row> {
+    let [rank, version, size, descriptor] = decode(raw, 1001)?;
+    let entry = SnapshotEntry::decode(
+        &encode(40, &[&id.0, descriptor]),
+        array(version)?,
+        u64::from_be_bytes(array(size)?),
+    )?
+    .ok_or_else(|| invalid("missing navigation entry"))?;
+    Ok(Row {
+        rank: u64::from_be_bytes(array(rank)?),
+        entry,
+    })
+}
+fn membership(info: SnapshotInfo, e: &SnapshotEntry) -> Result<()> {
+    if e.snapshot != info.id
+        || (e.kind == EntryKind::Stream) != (info.kind == SnapshotKind::Streams)
+    {
+        return Err(invalid("wrong navigation membership"));
+    }
+    Ok(())
+}
+fn scan_owner<S: ReadStore>(
+    repo: &Repository<S>,
+    info: SnapshotInfo,
+    options: BrowseOptions,
+    add: &mut dyn FnMut(u64, &SnapshotEntry) -> Result<()>,
+) -> Result<()> {
+    let seq = info.id.sequence();
+    let session = repo.read_session(options.read)?;
+    let mut rank = 0u64;
+    Tree::new(repo, CATALOG)?.scan(&repo.store, Some(catalog::row(seq, 0)), |k, v| {
+        if k[..8] != seq.to_be_bytes() {
+            return Ok(false);
+        }
+        rank = rank
+            .checked_add(1)
+            .ok_or_else(|| invalid("catalog rank overflow"))?;
+        if rank > info.entries || k != catalog::row(seq, rank) {
+            return Err(invalid("catalog rank gap"));
+        }
+        let file = session.open_file(array(v)?)?;
+        let e = file
+            .metadata()
+            .entry
+            .as_ref()
+            .ok_or_else(|| invalid("missing membership"))?;
+        membership(info, e)?;
+        add(rank, e)?;
+        Ok(true)
+    })?;
+    if rank != info.entries {
+        return Err(invalid("incomplete catalog"));
+    }
+    Ok(())
+}
+fn origin<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> Result<Snapshot> {
+    if repo.head.sequence == id.sequence() {
+        return Ok(repo.head);
+    }
+    repo.publication_at(id.sequence())?
+        .map(|(head, _)| head)
+        .ok_or_else(|| invalid("missing publication"))
+}
+
+pub(crate) struct Capture(Result<sort::Sorter>);
+impl Capture {
+    pub(crate) fn new<S: WriteStore>(writer: &RepositoryWriter<S>) -> Self {
+        Self(Ok(sort::Sorter::new(
+            writer.navigation,
+            writer.store.local_root(),
+        )))
+    }
+    pub(crate) fn add(&mut self, rank: u64, e: SnapshotEntry) {
+        if let Ok(sorter) = &mut self.0
+            && let Err(error) = sorter.add(rank, &e)
+        {
+            // Never abort the authoritative commit because scratch is unavailable.
+            self.0 = Err(error);
+        }
+    }
+}
+impl<S: WriteStore> RepositoryWriter<S> {
+    /// Set the sort budget and temporary-file policy for future backups. O(1).
+    /// A rejected budget leaves the previous setting in force.
+    pub fn set_index_options(&mut self, options: BrowseOptions) -> Result<()> {
+        options.check()?;
+        self.navigation = options;
+        Ok(())
+    }
+    /// Return the most recent attempt in O(1). A new backup clears this state.
+    /// An error here does not invalidate a committed backup.
+    pub fn last_index_attempt(&self) -> Option<IndexAttempt> {
+        self.index_attempt
+    }
+    pub(crate) fn after_backup(&mut self, info: SnapshotInfo, capture: Option<Capture>) {
+        let result = (|| {
+            let publication = self.read_recovering(|repo| origin(repo, info.id))?;
+            let mut options = self.navigation;
+            let source = match capture.map(|c| c.0).transpose() {
+                Ok(sorter) => sorter,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(e),
+                Err(_) => {
+                    // Reread only committed V3 data if scratch space ran out.
+                    options.temporary = false;
+                    None
+                }
+            };
+            pages::build(self, info, publication, options, source)
+        })();
+        self.index_attempt = Some(IndexAttempt {
+            snapshot: info.id,
+            result: result.map_err(|e: io::Error| e.kind()),
+        });
+    }
+    /// Build or repair an optional signed index without a new V3 publication.
+    /// Validate existing pages first. A rebuild sorts n manifests in O(n log(n+1))
+    /// comparisons with bounded batches. Without scratch, expect repeated scans.
+    pub fn build_path_index(
+        &mut self,
+        id: SnapshotId,
+        options: BrowseOptions,
+    ) -> Result<SortStats> {
+        let result = (|| {
+            options.check()?;
+            self.ready()?;
+            let (info, publication) =
+                self.read_recovering(|repo| Ok((repo.snapshot_info_raw(id)?, origin(repo, id)?)))?;
+            pages::build(self, info, publication, options, None)
+        })();
+        self.index_attempt = Some(IndexAttempt {
+            snapshot: id,
+            result: result.as_ref().copied().map_err(|e| e.kind()),
+        });
+        result
+    }
+}

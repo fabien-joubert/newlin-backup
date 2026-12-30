@@ -32,6 +32,8 @@ enum Prepared {
 impl<S: WriteStore> Batch<'_, S> {
     /// Set a bound on worker count and queued *input bytes* per stripe. This
     /// excludes compressor workspaces, output, indices and the pack buffer.
+    /// Cap slots at 32 and require a full block per slot. O(old slots + new slots) setup,
+    /// O(slots) codec workspaces.
     pub fn set_parallelism(&mut self, workers: usize, queue_bytes: usize) -> Result<usize> {
         let slots = Parallelism {
             workers,
@@ -107,6 +109,7 @@ pub struct Parallelism {
     pub queue_bytes: usize,
 }
 impl Default for Parallelism {
+    /// Choose four workers and a 16 MiB input budget. O(1) setup, no workers started.
     fn default() -> Self {
         Self {
             workers: 4,
@@ -123,6 +126,7 @@ impl Parallelism {
         Ok(slots)
     }
 }
+/// One independently checked stream and its retry identity for parallel ingestion.
 pub struct ParallelInput<'a> {
     pub operation: OperationId,
     pub input: &'a mut (dyn Read + Send),
@@ -133,6 +137,8 @@ pub struct ParallelInput<'a> {
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Prepare independent streams concurrently. Publish one at a time in input
     /// order. A failure leaves prior commits intact. Retry with the same IDs.
+    /// Use bounded worker queues for O(bytes) chunking plus index work. Memory scales with worker
+    /// slots, block size and O(inputs) result IDs.
     pub fn add_parallel(
         &mut self,
         inputs: &mut [ParallelInput<'_>],

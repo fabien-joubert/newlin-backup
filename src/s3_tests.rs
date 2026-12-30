@@ -11,11 +11,29 @@ use std::{
 };
 
 const OBJECT: &str = "c0000000000000001";
+#[derive(Debug, Default)]
+struct Traffic {
+    lists: usize,
+    writes: usize,
+    full: BTreeMap<char, usize>,
+    ranges: BTreeMap<char, usize>,
+    bytes: usize,
+}
+impl Traffic {
+    fn ranges(&self, kind: char) -> usize {
+        self.ranges.get(&kind).copied().unwrap_or_default()
+    }
+    fn check_reads(&self) {
+        assert_eq!((self.lists, self.writes), (0, 0));
+        assert!(!self.full.contains_key(&'j') && !self.full.contains_key(&'p'));
+    }
+}
 struct Server(
     String,
     Option<thread::JoinHandle<()>>,
     Arc<AtomicUsize>,
     Arc<AtomicUsize>,
+    Arc<std::sync::Mutex<Traffic>>,
 );
 const TRUNCATED: usize = 1;
 const LOOP: usize = 2;
@@ -31,6 +49,7 @@ const OMIT_SIZES: usize = 11;
 const OVERLAP: usize = 12;
 const PARITY_FULL: usize = 13;
 const STORED_WITH_ERROR: usize = 14;
+const LOST_MIDDLE: usize = 15;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -39,6 +58,8 @@ impl Server {
         let puts = count.clone();
         let fault = Arc::new(AtomicUsize::new(0));
         let injected = fault.clone();
+        let traffic = Arc::new(std::sync::Mutex::new(Traffic::default()));
+        let http = traffic.clone();
         let task = thread::spawn(move || {
             let mut objects = BTreeMap::<String, Vec<u8>>::new();
             for stream in listener.incoming() {
@@ -88,7 +109,10 @@ impl Server {
                         .map(|k: &String| k.strip_prefix("/bucket/").unwrap())
                         .filter(|s| !commits || s.starts_with("lab/data/c"))
                         .filter(|s| !protections || s.starts_with("lab/data/q"))
-                        .filter(|s| scenario != HIDE_SECOND || !s.ends_with("c0000000000000002"))
+                        .filter(|s| {
+                            !matches!(scenario, HIDE_SECOND | LOST_MIDDLE)
+                                || !s.ends_with("c0000000000000002")
+                        })
                         .filter(|s| scenario != LOST_TIP || !s.ends_with("c0000000000000003"))
                         .collect();
                     let start = if scenario == OVERLAP {
@@ -171,6 +195,7 @@ impl Server {
                             } else if (scenario == LOST_PACK
                                 && path.starts_with("/bucket/lab/data/p"))
                                 || (scenario == LOST_TIP && path.ends_with("c0000000000000003"))
+                                || (scenario == LOST_MIDDLE && path.ends_with("c0000000000000002"))
                             {
                                 status = 404;
                             } else if scenario == UNCONFIRMED
@@ -205,13 +230,36 @@ impl Server {
                         _ => panic!("only read and create are permitted"),
                     }
                 }
+                {
+                    let mut trace = http.lock().unwrap();
+                    let kind = path
+                        .rsplit('/')
+                        .next()
+                        .and_then(|p| p.chars().next())
+                        .unwrap_or('?');
+                    if url.contains("list-type=2") {
+                        trace.lists += 1;
+                    } else if method == "PUT" {
+                        trace.writes += 1;
+                    } else if h.contains_key("range") {
+                        *trace.ranges.entry(kind).or_default() += 1;
+                    } else {
+                        *trace.full.entry(kind).or_default() += 1;
+                    }
+                    if method != "HEAD" {
+                        trace.bytes += data.len();
+                    }
+                }
                 write!(stream,"HTTP/1.1 {status} mock\r\nConnection: close\r\n{extra}Content-Length: {}\r\n\r\n",data.len()).unwrap();
                 if method != "HEAD" {
                     stream.write_all(&data).unwrap()
                 }
             }
         });
-        Ok(Self(addr, Some(task), count, fault))
+        Ok(Self(addr, Some(task), count, fault, traffic))
+    }
+    fn traffic(&self) -> Traffic {
+        std::mem::take(&mut *self.4.lock().unwrap())
     }
     fn config(&self) -> Config {
         Config {
@@ -238,6 +286,46 @@ impl Drop for Server {
     }
 }
 #[test]
+fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
+    let server = Server::new(true)?;
+    let mut remote = Repository::init(server.store()?, crate::Credentials::Key(&[18; 32]))?;
+    let old = remote.backup_streams(&mut [Stream::new("one", &mut &b"abcd"[..])])?;
+    let id = remote.entries(old.id)?[0].version;
+    let key = ReaderKey::generate(remote.snapshot().repository)?;
+    let grant = remote.grant(&key.recipient()?, &[id])?;
+    let reader = Reader::open(server.store()?, key)?;
+    let path = std::env::temp_dir().join(format!("diff-{}", utils::bin2hex(&crypto::random_id())));
+    std::fs::create_dir(&path)?;
+    let mut local = Repository::init(Disk::new(&path)?, crate::Credentials::Key(&[19; 32]))?;
+    let new = local.backup_streams(&mut [Stream::new("one", &mut &b"axbcd"[..])])?;
+    let before = server.2.load(Ordering::SeqCst);
+    let a = DiffView::Repository(&remote);
+    let b = DiffView::Repository(&local);
+    let hist = diff_repositories(&a, &b, DiffMode::Fast, |_| Ok(()))?;
+    assert_eq!(hist.changes, 2);
+    let diff = diff_snapshots((&a, old.id), (&b, new.id), DiffMode::Verify, |e| {
+        assert_eq!(e.kind, ChangeKind::Modified);
+        Ok(())
+    })?;
+    assert_eq!(diff.changes, 1);
+    assert!(diff.complete());
+    let restricted = DiffView::Granted(&reader, &[grant]);
+    let file = diff_files(
+        restricted.version(id),
+        b.named(new.id, "one")?,
+        DiffBytes::Include,
+        |edit| {
+            assert_eq!(edit.bytes.unwrap().1, b"x");
+            Ok(())
+        },
+    )?;
+    assert_eq!(file.changes, 1);
+    assert!(file.left.restricted);
+    assert_eq!(server.2.load(Ordering::SeqCst), before);
+    drop(local);
+    std::fs::remove_dir_all(path)
+}
+#[test]
 fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
     let server = Server::new(true)?;
     let key = crate::Credentials::Key(&[65; 32]);
@@ -255,7 +343,8 @@ fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
             .restore_stream_with_report(info.id, "two", &mut out, None)
             .unwrap();
         assert_eq!(out, b"new");
-        assert_eq!(report.healthy(), scenario == HIDE_SECOND);
+        assert_eq!(report.scope_clean(), scenario == HIDE_SECOND);
+        assert!(!report.healthy());
         assert_eq!(server.2.load(Ordering::SeqCst), before);
     }
     Ok(())
@@ -624,6 +713,41 @@ fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
 }
 
 #[test]
+fn salvage_s3_scans_beyond_a_missing_publication_without_writes() -> Result<()> {
+    let server = Server::new(true)?;
+    let key = crate::Credentials::Key(&[43; 32]);
+    let mut repo = Repository::init(server.store()?, key)?;
+    repo.backup_streams(&mut [Stream::new("one", &mut &b"first"[..])])?;
+    let b = repo.backup_streams(&mut [Stream::new("two", &mut &b"second"[..])])?;
+    let version = repo.entries(b.id)?[0].version;
+    let before = server.2.load(Ordering::SeqCst);
+    server.3.store(LOST_MIDDLE, Ordering::SeqCst);
+    assert!(Repository::open_read_only(server.store()?, key).is_err());
+    let inv = Salvage::open(server.store()?, key)?;
+    assert!(
+        inv.entries()
+            .any(|e| e.version == version && e.manifest.is_some())
+    );
+    assert!(inv.issues().contains(&SalvageIssue::Disconnected(3)));
+    // The second page overlaps the first. Keep only the earlier independent
+    // hints and report the incomplete listing instead of trusting its suffix.
+    server.3.store(OVERLAP, Ordering::SeqCst);
+    let partial = Salvage::open(server.store()?, key)?;
+    assert!(
+        partial
+            .issues()
+            .contains(&SalvageIssue::Listing(io::ErrorKind::InvalidData))
+    );
+    assert_eq!(partial.entries().len(), 1);
+    assert_ne!(partial.entries().next().unwrap().version, version);
+    server.3.store(DENIED, Ordering::SeqCst);
+    let denied = Salvage::open(server.store()?, key).err().unwrap();
+    assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(server.2.load(Ordering::SeqCst), before);
+    Ok(())
+}
+
+#[test]
 fn interrupted_s3_copy_requires_matching_permit() -> Result<()> {
     let source = Server::new(true)?;
     let target = Server::new(true)?;
@@ -768,5 +892,106 @@ fn parity_request_costs() -> Result<()> {
     server.3.store(LOST_PACK, Ordering::SeqCst);
     repo.restore_stream(id, "x", io::sink())?;
     report("reconstructed restore");
+    Ok(())
+}
+
+#[test]
+fn navigation_request_bounds() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[47; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    let dir = std::env::temp_dir().join(format!(
+        "steady-http-{}",
+        utils::bin2hex(&OperationId::generate()?.0)
+    ));
+    std::fs::create_dir(&dir)?;
+    std::fs::create_dir(dir.join("photos"))?;
+    for i in 0..30 {
+        std::fs::write(dir.join(format!("photos/{i:02}")), [i, 255, 1])?;
+    }
+    for extra in [0, 900] {
+        for i in 0..extra {
+            std::fs::write(dir.join(format!("unrelated-{i:04}")), [])?;
+        }
+        let info = repo.backup_tree(&dir)?;
+        let writes = server.traffic();
+        assert!(writes.writes > 0);
+        let fresh = Repository::open_read_only(server.store()?, creds)?;
+        let opening = server.traffic();
+        assert_eq!(fresh.entries(info.id)?.len() as u64, info.entries);
+        let legacy = server.traffic();
+        legacy.check_reads();
+        assert_eq!(legacy.ranges('p') as u64, info.entries);
+        let view = fresh.browse(info.id, Default::default())?;
+        let selection = server.traffic();
+        assert!(view.indexed());
+        assert_eq!(view.read_dir("photos", None, 31)?.entries.len(), 30);
+        let listing = server.traffic();
+        listing.check_reads();
+        assert_eq!(listing.ranges('p'), 0);
+        assert!(listing.ranges('j') <= 6 && listing.bytes <= 6 * (65536 + 40));
+        assert!(matches!(view.lookup("photos/missing")?, PathLookup::Absent));
+        let missing = server.traffic();
+        missing.check_reads();
+        assert_eq!(missing.ranges('p'), 0);
+        let mut bytes = Vec::new();
+        fresh
+            .browse(info.id, Default::default())?
+            .restore_path("photos/29", &mut bytes)?;
+        assert_eq!(bytes, [29, 255, 1]);
+        let restore = server.traffic();
+        restore.check_reads();
+        assert_eq!(restore.ranges('p'), 2);
+        assert!(restore.ranges('j') <= 3);
+        let checked = fresh.browse(
+            info.id,
+            BrowseOptions {
+                verify_manifests: true,
+                ..Default::default()
+            },
+        )?;
+        let page = checked.read_dir("photos", None, 31)?;
+        assert!(page.report.complete && page.report.manifests_checked);
+        let verified = server.traffic();
+        verified.check_reads();
+        assert_eq!(verified.ranges('p'), 30);
+        println!(
+            "{} entries, open {opening:?}, inventory {legacy:?}, select {selection:?}, listing {listing:?}, restore {restore:?}, verified {verified:?}",
+            info.entries
+        );
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "scripts/check-v3.sh supplies the unmodified V3 binary"]
+fn frozen_s3_interop() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[48; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    for _ in 0..2 {
+        let info = repo.backup_streams(&mut [Stream::new("indexed", &mut &b"current"[..])])?;
+        assert!(repo.browse(info.id, Default::default())?.indexed());
+        drop(repo);
+        let port = server.0.parse::<std::net::SocketAddr>().unwrap().port();
+        let status = std::process::Command::new(
+            std::env::var_os("STEADY_FROZEN_S3").expect("missing compatibility binary"),
+        )
+        .args(["--exact", "s3::tests::frozen_read_append"])
+        .env("STEADY_NAVIGATION_PORT", port.to_string())
+        .status()?;
+        assert!(status.success());
+        repo = Repository::open(server.store()?, creds)?;
+        let legacy = repo.latest()?.unwrap().id;
+        assert!(repo.browse(info.id, Default::default())?.indexed());
+        let view = repo.browse(legacy, Default::default())?;
+        assert!(!view.indexed());
+        let mut bytes = Vec::new();
+        view.restore_named("legacy", &mut bytes)?;
+        assert_eq!(bytes, b"older");
+        repo.build_path_index(legacy, Default::default())?;
+        assert!(repo.browse(legacy, Default::default())?.indexed());
+    }
     Ok(())
 }

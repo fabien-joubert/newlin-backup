@@ -1,0 +1,13 @@
+{
+    "fastcdc": "Split files at content-defined boundaries so edits can reuse unchanged blocks.",
+    "libc": "Publish files without replacing existing names on Linux and macOS.",
+    "libsodium-rs": "Provide random bytes, key derivation, encryption, hashing, signatures and key encapsulation.",
+    "minicbor": "Encode and check the small, deterministic CBOR records used by V3.",
+    "rusty-s3": "Sign S3 requests and parse XML listings.",
+    "tape-reed-solomon": "Compute parity and reconstruct missing units using Reed–Solomon coding.",
+    "ureq": "Send synchronous HTTPS requests using the system trust store.",
+    "windows-sys": "Call Windows file APIs for exclusive, write-through publication.",
+    "zeroize": "Clear selected secrets and plaintext buffers when dropped.",
+    "zstd": "Compare the Rust codec with the reference C implementation in tests.",
+    "zstd-native": "Compress new blocks and decode Zstandard frames with bounded output."
+}

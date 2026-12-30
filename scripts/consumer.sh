@@ -21,3 +21,4 @@ TOML
 cargo run --quiet --release -- write fixture
 cargo run --quiet --release -- read fixture
 cargo run --quiet --release -- reader fixture
+cargo run --quiet --release -- compare fixture
