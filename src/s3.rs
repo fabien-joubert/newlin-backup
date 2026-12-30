@@ -287,21 +287,35 @@ impl S3 {
     pub fn list_pages(
         &self,
         max_pages: usize,
-        visit: impl FnMut(&[String]) -> Result<()>,
+        mut visit: impl FnMut(&[String]) -> Result<()>,
     ) -> Result<()> {
-        self.pages("", max_pages, visit)
+        self.pages("", max_pages, |page| visit(&page.names))
     }
     fn pages(
         &self,
         suffix: &str,
         max_pages: usize,
-        mut visit: impl FnMut(&[String]) -> Result<()>,
+        mut visit: impl FnMut(&Page) -> Result<()>,
     ) -> Result<()> {
         let mut token = None;
+        let mut previous = None;
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..max_pages {
             let page = self.list_prefix(suffix, token.as_deref())?;
-            visit(&page.names)?;
+            // The namespace requires ordered listings. Overlapping pages
+            // would silently count objects twice and can hide a missing key.
+            if page.names.windows(2).any(|pair| pair[0] >= pair[1])
+                || previous
+                    .as_ref()
+                    .zip(page.names.first())
+                    .is_some_and(|(a, b)| a >= b)
+            {
+                return Err(invalid("unordered S3 listing"));
+            }
+            if let Some(last) = page.names.last() {
+                previous = Some(last.clone());
+            }
+            visit(&page)?;
             let Some(t) = page.next else { return Ok(()) };
             if !seen.insert(crypto::hash(t.as_bytes(), None)?) {
                 return Err(invalid("pagination cycle"));
@@ -401,30 +415,22 @@ impl WriteStore for S3 {
 impl ReadStore for S3 {
     fn usage(&self) -> Result<StoreUsage> {
         let mut total = StoreUsage::default();
-        let mut token = None;
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..1_000_000 {
-            let page = self.list(token.as_deref())?;
+        self.pages("", 1_000_000, |page| {
             total.add(
                 page.names.len() as u64,
                 page.bytes
                     .ok_or_else(|| invalid("missing or overflowing object sizes"))?,
-            )?;
-            let Some(t) = page.next else { return Ok(total) };
-            if !seen.insert(crypto::hash(t.as_bytes(), None)?) {
-                return Err(invalid("pagination cycle"));
-            }
-            token = Some(t);
-        }
-        Err(invalid("pagination limit"))
+            )
+        })?;
+        Ok(total)
     }
     fn remote_namespace(&self) -> Option<(&str, &str)> {
         Some((self.bucket.base_url().as_str(), &self.prefix))
     }
     fn last_protection(&self) -> Result<u64> {
         let mut last = 0;
-        self.pages("q", 1_000_000, |keys| {
-            for name in keys {
+        self.pages("q", 1_000_000, |page| {
+            for name in &page.names {
                 last = last.max(parity::root_sequence(name)?);
             }
             Ok(())
@@ -433,8 +439,8 @@ impl ReadStore for S3 {
     }
     fn last_publication(&self) -> Result<u64> {
         let mut last = 0u64;
-        self.pages("c", 1_000_000, |keys| {
-            for name in keys {
+        self.pages("c", 1_000_000, |page| {
+            for name in &page.names {
                 let n = repository::sequence(name)?;
                 if n <= last || (last.checked_add(1) != Some(n) && self.last_protection()? < n - 1)
                 {

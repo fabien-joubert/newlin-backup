@@ -27,6 +27,8 @@ const DENY_INDEX: usize = 7;
 const LOST_PACK: usize = 8;
 const LOST_TIP: usize = 9;
 const RANGE_UNSATISFIED: usize = 10;
+const OMIT_SIZES: usize = 11;
+const OVERLAP: usize = 12;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -36,7 +38,7 @@ impl Server {
         let fault = Arc::new(AtomicUsize::new(0));
         let injected = fault.clone();
         let task = thread::spawn(move || {
-            let mut objects = BTreeMap::new();
+            let mut objects = BTreeMap::<String, Vec<u8>>::new();
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 stream
@@ -87,13 +89,23 @@ impl Server {
                         .filter(|s| scenario != HIDE_SECOND || !s.ends_with("c0000000000000002"))
                         .filter(|s| scenario != LOST_TIP || !s.ends_with("c0000000000000003"))
                         .collect();
+                    let start = if scenario == OVERLAP {
+                        start.saturating_sub(1)
+                    } else {
+                        start
+                    };
                     let end = (start + 2).min(keys.len());
                     let truncated = end < keys.len();
                     let mut xml = format!(
                         r#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>{truncated}</IsTruncated>"#
                     );
                     for key in &keys[start..end] {
-                        xml.push_str(&format!("<Contents><Key>{key}</Key></Contents>"));
+                        xml.push_str(&format!("<Contents><Key>{key}</Key>"));
+                        if scenario != OMIT_SIZES {
+                            let size = objects[&format!("/bucket/{key}")].len();
+                            xml.push_str(&format!("<Size>{size}</Size>"));
+                        }
+                        xml.push_str("</Contents>");
                     }
                     if truncated {
                         xml.push_str(&format!(
@@ -277,7 +289,26 @@ fn conformance() -> Result<()> {
     assert_eq!(page.next.as_deref(), Some("2"));
     assert!(!store.list(page.next.as_deref())?.names.is_empty());
     assert!(store.list_pages(1, |_| Ok(())).is_err());
+    let mut expected = StoreUsage::default();
+    store.list_pages(10, |names| {
+        for name in names {
+            expected.add(1, store.get(name)?.unwrap().len() as u64)?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(store.usage()?, expected);
+    server.3.store(OMIT_SIZES, Ordering::SeqCst);
+    assert_eq!(
+        store.usage().unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
     store.list_pages(10, |_| Ok(()))?;
+    server.3.store(OVERLAP, Ordering::SeqCst);
+    assert_eq!(
+        store.usage().unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert!(store.list_pages(10, |_| Ok(())).is_err());
     Ok(())
 }
 #[test]
@@ -492,7 +523,9 @@ fn live_s3() -> Result<()> {
         let key = crate::Credentials::Key(owner.secret());
         let mut repo = Repository::init(store()?, key)?;
         let mut stale = Repository::open(store()?, key)?;
+        let mut checkpoint = repo.snapshot();
         for i in 0..count {
+            checkpoint = repo.snapshot();
             repo.backup_streams(&mut [Stream::new("dump", &mut &i.to_be_bytes()[..])])?;
         }
         assert_eq!(
@@ -507,7 +540,20 @@ fn live_s3() -> Result<()> {
             requests.load(Ordering::Relaxed),
             start.elapsed()
         );
+        let full_reads = requests.swap(0, Ordering::Relaxed);
+        let start = std::time::Instant::now();
+        let anchored = Repository::open_since(store()?, key, checkpoint)?;
+        let fast_reads = requests.load(Ordering::Relaxed);
+        println!(
+            "open from last accepted checkpoint: {fast_reads} signed requests in {:?}",
+            start.elapsed()
+        );
+        assert_eq!(anchored.snapshot(), fresh.snapshot());
+        if count >= 100 {
+            assert!(fast_reads + 90 < full_reads);
+        }
         assert_eq!(fresh.snapshots()?.len() as u64, count);
+        assert!(fresh.usage()?.objects > count);
         fresh.verify()?;
     }
     Ok(())
