@@ -1,0 +1,184 @@
+"""Build the portable V3 manual. Only the files below enter the archive."""
+import html
+from hashlib import sha256
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import mistune
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+NAME = "steady-backup-v3"
+OUTPUT = ROOT / "dist" / NAME
+CHAPTERS = {
+    "RESTORE.md": ("Guide", "Restore a backup"),
+    "ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
+    "GUARANTEES.md": ("Guide", "Threats & guarantees"),
+    "FORMAT.md": ("Specification", "Storage format"),
+    "READER.md": ("Specification", "Implementing a reader"),
+    "ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
+    "VECTORS.md": ("Reference", "Test vectors"),
+    "COMPATIBILITY.md": ("Reference", "Compatibility"),
+}
+FIXTURES = {
+    "tests/fixtures/v3-0.6.0.txt": "89878b29b277edf5ca71ebe55602025a56c758b894dba20db6e49166ef7c7fce",
+    "tests/fixtures/rs8-v1.bin": "e44cf94f10d9f226d4bc84317195f86009fe0e7ffdce0f559b680c0d9f294965",
+}
+
+
+def page(source):
+    return "index.html" if source == "RESTORE.md" else source[:-3].lower() + ".html"
+
+
+class Chapter(mistune.HTMLRenderer):
+    def __init__(self):
+        super().__init__(escape=True)
+        self.sections = []
+
+    def heading(self, text, level, **attrs):
+        # Headings are plain text. Match GitHub's anchors, including the
+        # omission of punctuation such as the en dash in Reed–Solomon.
+        anchor = re.sub(r"[^\w -]", "", html.unescape(text).lower()).replace(" ", "-")
+        if level == 2:
+            self.sections.append((anchor, text))
+        return super().heading(text, level, id=anchor)
+
+    def link(self, text, url, title=None):
+        path, marker, fragment = url.partition("#")
+        if path in CHAPTERS:
+            path = page(path)
+        elif path in FIXTURES:
+            path = "text/" + path
+        return super().link(text, path + marker + fragment, title)
+
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key == "id":
+                if value in self.ids:
+                    raise ValueError(f"duplicate anchor {value}")
+                self.ids.add(value)
+            if key in ("href", "src"):
+                self.urls.append(value)
+
+
+def validate(files):
+    pages = {}
+    for name, data in files.items():
+        if name.endswith(".html"):
+            parsed = Links()
+            parsed.feed(data.decode())
+            parsed.close()
+            pages[name] = parsed
+    for name, parsed in pages.items():
+        for url in parsed.urls:
+            link = urlsplit(url)
+            target = link.path or name
+            if link.scheme or link.netloc or target not in files:
+                raise ValueError(f"{name}: nonlocal or missing file {url}")
+            if link.fragment and (target not in pages or link.fragment not in pages[target].ids):
+                raise ValueError(f"{name}: missing section {url}")
+
+
+def navigation(current):
+    items = []
+    section = None
+    for n, (source, (group, title)) in enumerate(CHAPTERS.items(), 1):
+        if group != section:
+            items.append(f'<p class="label">{group}</p>')
+            section = group
+        active = ' aria-current="page"' if current == source else ""
+        items.append(f'<a href="{page(source)}"{active}><span>{n:02}</span>{html.escape(title)}</a>')
+    return "".join(items)
+
+
+def render(source, markdown):
+    renderer = Chapter()
+    convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
+    body = convert(markdown)
+    body = body.replace("<table>", '<div class="table" tabindex="0"><table>').replace(
+        "</table>", "</table></div>"
+    )
+    contents = "".join(f'<a href="#{key}">{text}</a>' for key, text in renderer.sections)
+    index = list(CHAPTERS).index(source)
+    group, title = CHAPTERS[source]
+    next_page = list(CHAPTERS)[(index + 1) % len(CHAPTERS)]
+    next_title = html.escape(CHAPTERS[next_page][1])
+    nav = navigation(source)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'">
+<title>{html.escape(title)} · Steady Backup</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="layout">
+<header>
+<a class="brand" href="index.html">
+<svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true">
+<path fill="currentColor" d="M1 22l18 9 18-9v6l-18 9-18-9zm0-9 18 9 18-9v6l-18 9-18-9z"/>
+<path fill="#d55b2a" d="M1 10l18-9 18 9-18 9z"/>
+</svg>Steady Backup</a>
+<nav class="chapters" aria-label="Chapters">{nav}</nav>
+<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}</nav></details>
+<div class="edition"><b>Offline manual</b><br>Format 3 / v0.6.0 · ca5246c</div>
+</header>
+<main id="main">
+<div class="overline"><span>{index + 1:02} / {len(CHAPTERS):02}</span> {group}</div>
+<article>{body}</article>
+<footer><a href="#main">Back to top ↑</a><a href="{page(next_page)}">{next_title} →</a></footer>
+</main>
+<aside>
+<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>
+<div class="resources">
+<a href="text/{source}">Markdown source ↗</a>
+<a href="text/LICENSE.txt">MPL-2.0 ↗</a>
+</div>
+</aside>
+</div>
+</body>
+</html>
+""".encode()
+
+
+def build():
+    files = {"style.css": (HERE / "style.css").read_bytes(),
+             "text/LICENSE.txt": (ROOT / "LICENSE").read_bytes()}
+    for name, digest in FIXTURES.items():
+        data = (ROOT / name).read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"{name}: reference bytes have changed")
+        files["text/" + name] = data
+    for source in CHAPTERS:
+        # Keep historical qualification logs and repository-only links in Git.
+        markdown = (ROOT / source).read_text(encoding="utf-8")
+        chapter = markdown.partition("<!-- end of offline chapter -->")[0].rstrip() + "\n"
+        files["text/" + source] = chapter.encode()
+        files[page(source)] = render(source, chapter)
+    validate(files)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    # Write only the manifest, even if a previous local build left other files.
+    with ZipFile(OUTPUT.with_suffix(".zip"), "w") as archive:
+        for name, data in sorted(files.items()):
+            target = OUTPUT / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+    print(f"Checked {len(CHAPTERS)} chapters. Open {OUTPUT / 'index.html'}")
+
+
+if __name__ == "__main__":
+    build()

@@ -4,7 +4,7 @@ Steady Backup can reconstruct missing, truncated or corrupt objects in a format 
 
 Check the actual deployment. A [ZFS scrub](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) can repair damaged blocks with healthy redundancy. [Btrfs scrub](https://btrfs.readthedocs.io/en/latest/Scrub.html) also needs a valid replica to repair a damaged block. In particular, Btrfs files with `NOCOW` can lack data checksums. A single device may detect errors it cannot repair.
 
-**Keep another independent copy and your credentials.** All parity and recovery records live in the protected repository. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
+**Keep another independent copy and your credentials.** The repository holds the parity objects, redundant bootstrap copies and protection catalog. A resumable transfer also uses a separate private recovery record and a marker at the destination. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
 
 ## Turn it on
 

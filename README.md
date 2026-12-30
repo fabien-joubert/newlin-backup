@@ -6,6 +6,22 @@ A Rust library for encrypted, self-contained backups. Use a private local direct
 
 **Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [current test record](QUALIFICATION-0.6.md).
 
+## Offline V3 manual
+
+Start with [Restore a backup](RESTORE.md). See [architecture and bitwise restoration](ARCHITECTURE.md), [format 3](FORMAT.md), [implementing a reader](READER.md), [reference vectors](VECTORS.md), [algorithms and complexity](ALGORITHMS.md), [threat scenarios](GUARANTEES.md#threat-scenarios) and the [compatibility policy](COMPATIBILITY.md).
+
+The manual uses the same Markdown as this repository. Download the `steady-backup-v3` artifact from a successful CI run, extract it and open `index.html`. The archive includes the text chapters, license and public test objects. No server, scripts or network connection are needed to read it. Never use the example credentials for real data.
+
+To build it locally, use Python 3.10 or later. Only the build requires the pinned Markdown renderer. From the repository root run the following commands (on Windows use `Scripts/python.exe` inside the virtual environment).
+
+```sh
+python3 -m venv target/manual-env
+target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/requirements.txt
+target/manual-env/bin/python scripts/manual/build.py
+```
+
+Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. The builder validates local links and section anchors. The [compatibility checks](COMPATIBILITY.md#how-to-check-a-change) exercise both directions against v0.6.0.
+
 ## Installation
 
 Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard reference is a test dependency. To try the current checkout from a sibling project, use a path dependency.

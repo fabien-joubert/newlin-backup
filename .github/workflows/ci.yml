@@ -23,6 +23,35 @@ defaults:
     shell: bash
 
 jobs:
+  manual:
+    name: Verify the V3 manual and compatibility with 0.6.0
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # check-v3.sh extracts the pinned 0.6.0 commit
+      - name: Build and check the offline manual
+        run: |
+          python3 -m venv "$RUNNER_TEMP/manual-env"
+          "$RUNNER_TEMP/manual-env/bin/python" -m pip install --require-hashes -r scripts/manual/requirements.txt
+          "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: steady-backup-v3
+          path: dist/steady-backup-v3/
+          if-no-files-found: error
+      - name: Check both reader and writer directions
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          sh scripts/check-v3.sh
+      - name: Compile the offline restore example
+        run: |
+          cargo build --release --locked --lib
+          rustdoc --edition 2024 --test RESTORE.md -L dependency=target/release/deps \
+            --extern steady_backup=target/release/libsteady_backup.rlib
+
   dependencies:
     name: Check minimum Rust and locked dependencies
     runs-on: ubuntu-24.04
@@ -95,8 +124,10 @@ jobs:
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
+              RESTORE.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
+              scripts/check-v3.sh scripts/manual/{build.py,requirements.txt,style.css} \
               QUALIFICATION-v3.md QUALIFICATION-0.6.md scripts/release-notes.sh scripts/check-minio.sh \
-              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,rs8-v1.bin,README.md}; do
+              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,v3-0.6.0.txt,rs8-v1.bin,README.md}; do
             grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "steady-backup-$version.crate" > SHA256SUMS

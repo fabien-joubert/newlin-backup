@@ -3,5 +3,6 @@
 *.toml text eol=lf
 *.yml text eol=lf
 *.bin binary
+tests/fixtures/*.txt text eol=lf
 Cargo.lock text eol=lf
 LICENSE text eol=lf

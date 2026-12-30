@@ -1,0 +1,173 @@
+//! Public, disposable examples shared with the offline reader specification.
+#[allow(dead_code)]
+mod common;
+use common::Memory;
+use libsodium_rs::crypto_aead::xchacha20poly1305 as aead;
+use libsodium_rs::utils::{bin2hex, hex2bin};
+use std::io::{self, Result};
+use steady_backup::*;
+
+const PASSWORD: Credentials<'_> = Credentials::Password(b"v3-example-only");
+const SAMPLE: &[u8] = b"Steady\0\xff\n";
+
+fn fixture() -> Result<Memory> {
+    let store = Memory::default();
+    for line in include_str!("fixtures/v3-0.6.0.txt").lines() {
+        if !line.starts_with('#') {
+            let (name, hex) = line.split_once(' ').unwrap();
+            store.create(name, &hex2bin(hex).unwrap())?;
+        }
+    }
+    assert_eq!(store.0.lock().unwrap().len(), 41);
+    Ok(store)
+}
+
+// Use the literal bytes in the published document. Never regenerate expected
+// values with the encoder under test.
+fn example(label: &str) -> Vec<u8> {
+    let prefix = format!("{label} = ");
+    let mut rows = include_str!("../VECTORS.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix(&prefix));
+    let bytes = hex2bin(rows.next().unwrap()).unwrap();
+    assert!(rows.next().is_none());
+    bytes
+}
+
+#[test]
+fn journal_position_encoding_and_rejection() -> Result<()> {
+    let bytes = example("position");
+    let pos = Snapshot::from_bytes(&bytes)?;
+    assert_eq!(pos.sequence, 4);
+    assert_eq!(pos.repository.as_slice(), example("repository"));
+    assert_eq!(pos.to_bytes(), bytes);
+    for end in 0..bytes.len() {
+        assert!(Snapshot::from_bytes(&bytes[..end]).is_err());
+    }
+    for label in ["wrong_format", "indefinite", "trailing", "wide_kind"] {
+        assert!(Snapshot::from_bytes(&example(label)).is_err(), "{label}");
+    }
+    Ok(())
+}
+
+#[test]
+fn open_documented_segments_with_their_literal_aad() -> Result<()> {
+    let store = fixture()?;
+    let id = example("pack");
+    let pack = store.get(&format!("p{}", bin2hex(&id)))?.unwrap();
+    assert_eq!(pack.len(), 1075);
+    let open = |cap: &[u8], kind: u8, range: std::ops::Range<usize>| {
+        let segment = &pack[range.clone()];
+        assert_eq!(&cap[..32], &Digest::of(segment).unwrap().0);
+        assert_eq!(&cap[32..64], id);
+        assert_eq!(&cap[64..72], &(range.start as u64).to_be_bytes());
+        assert_eq!(&cap[72..80], &(segment.len() as u64).to_be_bytes());
+        let key = aead::Key::from_bytes(&cap[80..]).unwrap();
+        let nonce = aead::Nonce::from_bytes(segment[..24].try_into().unwrap());
+        let mut aad = vec![0x83, 3, kind, 0x58, 0x20];
+        aad.extend(example("repository"));
+        aead::decrypt(&segment[24..], Some(&aad), &nonce, &key).unwrap()
+    };
+    let manifest = open(&example("log_capability"), 8, 64..329);
+    assert_eq!(manifest, example("log_manifest"));
+    let row = &manifest[manifest.len() - 120..];
+    assert_eq!(&row[..8], &9_u64.to_be_bytes());
+    assert_eq!(open(&row[8..], 7, 0..64), example("raw_block"));
+    Ok(())
+}
+
+#[test]
+fn uneven_reed_solomon_units() {
+    let a = example("unit_a");
+    let mut b = example("unit_b");
+    b.resize(a.len(), 0);
+    let rs = tape_reed_solomon::ReedSolomon::new(2, 1).unwrap();
+    let mut checks = vec![vec![0; a.len()]];
+    rs.encode_sep(&[&a, &b], &mut checks).unwrap();
+    assert_eq!(checks[0], example("check"));
+    let mut damaged = vec![None, Some(b), checks.pop()];
+    rs.reconstruct_data(&mut damaged).unwrap();
+    assert_eq!(damaged[0], Some(a));
+}
+
+#[test]
+fn read_reference_and_check_scope() -> Result<()> {
+    let store = fixture()?;
+    let repo = Repository::open_read_only(store.clone(), PASSWORD)?;
+    assert_eq!(repo.snapshot().to_bytes(), example("position"));
+    let owner = Owner::from_secret(example("owner").as_slice().try_into().unwrap())?;
+    assert_eq!(owner.identity()?, repo.snapshot().repository);
+    assert_eq!(owner.view_key()?.secret().as_slice(), example("view"));
+    assert_eq!(repo.saved_parity()?, Parity::Ten);
+    let receipt = repo.verify_all(16, |_| Ok(()))?;
+    assert_eq!(receipt.snapshots(), 1);
+    assert_eq!(receipt.versions(), 4);
+    assert_eq!(receipt.blocks(), 2);
+    assert_eq!(receipt.logical_bytes(), 1042);
+    let id = repo.latest()?.unwrap().id;
+    assert_eq!(id.0.as_slice(), example("snapshot"));
+    let entries = repo.entries(id)?;
+    let streams = [
+        ("log", SAMPLE),
+        ("copy", SAMPLE),
+        ("empty", &[]),
+        ("runs", &[b'A'; 1024]),
+    ];
+    assert_eq!(entries.len(), streams.len());
+    for (entry, (name, data)) in entries.iter().zip(streams) {
+        assert_eq!(entry.name, name);
+        assert_eq!(entry.version.as_slice(), example(name));
+        let mut out = Vec::new();
+        let info = repo.restore((id, name), &mut out)?;
+        assert_eq!(out, data);
+        if name != "copy" {
+            assert_eq!(
+                Digest::of(data)?.0.as_slice(),
+                example(&format!("{name}_digest"))
+            );
+        }
+        assert_eq!(
+            info.metadata,
+            if name == "log" { vec![0, 255] } else { vec![] }
+        );
+    }
+
+    let key = ReaderKey::from_secret(repo.snapshot().repository, &[0x42; 32])?;
+    assert_eq!(
+        key.recipient()?.identity()?.as_slice(),
+        example("recipient")
+    );
+    let guest = Reader::open(store, key)?;
+    guest.require_through(1)?;
+    assert!(guest.require_through(2).is_err());
+    let mut out = Vec::new();
+    guest.restore(1, entries[0].version, &mut out)?;
+    assert_eq!(out, SAMPLE);
+    for e in &entries[1..] {
+        assert!(guest.restore(1, e.version, io::sink()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn recover_exact_ciphertext_then_exceed_the_group_budget() -> Result<()> {
+    let store = fixture()?;
+    let pack = format!("p{}", bin2hex(&example("pack")));
+    let original = store.0.lock().unwrap().remove(&pack).unwrap();
+    let repo = Repository::open_read_only(store.clone(), PASSWORD)?;
+    let id = repo.latest()?.unwrap().id;
+    assert!(repo.verify_all(1, |_| Ok(())).is_err());
+    let mut output = Vec::new();
+    let (_, report) = repo
+        .restore_reported((id, "log"), &mut output, None)
+        .unwrap();
+    assert_eq!(output, SAMPLE);
+    assert!(!report.healthy());
+    let (copy, _) = repo.repair(Memory::default())?;
+    assert_eq!(copy.storage().get(&pack)?, Some(original));
+    assert!(store.get(&pack)?.is_none());
+    let parity = format!("y{}", bin2hex(&example("pack_parity")));
+    store.0.lock().unwrap().remove(&parity).unwrap();
+    assert!(repo.restore((id, "log"), io::sink()).is_err());
+    Ok(())
+}
