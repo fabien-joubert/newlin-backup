@@ -5,13 +5,18 @@ use super::*;
 pub(crate) struct Rescue<'a> {
     sources: &'a [&'a dyn ReadStore],
     catalogs: Vec<(usize, Catalog)>,
+    later: Vec<Catalog>,
     observer: Mutex<Observer<'static>>,
 }
 impl<'a> Rescue<'a> {
     pub fn new(sources: &'a [&'a dyn ReadStore], owner: &ViewKey, head: Snapshot) -> Self {
         let mut catalogs = Vec::new();
+        let mut later = Vec::new();
         let mut observer = Observer::new(head, CheckScope::Repository, None);
         for (i, s) in sources.iter().enumerate() {
+            if let Ok(Some(c)) = Catalog::later(*s, owner, head) {
+                later.push(c);
+            }
             match Catalog::find(*s, owner, head) {
                 Ok(Some(c)) => catalogs.push((i, c)),
                 Ok(None) => {}
@@ -24,6 +29,7 @@ impl<'a> Rescue<'a> {
         Self {
             sources,
             catalogs,
+            later,
             observer: Mutex::new(observer),
         }
     }
@@ -60,7 +66,7 @@ impl<'a> Rescue<'a> {
                 }
             }
         }
-        for (_, catalog) in &self.catalogs {
+        for catalog in self.catalogs.iter().map(|(_, c)| c).chain(&self.later) {
             if let Some((g, o)) = catalog.member(name)
                 && o.digest == digest
                 && let Ok(raw) = read::reconstruct(self.sources, g, o, &mut obs)

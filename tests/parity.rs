@@ -701,3 +701,114 @@ fn disk_protection_costs() -> Result<()> {
     fs::remove_dir_all(path)?;
     run
 }
+
+struct BadSector(Memory, String, Option<io::ErrorKind>);
+impl ReadStore for BadSector {
+    fn location(&self) -> Result<Id> {
+        self.0.location()
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.0.last_publication()
+    }
+    fn last_protection(&self) -> Result<u64> {
+        self.0.last_protection()
+    }
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        if self.1 != name {
+            return self.0.get(name);
+        }
+        if let Some(kind) = self.2 {
+            return Err(kind.into());
+        }
+        #[cfg(unix)]
+        let code = libc::EIO;
+        #[cfg(windows)]
+        let code = 1117;
+        Err(io::Error::from_raw_os_error(code))
+    }
+}
+#[test]
+fn media_errors_are_erasures_but_transport_and_access_failures_are_not() -> Result<()> {
+    let store = Memory::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    repo.set_parity(Parity::Ten);
+    let id = save(&mut repo, b"valuable")?.id;
+    let version = repo.entries(id)?[0].version;
+    for kind in ['p', 'b', 'k', 'c', 'q', 'o', 'y'] {
+        let name = keys(&store, kind).remove(0);
+        let source = BadSector(store.clone(), name.clone(), None);
+        let read = Repository::open_read_only(source, KEY)?;
+        let mut out = vec![];
+        read.restore(version, &mut out)?;
+        assert_eq!(out, b"valuable");
+        let report = read.check_integrity(None).unwrap();
+        assert!(
+            report
+                .incidents
+                .iter()
+                .any(|i| i.object == name && i.damage == Damage::Unreadable)
+        );
+    }
+    for kind in [
+        io::ErrorKind::TimedOut,
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::ConnectionReset,
+    ] {
+        let read = Repository::open_read_only(
+            BadSector(store.clone(), keys(&store, 'p').remove(0), Some(kind)),
+            KEY,
+        )?;
+        assert_eq!(
+            read.check_file(version, None).err().unwrap().cause.kind(),
+            kind
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn historical_pin_can_use_future_parity_without_copying_future_versions() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let id = save(&mut w, b"first")?.id;
+    let earlier = w.snapshot();
+    let pack = keys(&s, 'p').remove(0);
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"second")?;
+    lose(&s, &pack);
+    lose(&s, "c0000000000000002");
+    let r = Repository::open_at(s.clone(), w.view_key()?, earlier)?;
+    let mut out = vec![];
+    r.restore_stream(id, "one", &mut out)?;
+    assert_eq!(out, b"first");
+    let mut wrong = earlier;
+    wrong.digest[7] ^= 1;
+    assert!(Repository::open_at(s.clone(), w.view_key()?, wrong).is_err());
+    let copy = Memory::default();
+    let r = recover_to(&[&s], copy.clone(), w.view_key()?, earlier)?;
+    assert_eq!(r.snapshots()?.len(), 1);
+    assert_eq!(r.snapshot(), earlier);
+    assert!(keys(&copy, 'q').is_empty());
+    assert_eq!(Repository::open_read_only(copy, KEY)?.snapshots()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn intact_genesis_can_find_protection_without_bootstrap_copies() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let id = save(&mut w, b"first")?.id;
+    w.protect(Parity::Ten)?;
+    for name in keys(&s, 'b') {
+        lose(&s, &name);
+    }
+    let r = Repository::open_read_only(s.clone(), KEY)?;
+    let rep = r.check_integrity(None).unwrap();
+    assert_eq!(rep.incidents.len(), 5);
+    assert_eq!(rep.protected_through, Some(w.snapshot()));
+    lose(&s, &keys(&s, 'p')[0]);
+    let mut out = vec![];
+    r.restore_stream(id, "one", &mut out)?;
+    assert_eq!(out, b"first");
+    Ok(())
+}

@@ -93,6 +93,10 @@ No source stream, new snapshot or extra input read is necessary for `resume_prot
 
 ## Diagnose and restore
 
+A local media read failure (including EIO), a truncated object and a failed integrity check can all trigger reconstruction. The reader tries intact recovery copies and verifies each reconstructed object before use. An access denial or a transport outage interrupts a direct restore. Resolve the cause and retry. A complete integrity scan also reports unreadable replicas when the original data remains usable.
+
+A historical restore may use parity created later when the adapter advertises it through `last_protection`. The signed catalog must contain the exact digest of the requested journal position. Recovery to an older position never publishes a newer directory or later versions. Inspect the destination coverage and generate fresh parity there when necessary.
+
 `check_integrity(None)` inspects the active catalog, bootstrap copies, original protected data and metadata, and the parity itself. It also checks the logical history with a fresh view. An intact file can coexist with degraded parity. Inspect `healthy()`, `incidents` and `protected_through` separately. No coverage pin means the operation did not establish coverage. This can be normal for a direct, healthy file restore.
 
 `check_file(version, callback)` checks a single version without writing its plaintext. Use a known version for a targeted restore when an unrelated entry in the same backup cannot be read. Restoring by stream name requires resolving that snapshot's entries.

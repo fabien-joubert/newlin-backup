@@ -1,15 +1,42 @@
 use super::*;
 use std::{io::Write, path::Path};
 
+// A failed local medium can erase a single object just as effectively as
+// unlinking it. Never convert access denial or a transport outage to absence.
+pub(super) fn damage_kind(e: &io::Error) -> Option<Damage> {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EIO) {
+        return Some(Damage::Unreadable);
+    }
+    #[cfg(windows)]
+    if matches!(e.raw_os_error(), Some(23 | 27 | 30 | 1117)) {
+        // CRC, sector not found, read fault, I/O device error
+        return Some(Damage::Unreadable);
+    }
+    match e.kind() {
+        io::ErrorKind::NotFound => Some(Damage::Missing),
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => Some(Damage::Corrupt),
+        _ => None,
+    }
+}
+
+pub(super) fn candidate(store: &dyn ReadStore, name: &str) -> Result<(Option<Vec<u8>>, Damage)> {
+    match store.get(name) {
+        Ok(Some(raw)) => Ok((Some(raw), Damage::Corrupt)),
+        Ok(None) => Ok((None, Damage::Missing)),
+        Err(e) => Ok((None, damage_kind(&e).ok_or(e)?)),
+    }
+}
+
 pub(crate) fn genesis_bytes(store: &dyn ReadStore) -> Result<Vec<u8>> {
-    if let Some(raw) = store.get(&commit_name(1))?
+    if let Some(raw) = candidate(store, &commit_name(1))?.0
         && repository::genesis(&raw).is_ok()
     {
         return Ok(raw);
     }
     let mut found = None;
     for i in 0..COPIES {
-        if let Some(raw) = store.get(&bootstrap(i))?
+        if let Some(raw) = candidate(store, &bootstrap(i))?.0
             && repository::genesis(&raw).is_ok()
         {
             if found.as_ref().is_some_and(|r| *r != raw) {
@@ -37,7 +64,7 @@ pub(crate) fn open_root(
         }
         Ok((head, private_root(owner, head, raw)?))
     };
-    let raw = store.get(&name)?;
+    let (raw, damage) = candidate(store, &name)?;
     if let Some(bytes) = &raw
         && let Ok(root) = read(bytes)
     {
@@ -52,31 +79,25 @@ pub(crate) fn open_root(
         CheckScope::Repository,
         None,
     );
-    observer.damage(
-        &name,
-        if raw.is_some() {
-            Damage::Corrupt
-        } else {
-            Damage::Missing
-        },
-    )?;
+    observer.damage(&name, damage)?;
     let replacement = if sequence == 1 {
         let bytes = genesis_bytes(store)?;
         observer.resolve(&name, Resolution::Replica)?;
         bytes
     } else {
-        let mut dir = None;
-        for seq in (sequence..=last).rev() {
-            if let Some(found) = Directory::at(store, owner, seq)? {
-                dir = Some(found);
-                break;
+        let catalog = if let Some(head) = pin {
+            Catalog::for_restore(store, owner, head)?
+        } else {
+            let mut found = None;
+            for seq in (sequence..=last).rev() {
+                if let Some(dir) = Directory::at(store, owner, seq)? {
+                    found = Some(Catalog::load(store, owner, dir)?);
+                    break;
+                }
             }
+            found
         }
-        let catalog = Catalog::load(
-            store,
-            owner,
-            dir.ok_or_else(|| invalid("no protection for missing journal entry"))?,
-        )?;
+        .ok_or_else(|| invalid("no protection for missing journal entry"))?;
         let (g, o) = catalog
             .member(&name)
             .ok_or_else(|| invalid("missing journal descriptor"))?;
@@ -100,17 +121,17 @@ pub(super) fn available(
             }
             Ok(Some(_)) => Damage::Corrupt,
             Ok(None) => Damage::Missing,
-            Err(e) => {
+            Err(e) => damage_kind(&e).unwrap_or_else(|| {
                 error = Some(e.kind());
                 Damage::Unreadable
-            }
+            }),
         };
         observer.damage(&o.name, damage)?;
     }
     if o.name == commit_name(1) {
         for src in sources {
             for i in 0..COPIES {
-                if let Some(raw) = src.get(&bootstrap(i))?
+                if let Some(raw) = candidate(*src, &bootstrap(i))?.0
                     && o.valid(&raw)?
                 {
                     observer.resolve(&o.name, Resolution::Replica)?;
@@ -161,10 +182,7 @@ impl Healing<'_, '_> {
             .observer
             .lock()
             .map_err(|_| invalid("observer poisoned"))?;
-        if !matches!(
-            error.kind(),
-            io::ErrorKind::InvalidData | io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-        ) {
+        if damage_kind(&error).is_none() {
             observer.damage(name, Damage::Unreadable)?;
             return Err(error);
         }
@@ -172,7 +190,7 @@ impl Healing<'_, '_> {
             Some(c)
         } else {
             if self.lazy.get().is_none() {
-                let found = match Catalog::find(self.store, self.owner, self.head) {
+                let found = match Catalog::for_restore(self.store, self.owner, self.head) {
                     Ok(c) => c,
                     Err(e) => {
                         observer.damage(
@@ -186,20 +204,19 @@ impl Healing<'_, '_> {
                         return Err(e);
                     }
                 };
-                observer.report.protected_through = found.as_ref().map(|c| c.dir.head);
+                observer.report.protected_through = found.as_ref().map(|c| {
+                    if c.dir.head.sequence > self.head.sequence {
+                        self.head
+                    } else {
+                        c.dir.head
+                    }
+                });
                 let _ = self.lazy.set(found);
             }
             self.lazy.get().and_then(Option::as_ref)
         };
         let Some((group, object)) = catalog.and_then(|c| c.member(name)) else {
-            observer.damage(
-                name,
-                if error.kind() == io::ErrorKind::NotFound {
-                    Damage::Missing
-                } else {
-                    Damage::Corrupt
-                },
-            )?;
+            observer.damage(name, damage_kind(&error).unwrap_or(Damage::Unreadable))?;
             return Err(error);
         };
         if let Some(raw) = available(&[self.store], object, &mut observer)? {
@@ -515,10 +532,11 @@ impl Catalog {
         for (id, _) in &self.pages {
             for i in 0..COPIES {
                 let name = page_name(id, i)?;
-                match store.get(&name)? {
+                let (raw, damage) = candidate(store, &name)?;
+                match raw {
                     Some(raw) if decrypt(owner, id, &raw).is_ok() => {}
                     Some(_) => observer.damage(&name, Damage::Corrupt)?,
-                    None => observer.damage(&name, Damage::Missing)?,
+                    None => observer.damage(&name, damage)?,
                 }
             }
         }

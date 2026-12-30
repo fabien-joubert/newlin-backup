@@ -32,7 +32,7 @@ pub(super) fn page_name(id: &Id, i: u8) -> Result<String> {
 }
 pub(super) fn enabled(store: &dyn ReadStore) -> Result<bool> {
     for i in 0..COPIES {
-        if store.get(&bootstrap(i))?.is_some() {
+        if read::candidate(store, &bootstrap(i))?.0.is_some() {
             return Ok(true);
         }
     }
@@ -42,9 +42,7 @@ pub(super) fn enabled(store: &dyn ReadStore) -> Result<bool> {
 /// Listings can only suggest a sequence. The opener authenticates each
 /// publication, including the additional ones suggested by the catalog.
 pub(crate) fn last_hint(store: &dyn ReadStore, owner: &ViewKey, listed: u64) -> Result<u64> {
-    if !enabled(store)? {
-        return Ok(listed);
-    }
+    let active = enabled(store)?;
     // Genesis was validated before discovery, even when its primary is gone.
     let listed = listed.max(1);
     let hint = store.last_protection()?;
@@ -54,7 +52,8 @@ pub(crate) fn last_hint(store: &dyn ReadStore, owner: &ViewKey, listed: u64) -> 
         return Ok(hint);
     }
     // Custom stores without a parity listing can still discover a missing tip.
-    if let Some(next) = listed.checked_add(1)
+    if active
+        && let Some(next) = listed.checked_add(1)
         && Directory::at(store, owner, next)?.is_some()
     {
         return Ok(next);
@@ -96,11 +95,14 @@ impl Directory {
         for p in LEVELS {
             let mut bad = false;
             for i in 0..COPIES {
-                if let Some(raw) = store.get(&root_name(seq, p, i))? {
-                    if let Ok(d) = Self::parse(owner, seq, p, &raw) {
-                        return Ok(Some(d));
-                    }
+                let (value, damage) = read::candidate(store, &root_name(seq, p, i))?;
+                if damage != Damage::Missing {
                     bad = true;
+                }
+                if let Some(raw) = value
+                    && let Ok(d) = Self::parse(owner, seq, p, &raw)
+                {
+                    return Ok(Some(d));
                 }
             }
             if bad {
@@ -110,10 +112,12 @@ impl Directory {
         Ok(None)
     }
     pub fn find(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
-        if !enabled(store)? {
-            return Ok(None);
-        }
-        for n in (1..=pin.sequence).rev() {
+        let floor = if !enabled(store)? && store.last_protection()? == 0 {
+            pin.sequence
+        } else {
+            1
+        };
+        for n in (floor..=pin.sequence).rev() {
             if let Some(dir) = Self::at(store, owner, n)? {
                 if n == pin.sequence && dir.head != pin {
                     return Err(invalid("unrelated protection head"));
@@ -155,7 +159,7 @@ pub(super) fn read_page(
     id: &Id,
 ) -> Result<(Vec<u8>, Plain)> {
     for i in 0..COPIES {
-        if let Some(raw) = store.get(&page_name(id, i)?)?
+        if let Some(raw) = read::candidate(store, &page_name(id, i)?)?.0
             && let Ok(plain) = decrypt(owner, id, &raw)
         {
             return Ok((raw, plain));
@@ -212,6 +216,36 @@ impl Catalog {
         Directory::find(store, owner, pin)?
             .map(|dir| Self::load(store, owner, dir))
             .transpose()
+    }
+    /// A later signed catalog can supply bytes for a trusted historical pin.
+    /// Its directory is never published to a destination at the older pin.
+    pub fn later(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
+        let n = store.last_protection()?;
+        if n <= pin.sequence {
+            return Ok(None);
+        }
+        let Some(dir) = Directory::at(store, owner, n)? else {
+            return Ok(None);
+        };
+        let c = Self::load(store, owner, dir)?;
+        Ok(c.member(&commit_name(pin.sequence))
+            .is_some_and(|(_, o)| o.digest == pin.digest)
+            .then_some(c))
+    }
+    pub fn for_restore(
+        store: &dyn ReadStore,
+        owner: &ViewKey,
+        pin: Snapshot,
+    ) -> Result<Option<Self>> {
+        let at = Self::find(store, owner, pin)?;
+        if at.as_ref().is_some_and(|c| c.dir.head == pin) {
+            return Ok(at);
+        }
+        match Self::later(store, owner, pin) {
+            Ok(c) => Ok(c.or(at)),
+            Err(_) if at.is_some() => Ok(at),
+            Err(e) => Err(e),
+        }
     }
     pub fn member(&self, name: &str) -> Option<(&Group, &Object)> {
         let group = &self.groups[*self.members.get(name)?];

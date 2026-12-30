@@ -21,6 +21,15 @@ impl WriteStore for Memory {
     }
 }
 impl ReadStore for Memory {
+    fn last_protection(&self) -> Result<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|s| s.starts_with('q'))
+            .map(|s| u64::from_str_radix(&s[1..17], 16).map_err(std::io::Error::other))
+            .try_fold(0, |n, r| r.map(|v| n.max(v)))
+    }
     fn last_publication(&self) -> Result<u64> {
         self.0
             .lock()
