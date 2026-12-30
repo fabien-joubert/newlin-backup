@@ -203,7 +203,15 @@ pub fn recover_with_options<T: WriteStore>(
     head: Snapshot,
     mode: RecoveryMode,
 ) -> Result<(Repository<T>, RecoveryReport)> {
-    recover(sources, target, owner, head, mode, Destination::Empty, None)
+    recover(
+        sources,
+        target,
+        owner,
+        head,
+        mode,
+        Destination::Empty,
+        &mut None,
+    )
 }
 
 /// Start or resume a single recovery using a dedicated, exclusive external
@@ -223,7 +231,7 @@ pub fn recover_resumable<T: WriteStore>(
         head,
         mode,
         Destination::Resume(state),
-        None,
+        &mut None,
     )
 }
 
@@ -298,7 +306,7 @@ fn recover<T: WriteStore>(
     head: Snapshot,
     mode: RecoveryMode,
     destination: Destination<'_>,
-    mut callback: IntegrityCallback<'_>,
+    callback: &mut IntegrityCallback<'_>,
 ) -> Result<(Repository<T>, RecoveryReport)> {
     let regroup = matches!(destination, Destination::Regroup);
     let state = if let Destination::Resume(state) = destination {
@@ -407,7 +415,7 @@ fn recover<T: WriteStore>(
         }
         ensure(&target, &commit_name(current.sequence), &raw)?;
         parity::progress(
-            &mut callback,
+            callback,
             Phase::Repair,
             head.sequence - current.sequence + 1,
         )?;
@@ -422,7 +430,7 @@ fn recover<T: WriteStore>(
     };
     let repo = Repository::open_at(target, owner, head)?;
     let receipt = repo.verify_with_progress(4096, |p| {
-        if let Some(cb) = &mut callback {
+        if let Some(cb) = callback {
             cb(IntegrityEvent::Verification {
                 phase: p.phase,
                 publications: p.publications,
@@ -454,7 +462,7 @@ impl<S: ReadStore> Repository<S> {
     pub fn repair_with_progress<T: WriteStore>(
         &self,
         target: T,
-        callback: IntegrityCallback<'_>,
+        mut callback: IntegrityCallback<'_>,
     ) -> Result<(Repository<T>, RecoveryReport)> {
         self.distinct_target(&target)?;
         recover(
@@ -464,12 +472,13 @@ impl<S: ReadStore> Repository<S> {
             self.head,
             RecoveryMode::FullHistory,
             Destination::Empty,
-            callback,
+            &mut callback,
         )
     }
     pub(crate) fn copy_before_regroup<T: WriteStore>(
         &self,
         target: T,
+        callback: &mut IntegrityCallback<'_>,
     ) -> Result<(Repository<T>, RecoveryReport)> {
         recover(
             &[&self.store],
@@ -478,7 +487,7 @@ impl<S: ReadStore> Repository<S> {
             self.head,
             RecoveryMode::FullHistory,
             Destination::Regroup,
-            None,
+            callback,
         )
     }
     /// Push only signed successors to an existing copy. The caller retains

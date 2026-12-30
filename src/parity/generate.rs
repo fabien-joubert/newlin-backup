@@ -339,7 +339,27 @@ impl<S: WriteStore> RepositoryWriter<S> {
         .map(Some)
     }
     pub(crate) fn committed_level(&self) -> Result<Parity> {
-        Ok(Directory::find(&self.store, &self.owner, self.head)?.map_or(Parity::Off, |d| d.level))
+        let Some(dir) = Directory::find(&self.store, &self.owner, self.head)? else {
+            return Ok(Parity::Off);
+        };
+        // A lower advertised rate can still reference stronger manual groups.
+        // Infer the smallest rate that explains each stored shard count. A
+        // singleton with one shard alone is no evidence for a 20% policy.
+        let mut level = dir.level;
+        for page in dir.pages(&self.store, &self.owner) {
+            for group in page?.groups {
+                for rate in LEVELS.into_iter().rev() {
+                    if rate.shards(group.units.len())? >= group.parity.len() {
+                        level = level.max(rate);
+                        break;
+                    }
+                }
+                if level == Parity::Twenty {
+                    return Ok(level);
+                }
+            }
+        }
+        Ok(level)
     }
     pub(crate) fn regroup(
         &mut self,

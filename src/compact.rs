@@ -222,7 +222,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         );
         let ids = snapshots.into_iter().map(|s| (s.id, s.id)).collect();
         parity::progress(&mut callback, Phase::Compaction, 0)?;
-        let (view, copy) = self.copy_before_regroup(target)?;
+        let (view, copy) = self.copy_before_regroup(target, &mut callback)?;
         let mut writer =
             RepositoryWriter::from_copy(view, Owner::from_secret(self.authority.secret())?)?;
         // Never sign a different protection directory at the original position.

@@ -63,6 +63,37 @@ fn regroup_preserves_history_and_grants_and_leaves_no_orphans() -> Result<()> {
 }
 
 #[test]
+fn regroup_keeps_stronger_manual_protection_and_allows_cancellation_during_copy() -> Result<()> {
+    let source = Memory::default();
+    let mut repo = Repository::init(source.clone(), KEY)?;
+    for i in 0..20u8 {
+        repo.add_with(&[i; 8192][..], b"", Compression::Raw)?;
+    }
+    repo.protect(Parity::Twenty)?;
+    repo.set_parity(Parity::Five);
+    repo.backup(&mut [Stream::new("new", &mut &b"data"[..])])?;
+    assert_eq!(repo.check().unwrap().active, Some(Parity::Five));
+    let before = source.0.lock().unwrap().clone();
+    let (copy, report) = repo.compact(Memory::default())?;
+    assert_eq!(report.integrity.active, Some(Parity::Twenty));
+    assert_eq!(copy.saved_parity()?, Parity::Five);
+    let mut stop = |event| match event {
+        IntegrityEvent::Progress {
+            phase: Phase::Repair,
+            completed: 2,
+        } => Err(io::ErrorKind::Interrupted.into()),
+        _ => Ok(()),
+    };
+    let err = repo
+        .compact_with_progress(Memory::default(), Some(&mut stop))
+        .err()
+        .unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(*source.0.lock().unwrap(), before);
+    Ok(())
+}
+
+#[test]
 fn retention_keeps_order_metadata_and_content_even_after_media_loss() -> Result<()> {
     let source = Memory::default();
     let mut repo = Repository::init(source.clone(), KEY)?;
