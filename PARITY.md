@@ -102,6 +102,8 @@ fn resume(repo: &mut RepositoryWriter<Disk>, saved: &[u8])
 }
 ```
 
+A full disk or S3 HTTP 507 can interrupt protection after the backup commits. The S3 adapter first checks whether the expected bytes are already visible after an ambiguous response. If the read succeeds and the object is absent, it preserves the storage error (`std::io::ErrorKind::StorageFull` for 507). Free space or raise the storage quota before resuming the saved request. Never remove individual repository objects to make room.
+
 The request binds the repository, exact signed journal pin, optional user snapshot ID and level. The writer authenticates the binding before resuming. `previous` reports the last known protection pin if available. Inspect `cause` locally before retrying. Do not log raw provider errors. A failure before the journal commit follows normal backup error handling.
 
 No source stream, new snapshot or extra input read is necessary for `resume_protection`. An older request still targets its original pin. Use `protect` to request a different level. If a process stops before returning a request, reopen and inspect the snapshot history. `protect` can complete protection at the current pin. Repeating `backup_once` with the same operation ID also completes protection after validating the original ordered inputs. An ordinary new backup expresses new intent.

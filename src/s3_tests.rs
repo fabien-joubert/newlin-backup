@@ -29,6 +29,8 @@ const LOST_TIP: usize = 9;
 const RANGE_UNSATISFIED: usize = 10;
 const OMIT_SIZES: usize = 11;
 const OVERLAP: usize = 12;
+const PARITY_FULL: usize = 13;
+const STORED_WITH_ERROR: usize = 14;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -139,10 +141,19 @@ impl Server {
                             );
                             if scenario == DENY_INDEX && path.starts_with("/bucket/lab/data/o") {
                                 status = 403;
+                            } else if scenario == PARITY_FULL
+                                && path.starts_with("/bucket/lab/data/y")
+                            {
+                                status = 507;
                             } else if objects.contains_key(path) && exclusive {
                                 status = 412
                             } else {
                                 objects.insert(path.to_string(), bytes);
+                                if scenario == STORED_WITH_ERROR
+                                    && path.starts_with("/bucket/lab/data/y")
+                                {
+                                    status = 507;
+                                }
                                 if path.ends_with("abcdef0123456789")
                                     || (matches!(scenario, LOST | UNCONFIRMED)
                                         && path.ends_with("c0000000000000002"))
@@ -654,6 +665,34 @@ fn interrupted_s3_copy_requires_matching_permit() -> Result<()> {
     fresh.restore_stream(info.id, "one", &mut out)?;
     assert_eq!(out, b"bytes");
     fresh.verify()?;
+    Ok(())
+}
+
+#[test]
+fn quota_failure_preserves_the_error_and_retry_checks_written_bytes() -> Result<()> {
+    for scenario in [PARITY_FULL, STORED_WITH_ERROR] {
+        let server = Server::new(true)?;
+        let owner = Owner::generate()?;
+        let key = crate::Credentials::Key(owner.secret());
+        let mut repo = Repository::init(server.store()?, key)?;
+        repo.set_parity(Parity::Ten);
+        server.3.store(scenario, Ordering::SeqCst);
+        let result = repo.backup(&mut [Stream::new("one", &mut &b"bytes"[..])]);
+        server.3.store(0, Ordering::SeqCst);
+        if scenario == PARITY_FULL {
+            let Err(BackupError::ProtectionIncomplete(failure)) = result else {
+                panic!("expected a committed backup with a retry request");
+            };
+            assert_eq!(failure.cause.kind(), io::ErrorKind::StorageFull);
+            drop(repo);
+            repo = Repository::open(server.store()?, key)?;
+            repo.resume_protection(failure.request)?;
+        } else {
+            assert!(result?.protection.is_some());
+        }
+        assert_eq!(repo.snapshots()?.len(), 1);
+        assert!(repo.check().unwrap().healthy());
+    }
     Ok(())
 }
 

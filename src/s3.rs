@@ -43,6 +43,7 @@ fn status(code: u16) -> io::Error {
     let kind = match code {
         401 | 403 => io::ErrorKind::PermissionDenied,
         412 => io::ErrorKind::AlreadyExists,
+        507 => io::ErrorKind::StorageFull,
         _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, format!("S3 status {code}"))
@@ -188,20 +189,25 @@ impl S3 {
         if bytes.len() > MAX_OBJECT {
             return Err(invalid("oversized S3 object"));
         }
-        let version = match self.put(name, bytes) {
+        let (version, failure) = match self.put(name, bytes) {
             Ok(response) => match response.status().as_u16() {
-                200..=299 => header(&response, "x-amz-version-id")?.map(String::from),
-                500..=599 => None,
+                200..=299 => (
+                    header(&response, "x-amz-version-id")?.map(String::from),
+                    None,
+                ),
+                code @ 500..=599 => (None, Some(status(code))),
                 code => return Err(status(code)),
             },
             Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(e),
-            Err(_) => None,
+            Err(e) => (None, Some(e)),
         };
-        // A missing acknowledgement never justifies a second unconditional PUT.
-        if self.read(name, version.as_deref(), None)?.as_deref() != Some(bytes) {
-            return Err(invalid("unconfirmed S3 publication"));
+        // Preserve the PUT error when no bytes are visible. An exact readback
+        // still resolves a lost acknowledgement without issuing a second PUT.
+        match self.read(name, version.as_deref(), None)?.as_deref() {
+            Some(stored) if stored == bytes => Ok(()),
+            Some(_) => Err(invalid("S3 publication mismatch")),
+            None => Err(failure.unwrap_or_else(|| invalid("unconfirmed S3 publication"))),
         }
-        Ok(())
     }
     pub fn head(&self, name: &str) -> Result<Option<Metadata>> {
         let path = self.key(name)?;
