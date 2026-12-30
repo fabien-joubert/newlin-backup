@@ -11,6 +11,7 @@ This experimental build includes the changes since 0.2.0.
 - Use `backup`, `check`, `restore_reported` and `repair` with typed backup outcomes, retry requests, optional callbacks and structured reports.
 - Stream protection pages for targeted recovery and incremental backups. Resume journal validation from a trusted external checkpoint and skip previously accepted packs during replication.
 - Regroup parity in a verified separate store with `compact`. Use `compact_snapshots` for selective retention with a new identity. Reissue grants after selective retention. Neither operation deletes the source.
+- Replace the erasure coding dependency to remove the indirect `lru` dependency covered by [RUSTSEC-2026-0253](https://rustsec.org/advisories/RUSTSEC-2026-0253.html). Verify the stored parity bytes against the original encoder at every rate and group size.
 - Exercise interrupted writes, disk-full errors, randomized corruption, an older Windows repository, a two-million-file synthetic workload and an isolated MinIO service.
 
 **Upgrade guidance.** Back up the repository and keep the original reader. This build reads the 0.2.0 format 3 test repository. Older readers cannot interpret an explicit `configure_parity` record. Formats 1 and 2 are unsupported. Keep independent copies and recovery credentials. Field qualification and independent review remain open.

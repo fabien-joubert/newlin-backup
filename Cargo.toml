@@ -24,7 +24,7 @@ s3 = ["dep:rusty-s3", "dep:ureq"]
 [dependencies]
 libsodium-rs = { version = "=0.3.3", default-features = false }
 fastcdc = { version = "=5.0.0", default-features = false }
-reed-solomon-erasure = { version = "=6.0.0", default-features = false }
+tape-reed-solomon = { version = "=0.2.4", default-features = false, features = ["scalar"] }
 minicbor = { version = "=2.3.1", default-features = false, features = ["std"] }
 zeroize = "=1.9.2"
 zstd-native = "=0.5.1"

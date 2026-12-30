@@ -72,7 +72,7 @@ The locked package declares six common production dependencies, one platform dep
 | --- | --- |
 | `libsodium-rs` 0.3.3 | One native provider for random generation, KDF, BLAKE2b, AEAD, X-Wing, signatures and transport checksums |
 | `fastcdc` 5.0.0 | Streaming content-defined boundaries without a custom rolling hash |
-| `reed-solomon-erasure` 6.0.0 | GF(256) erasure coding with default features disabled |
+| `tape-reed-solomon` 0.2.4 | Systematic GF(256) erasure coding with the scalar backend and no transitive dependencies |
 | `minicbor` 2.3.1 | Explicit deterministic records and bounded parsing |
 | `zeroize` 1.9.2 | Best-effort clearing of owned key and plaintext buffers |
 | `zstd-native` 0.5.1 | Rust codec and frame inspection with bounded decode |
@@ -80,14 +80,16 @@ The locked package declares six common production dependencies, one platform dep
 | `rusty-s3` 0.12.0 and `ureq` 3.6.1 | Optional request signing and XML, synchronous HTTPS with system trust |
 | `zstd` 0.14.6 | Test-only differential checks against the vendored C reference |
 
-Cargo.lock contains 162 external package versions across all targets and features. Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
+Cargo.lock contains 154 external package versions across all targets and features. Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
 
 | Target and options | Normal | Normal plus build | Including development |
 | --- | ---: | ---: | ---: |
-| macOS ARM64 | 29 | 78 | 82 |
-| macOS ARM64 with S3 | 98 | 133 | 137 |
-| Windows x64 MSVC | 31 | 80 | 84 |
-| Windows x64 MSVC with S3 | 91 | 130 | 134 |
+| macOS ARM64 | 20 | 69 | 73 |
+| macOS ARM64 with S3 | 92 | 126 | 130 |
+| Windows x64 MSVC | 22 | 71 | 75 |
+| Windows x64 MSVC with S3 | 84 | 122 | 126 |
+| Linux x86-64 GNU | 20 | 69 | 73 |
+| Linux x86-64 GNU with S3 | 88 | 125 | 129 |
 
 Format 3 enables the existing libc dependency on Linux for exclusive rename. Verify dependency advisories, native artifacts and redistribution notices again before shipping. The minimum compiler remains to be tested.
 

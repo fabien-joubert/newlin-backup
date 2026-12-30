@@ -1,5 +1,5 @@
 use super::*;
-use reed_solomon_erasure::galois_8::{ReedSolomon, mul_slice_xor};
+use tape_reed_solomon::{ReedSolomon, gf::mul_slice_xor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Object {
@@ -57,15 +57,30 @@ impl Group {
         let n = self.units.len();
         let width = self.width();
         let rs = ReedSolomon::new(n, m).map_err(codec_error)?;
+        // Encode small basis vectors to obtain the exact systematic rows.
+        // Apply them to one stored object at a time. The zero-filled output
+        // already accounts for all padding at the end of each shorter unit.
+        let mut basis = vec![vec![0; n]; n];
+        for (i, row) in basis.iter_mut().enumerate() {
+            row[i] = 1;
+        }
+        let mut coefficients = vec![vec![0; n]; m];
+        rs.encode_sep(&basis, &mut coefficients)
+            .map_err(codec_error)?;
         let mut output = vec![vec![0; width]; m];
-        for (i, u) in self.units.iter().enumerate() {
-            let mut input = Vec::with_capacity(width);
-            for o in u {
-                input.extend(load(o)?);
+        for (i, unit) in self.units.iter().enumerate() {
+            let mut start = 0;
+            for object in unit {
+                let input = load(object)?;
+                if input.len() != object.size {
+                    return Err(invalid("unexpected protection input length"));
+                }
+                let end = start + object.size;
+                for (buf, row) in output.iter_mut().zip(&coefficients) {
+                    mul_slice_xor(&mut buf[start..end], &input, row[i]);
+                }
+                start = end;
             }
-            input.resize(width, 0);
-            rs.encode_single_sep(i, &input, &mut output)
-                .map_err(codec_error)?;
         }
         Ok(output)
     }
@@ -118,9 +133,10 @@ impl Group {
             for object in unit.iter() {
                 let input = load(object)?.ok_or_else(|| invalid("parity source changed"))?;
                 let end = start + object.size;
-                for (src, out) in input.chunks(65536).zip(bytes[start..end].chunks_mut(65536)) {
-                    mul_slice_xor(coefficient, src, out);
+                if input.len() != object.size {
+                    return Err(invalid("unexpected recovery input length"));
                 }
+                mul_slice_xor(&mut bytes[start..end], &input, coefficient);
                 start = end;
             }
         }
@@ -136,7 +152,7 @@ impl Group {
         Ok(result)
     }
 }
-fn codec_error(_: reed_solomon_erasure::Error) -> io::Error {
+fn codec_error(_: tape_reed_solomon::Error) -> io::Error {
     invalid("insufficient or inconsistent parity shards")
 }
 pub(super) fn parity_name(digest: &Id) -> String {
