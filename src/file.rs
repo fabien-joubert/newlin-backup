@@ -428,28 +428,52 @@ impl<S: WriteStore> RepositoryWriter<S> {
 /// to a writer. Only a successful return authenticates the complete output.
 pub trait Restore<D> {
     type Output;
-    fn restore_from(
+    fn restore_from(self, repo: &Repository<impl ReadStore>, destination: D) -> Result<Self::Output>
+    where
+        Self: Sized,
+    {
+        self.restore_reported(repo, destination, None)
+            .map(|p| p.0)
+            .map_err(|e| e.cause)
+    }
+    fn restore_reported(
         self,
         repo: &Repository<impl ReadStore>,
         destination: D,
-    ) -> Result<Self::Output>;
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<Self::Output>;
 }
 impl<D: AsRef<Path>> Restore<D> for SnapshotId {
     type Output = ();
-    fn restore_from(self, repo: &Repository<impl ReadStore>, dest: D) -> Result<()> {
-        repo.restore_tree(self, dest)
+    fn restore_reported(
+        self,
+        repo: &Repository<impl ReadStore>,
+        dest: D,
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<()> {
+        repo.restore_tree_with_report(self, dest, callback)
     }
 }
 impl<W: Write> Restore<W> for (SnapshotId, &str) {
     type Output = FileInfo;
-    fn restore_from(self, repo: &Repository<impl ReadStore>, out: W) -> Result<FileInfo> {
-        repo.restore_stream(self.0, self.1, out)
+    fn restore_reported(
+        self,
+        repo: &Repository<impl ReadStore>,
+        out: W,
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<FileInfo> {
+        repo.restore_stream_with_report(self.0, self.1, out, callback)
     }
 }
 impl<W: Write> Restore<W> for Id {
     type Output = FileInfo;
-    fn restore_from(self, repo: &Repository<impl ReadStore>, out: W) -> Result<FileInfo> {
-        repo.restore_with(self, out, Parallelism::default())
+    fn restore_reported(
+        self,
+        repo: &Repository<impl ReadStore>,
+        out: W,
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<FileInfo> {
+        repo.restore_with_report(self, out, callback)
     }
 }
 impl<S: ReadStore> Repository<S> {
@@ -461,6 +485,14 @@ impl<S: ReadStore> Repository<S> {
     /// Only a successful return authenticates the complete stream.
     pub fn restore<D, R: Restore<D>>(&self, source: R, destination: D) -> Result<R::Output> {
         source.restore_from(self, destination)
+    }
+    pub fn restore_reported<D, R: Restore<D>>(
+        &self,
+        source: R,
+        destination: D,
+        callback: IntegrityCallback<'_>,
+    ) -> IntegrityResult<R::Output> {
+        source.restore_reported(self, destination, callback)
     }
     pub fn restore_with(
         &self,

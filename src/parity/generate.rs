@@ -162,6 +162,7 @@ impl<S: WriteStore> Output<'_, S> {
         mut self,
         request: ProtectionRequest,
         previous: &mut Option<Snapshot>,
+        callback: &mut IntegrityCallback<'_>,
     ) -> Result<ProtectionReceipt> {
         let w = self.writer;
         let store = &w.store;
@@ -199,7 +200,7 @@ impl<S: WriteStore> Output<'_, S> {
             }
         }
         groups.extend(group(new));
-        for g in &mut groups {
+        for (index, g) in groups.iter_mut().enumerate() {
             let target = level.shards(g.units.len())?;
             let m = target.max(g.parity.len());
             self.cost.record(g, target);
@@ -217,6 +218,7 @@ impl<S: WriteStore> Output<'_, S> {
                     self.put(&parity_name(&digest), &buf)?;
                 }
             }
+            progress(callback, Phase::Protection, (index + 1) as u64)?;
         }
         tail = pages(&groups[keep..], tail, |bytes| self.page(bytes))?;
         let genesis = required(store, &commit_name(1))?;
@@ -250,7 +252,7 @@ impl<S: WriteStore> Output<'_, S> {
 }
 impl<S: WriteStore> RepositoryWriter<S> {
     /// Set the policy for subsequent high-level backups on this handle.
-    /// Each newly opened writer starts with parity disabled.
+    /// Persisted with the next user snapshot. Use configure_parity for an immediate publication.
     pub fn set_parity(&mut self, level: Parity) {
         self.parity = level;
     }
@@ -284,14 +286,18 @@ impl<S: WriteStore> RepositoryWriter<S> {
             write: false,
             cost: Default::default(),
         }
-        .run(request, &mut None)?
+        .run(request, &mut None, &mut None)?
         .cost)
     }
-    pub(crate) fn protect_backup(&mut self, info: SnapshotInfo) -> Result<()> {
+    pub(crate) fn protect_backup(
+        &mut self,
+        info: SnapshotInfo,
+        callback: &mut IntegrityCallback<'_>,
+    ) -> Result<Option<ProtectionReceipt>> {
         let id = info.id;
         let level = self.parity.max(info.requested_parity);
         if level == Parity::Off {
-            return Ok(());
+            return Ok(None);
         }
         let snapshot = if self.head.sequence == id.sequence() {
             self.head
@@ -300,13 +306,11 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 .ok_or_else(|| invalid("missing backup position"))?
                 .0
         };
-        self.resume_protection(ProtectionRequest::new(
-            &self.authority,
-            snapshot,
-            Some(id),
-            level,
-        )?)?;
-        Ok(())
+        self.resume_inner(
+            ProtectionRequest::new(&self.authority, snapshot, Some(id), level)?,
+            callback,
+        )
+        .map(Some)
     }
     /// Protect the current journal without creating another user backup.
     pub fn protect(&mut self, level: Parity) -> Result<ProtectionReceipt> {
@@ -318,6 +322,20 @@ impl<S: WriteStore> RepositoryWriter<S> {
         )?)
     }
     pub fn resume_protection(&mut self, request: ProtectionRequest) -> Result<ProtectionReceipt> {
+        self.resume_inner(request, &mut None)
+    }
+    pub fn resume_with_progress(
+        &mut self,
+        request: ProtectionRequest,
+        mut callback: IntegrityCallback<'_>,
+    ) -> Result<ProtectionReceipt> {
+        self.resume_inner(request, &mut callback)
+    }
+    fn resume_inner(
+        &mut self,
+        request: ProtectionRequest,
+        callback: &mut IntegrityCallback<'_>,
+    ) -> Result<ProtectionReceipt> {
         let pin = request.snapshot;
         if ProtectionRequest::new(&self.authority, pin, request.backup, request.level)? != request
             || pin.repository != self.head.repository
@@ -342,7 +360,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 write: true,
                 cost: Default::default(),
             }
-            .run(request, &mut previous)
+            .run(request, &mut previous, callback)
         })();
         let receipt = result.map_err(|cause: io::Error| {
             io::Error::new(

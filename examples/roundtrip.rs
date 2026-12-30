@@ -41,6 +41,7 @@ fn write(path: &Path) -> Result<()> {
         .unwrap()
         .version;
     repo.grant(&key.recipient()?, &[version])?;
+    repo.protect(Parity::RECOMMENDED)?;
     fs::write(
         path.join("reader"),
         [owner.identity()?, *key.secret()].as_flattened(),

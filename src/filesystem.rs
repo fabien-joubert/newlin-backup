@@ -83,7 +83,7 @@ fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
 pub(crate) fn walk<S: WriteStore>(
     dir: &Path,
     prefix: &str,
-    tx: &mut Transaction<'_, S>,
+    tx: &mut Transaction<'_, '_, S>,
 ) -> Result<()> {
     disk::dir(dir)?;
     let parent = fs::symlink_metadata(dir)?;
@@ -110,7 +110,7 @@ pub(crate) fn walk<S: WriteStore>(
     Ok(())
 }
 
-fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, S>) -> Result<()> {
+fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, '_, S>) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     let modified = Some(meta.modified()?);
     #[cfg(windows)]

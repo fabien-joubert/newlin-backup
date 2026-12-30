@@ -203,6 +203,17 @@ pub enum CheckScope {
     Tree,
     Repository,
 }
+/// Coverage and physical health are distinct. A successful restore can still
+/// require a new, healthy copy of the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtectionStatus {
+    Unchecked,
+    Disabled,
+    Incomplete,
+    Complete,
+    Degraded,
+    RepairRequired,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrityReport {
     pub scope: CheckScope,
@@ -210,12 +221,22 @@ pub struct IntegrityReport {
     pub protected_through: Option<Snapshot>,
     pub incidents: Vec<Incident>,
     pub checked_groups: usize,
+    pub configured: Option<Parity>,
+    pub active: Option<Parity>,
+    pub protection: ProtectionStatus,
     pub complete: bool,
 }
 impl IntegrityReport {
     /// A successful reconstruction never makes the original source healthy.
     pub fn healthy(&self) -> bool {
-        self.complete && self.incidents.is_empty()
+        self.complete
+            && self.incidents.is_empty()
+            && !matches!(
+                self.protection,
+                ProtectionStatus::Incomplete
+                    | ProtectionStatus::Degraded
+                    | ProtectionStatus::RepairRequired
+            )
     }
     fn new(snapshot: Snapshot, scope: CheckScope) -> Self {
         Self {
@@ -224,6 +245,9 @@ impl IntegrityReport {
             protected_through: None,
             incidents: vec![],
             checked_groups: 0,
+            configured: None,
+            active: None,
+            protection: ProtectionStatus::Unchecked,
             complete: false,
         }
     }
@@ -244,8 +268,26 @@ impl std::error::Error for IntegrityError {
     }
 }
 pub type IntegrityResult<T> = std::result::Result<(T, IntegrityReport), IntegrityError>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Backup,
+    Protection,
+    Repair,
+    Compaction,
+}
+pub(crate) fn progress(cb: &mut IntegrityCallback<'_>, phase: Phase, completed: u64) -> Result<()> {
+    if let Some(cb) = cb {
+        cb(IntegrityEvent::Progress { phase, completed })?;
+    }
+    Ok(())
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IntegrityEvent {
+    /// Cumulative completed items in the current phase.
+    Progress {
+        phase: Phase,
+        completed: u64,
+    },
     Incident(Incident),
     GroupChecked(usize),
     Verification {
@@ -310,6 +352,18 @@ impl<'a> Observer<'a> {
         Ok(())
     }
     fn finish<T>(mut self, result: Result<T>) -> IntegrityResult<T> {
+        if self.report.incidents.iter().any(|i| {
+            matches!(
+                i.kind,
+                ObjectKind::Pack | ObjectKind::Metadata | ObjectKind::Journal
+            ) && i.resolution != Resolution::Reread
+        }) {
+            self.report.protection = ProtectionStatus::RepairRequired;
+        } else if !self.report.incidents.is_empty()
+            && self.report.protection != ProtectionStatus::Incomplete
+        {
+            self.report.protection = ProtectionStatus::Degraded;
+        }
         let notify = self.send(IntegrityEvent::Finished {
             success: result.is_ok(),
         });

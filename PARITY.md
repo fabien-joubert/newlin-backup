@@ -22,7 +22,7 @@ fn backup(repo: &mut RepositoryWriter<Disk>, mut input: &[u8])
 }
 ```
 
-Set the policy after each open. `backup`, `backup_tree`, `backup_streams`, `backup_with` and `backup_once` all finish the same way. Data and the user snapshot commit first. Before returning success the writer then creates parity, checks readback and publishes a signed protection record. The snapshot header records the requested policy so an identified retry after a restart honors it even on a newly opened writer.
+A new repository starts with protection disabled. A staged change via `set_parity` persists when a new user snapshot commits. Call `configure_parity` to save a setting immediately without a user snapshot. This writes a journal record if the setting changes. Call `protect` to cover that record immediately or let the next protected backup do it. `backup`, `backup_tree`, `backup_streams`, `backup_with` and `backup_once` all finish the same way. Data and the user snapshot commit first. Before returning success the writer then creates parity, checks readback and publishes a signed protection record. The snapshot header records the requested policy so an identified retry after a restart honors it even on a newly opened writer.
 
 - **First use** covers all referenced packs, including deduplicated historical versions, and all required metadata. This can involve a full read of existing storage.
 - **Subsequent use** adds groups for the new objects. Existing groups retain their membership. Increasing the rate also strengthens older groups, reusing existing parity positions.
@@ -69,7 +69,22 @@ See [measured examples](QUALIFICATION-v3.md#parity-measurements) including a tin
 
 ## Resume after a protection failure
 
-The high-level backup functions retain their `std::io::Result` API. If the error contains `ProtectionError`, the snapshot already exists. Save the original request bytes if resuming later.
+Prefer `backup` or `backup_with_options`. Match their typed errors directly. On `PublicationUncertain`, reopen and reconcile with the same operation ID. On `Failed`, inspect the cause. On `ProtectionIncomplete`, resume as follows.
+
+```rust
+use steady_backup::*;
+fn save(repo: &mut RepositoryWriter<Disk>, mut data: &[u8]) -> std::io::Result<Option<ProtectionReceipt>> {
+    match repo.backup(&mut [Stream::new("export", &mut data)]) {
+        Ok(receipt) => Ok(receipt.protection),
+        Err(BackupError::ProtectionIncomplete(failure)) => {
+            repo.resume_protection(failure.request).map(Some)
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+```
+
+The convenience functions `backup_tree`, `backup_streams`, `backup_with` and `backup_once` retain their `std::io::Result` API. If the error contains `ProtectionError`, the snapshot already exists. Save the original request bytes if resuming later.
 
 ```rust
 use steady_backup::*;
@@ -117,9 +132,9 @@ fn restore(repo: &Repository<Disk>, version: Id, to: &Path) -> IntegrityResult<F
 }
 ```
 
-The callback is optional, synchronous and serialized. It can run on a worker thread and must be `Send`. It receives incident transitions, group and verification progress during a full scan, and a final outcome. Return an error to stop work. An error in the final notification cannot undo an already published file. Applications choose how to display events. The library sends no desktop alerts.
+Callbacks use the same event type for backup entries, protection groups, repair publications, verification and restore incidents. For backup and repair the returned result is authoritative. Check and restore deliver a final event as well. The callback is optional, synchronous and serialized. It can run on a worker thread and must be `Send`. During checks and restores it receives incident transitions, group and verification progress during a full scan, and a final outcome. Return an error to stop work. An error in the final notification cannot undo an already published file. Applications choose how to display events. The library sends no desktop alerts.
 
-Use `restore_with_report` for a version to a writer, `restore_stream_with_report` for a named stream, and `restore_tree_with_report` for a directory. Success returns the normal result and an `IntegrityReport`. Failure retains the partial report and cause in `IntegrityError`. Events may describe both detection and resolution. The final report lists each physical incident once. Discard streamed output on any failure. A successful file restore validates the final size and ordered digest, even after reconstruction. Disk exports require a fresh destination.
+Use `restore_with_report` for a version to a writer, `restore_stream_with_report` for a named stream, and `restore_tree_with_report` for a directory. Success returns the normal result and an `IntegrityReport`. Failure retains the partial report and cause in `IntegrityError`. Events may describe both detection and resolution. The final report lists each physical incident once. Discard streamed output on any failure. `ProtectionStatus` distinguishes unchecked coverage, disabled protection, incomplete coverage, full coverage, degraded redundancy and damage that requires repairing the source. A successful file restore validates the final size and ordered digest, even after reconstruction. Disk exports require a fresh destination.
 
 Ordinary owner restores also recover automatically. A scoped `Reader` keeps only its existing grants. The private repair catalog requires an owner-wide view. Ask the owner to recover a damaged repository without handing a reader the owner key.
 

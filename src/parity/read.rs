@@ -418,6 +418,9 @@ impl<S: ReadStore> Repository<S> {
     ) -> IntegrityResult<FileInfo> {
         self.restore_with_report(version, io::sink(), callback)
     }
+    pub fn check(&self) -> std::result::Result<IntegrityReport, IntegrityError> {
+        self.check_integrity(None)
+    }
     /// Read all original objects, including redundant copies, with fresh caches.
     /// Successful logical verification of a repaired view is not a receipt for the source.
     pub fn check_integrity(
@@ -438,6 +441,7 @@ impl<S: ReadStore> Repository<S> {
             })?;
             if let Some(c) = &catalog {
                 observer.report.protected_through = Some(c.dir.head);
+                observer.report.active = Some(c.dir.level);
                 c.check_copies(&self.store, &self.owner, &mut observer)?;
                 let mut failed = false;
                 for g in &c.groups {
@@ -480,13 +484,22 @@ impl<S: ReadStore> Repository<S> {
                     })
             })?;
             let covered = catalog.as_ref().map_or(0, |c| c.dir.head.sequence);
-            if covered < self.head.sequence
+            let configured = view.policy_raw()?;
+            let gap = covered < self.head.sequence
                 && view.snapshots_raw()?.iter().any(|info| {
                     info.id.sequence() > covered && info.requested_parity != Parity::Off
-                })
+                });
+            observer.report.configured = Some(configured);
+            observer.report.protection = if gap
+                || (configured != Parity::Off
+                    && (covered < self.head.sequence || observer.report.active < Some(configured)))
             {
-                observer.damage("q", Damage::Missing)?;
-            }
+                ProtectionStatus::Incomplete
+            } else if configured == Parity::Off && covered < self.head.sequence {
+                ProtectionStatus::Disabled
+            } else {
+                ProtectionStatus::Complete
+            };
             for idx in 0..observer.report.incidents.len() {
                 let i = &observer.report.incidents[idx];
                 if i.resolution == Resolution::Pending {

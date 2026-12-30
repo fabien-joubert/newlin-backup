@@ -17,6 +17,32 @@ steady-backup = { path = "../steady-backup" }
 
 Add `features = ["s3"]` inside the dependency table for S3. Pin the revision and the application's lockfile when deploying from Git. The previous `v0.1.0` release uses format 2.
 
+## Everyday API
+
+```rust,no_run
+use steady_backup::*;
+use std::path::Path;
+fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<BackupReceipt, BackupError> {
+    repo.backup(source)
+}
+
+fn inspect(repo: &Repository<Disk>, snapshot: SnapshotId, destination: &Path)
+    -> Result<(), Box<dyn std::error::Error>> {
+    let report = repo.check()?;
+    println!("{:?}", report.protection);
+    let (_, restored) = repo.restore_reported(snapshot, destination, None)?;
+    println!("{} incidents", restored.incidents.len());
+    Ok(())
+}
+```
+
+Use `repo.configure_parity(Parity::RECOMMENDED)?` once to remember 10% immediately, or `set_parity` to commit the preference with the next backup. A new repository starts with parity off. The last committed snapshot or explicit configuration wins, even after a restart. A one-off `protect` leaves that preference unchanged.
+
+- `backup` accepts a path, a mutable array or slice of named streams, or a `BackupSource`. The receipt contains the user snapshot and the protection receipt for this operation. `backup_with_options` adds compression, an optional operation ID and an event callback.
+- `check()` runs a full diagnostic. Check `configured`, `active`, `protected_through`, `protection` and `incidents`. An interrupted check has a partial report. Use `verify_all` for strict verification of the original copy.
+- `restore` accepts a snapshot ID, a (snapshot ID, stream name) pair or a version. Use `restore_reported` for the same choices with a report and optional callback.
+- `repair(empty_store)` rebuilds and verifies the entire history in another location. It returns a read-only repository and a recovery report. Check the destination's parity coverage as well. See [the parity guide](PARITY.md) for retry and reporting examples.
+
 ## First use
 
 Create a private empty directory. Choose exactly one unlock method for the new repository. The example uses a password supplied by the caller.
@@ -103,7 +129,7 @@ Stream names are unique within each snapshot. A stream can have up to 32 KiB of 
 
 **Use `Parity::RECOMMENDED` (10%) especially on storage without end-to-end file data checksums.** Even on [ZFS](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) or [Btrfs](https://btrfs.readthedocs.io/en/latest/Scrub.html), check the actual data checksum and redundancy configuration. Checksums detect damage. Repair requires enough intact information. Keep an independent backup because the parity lives in the same repository.
 
-Each writer starts with `Parity::Off`. Set the policy after opening the writer. `Five`, `Ten`, `Fifteen` and `Twenty` target 5%, 10%, 15% and 20%. The first protected backup covers existing history. Subsequent backups protect new objects immediately and raise older groups to the requested minimum.
+A repository starts with `Parity::Off`. Reopening restores the last committed policy. `Five`, `Ten`, `Fifteen` and `Twenty` target 5%, 10%, 15% and 20%. The first protected backup covers existing history. Subsequent backups protect new objects immediately and raise older groups to the requested minimum.
 
 ```rust,no_run
 use steady_backup::*;
@@ -111,10 +137,9 @@ use std::{io::Result, path::Path};
 
 fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<SnapshotInfo> {
     repo.set_parity(Parity::RECOMMENDED);
-    let info = repo.backup_tree(source)?;
-    let receipt = repo.last_protection().unwrap();
-    assert_eq!(receipt.request.backup, Some(info.id));
-    Ok(info)
+    let saved = repo.backup(source)?;
+    assert_eq!(saved.protection.unwrap().request.backup, Some(saved.id));
+    Ok(saved.snapshot)
 }
 
 fn extract(repo: &Repository<Disk>, version: Id, to: &Path) -> IntegrityResult<FileInfo> {

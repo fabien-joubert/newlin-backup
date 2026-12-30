@@ -547,6 +547,8 @@ fn old_request_cannot_be_redirected_to_a_later_or_foreign_backup() -> Result<()>
         .unwrap()
         .request;
     let mut fresh = Repository::open(s.clone(), KEY)?;
+    assert_eq!(fresh.parity(), Parity::Five);
+    fresh.set_parity(Parity::Off);
     save(&mut fresh, b"newer")?;
     let head = fresh.snapshot();
     let receipt = fresh.resume_protection(req)?;

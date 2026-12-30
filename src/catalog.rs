@@ -224,9 +224,74 @@ impl SnapshotEntry {
     }
 }
 
+// A configuration publication doesn't create an empty user snapshot.
+// The zero row is reserved for the latest explicit policy change.
+fn policy(value: &[u8], head: u64) -> Result<(u64, Parity)> {
+    let [seq, rate] = decode(value, 50)?;
+    let seq = u64::from_be_bytes(array(seq)?);
+    if seq < 2 || seq > head {
+        return Err(invalid("invalid policy position"));
+    }
+    let [rate] = array(rate)?;
+    Ok((
+        seq,
+        if rate == 0 {
+            Parity::Off
+        } else {
+            Parity::active(rate)?
+        },
+    ))
+}
+
+impl<S: WriteStore> RepositoryWriter<S> {
+    /// Persist a policy immediately, without a backup. The next backup creates
+    /// protection. Use protect() as well to cover existing data immediately.
+    pub fn configure_parity(&mut self, level: Parity) -> Result<()> {
+        self.ready()?;
+        if self.saved_parity()? != level {
+            let seq = self.head.next_sequence()?;
+            let mut roots = crate::index::Roots::parse(&self.state)?;
+            let mut catalog = roots.take_tree(&self.owner, CATALOG)?;
+            catalog.insert(
+                &self.store,
+                row(0, 0),
+                Zeroizing::new(encode(50, &[&seq.to_be_bytes(), &[level.percent()]])),
+            )?;
+            catalog.flush(&self.store)?;
+            roots.0[CATALOG] = catalog.root;
+            self.commit(roots.bytes())?;
+        }
+        self.parity = level;
+        Ok(())
+    }
+}
+
 impl<S: ReadStore> Repository<S> {
+    /// The last committed setting, including an interrupted protection attempt.
+    pub fn saved_parity(&self) -> Result<Parity> {
+        self.read_recovering(|repo| repo.policy_raw())
+    }
+    pub(crate) fn policy_raw(&self) -> Result<Parity> {
+        let catalog = Tree::new(self, CATALOG)?;
+        let key = row(0, self.head.sequence);
+        if let Some(value) = catalog.get(&self.store, &key)? {
+            return Ok(SnapshotInfo::parse(key, &value, self.head.sequence)?.requested_parity);
+        }
+        let (seq, level) = catalog
+            .get(&self.store, &row(0, 0))?
+            .map(|v| policy(&v, self.head.sequence))
+            .transpose()?
+            .unwrap_or((0, Parity::Off));
+        if seq == self.head.sequence {
+            return Ok(level);
+        }
+        Ok(self
+            .latest_raw()?
+            .filter(|i| i.id.sequence() > seq)
+            .map_or(level, |i| i.requested_parity))
+    }
     fn headers(&self, mut visit: impl FnMut(SnapshotInfo)) -> Result<()> {
-        Tree::new(self, CATALOG)?.scan(&self.store, None, |key, value| {
+        Tree::new(self, CATALOG)?.scan(&self.store, Some(row(0, 0)), |key, value| {
             if key[..8] != [0; 8] {
                 return Ok(false);
             }
@@ -323,7 +388,9 @@ impl<S: ReadStore> Repository<S> {
         let mut names = BTreeMap::new();
         let (mut count, mut entries) = (0, 0);
         tree.scan(&self.store, None, |key, value| {
-            if key[..8] == [0; 8] {
+            if key == row(0, 0) {
+                policy(value, self.head.sequence)?;
+            } else if key[..8] == [0; 8] {
                 let info = SnapshotInfo::parse(key, value, self.head.sequence)?;
                 count += 1;
                 if info.entries > 0 {

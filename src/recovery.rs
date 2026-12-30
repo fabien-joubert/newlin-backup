@@ -203,7 +203,7 @@ pub fn recover_with_options<T: WriteStore>(
     head: Snapshot,
     mode: RecoveryMode,
 ) -> Result<(Repository<T>, RecoveryReport)> {
-    recover(sources, target, owner, head, mode, None)
+    recover(sources, target, owner, head, mode, None, None)
 }
 
 /// Start or resume a single recovery using a dedicated, exclusive external
@@ -216,7 +216,7 @@ pub fn recover_resumable<T: WriteStore>(
     mode: RecoveryMode,
     state: &mut dyn AnchorStore,
 ) -> Result<(Repository<T>, RecoveryReport)> {
-    recover(sources, target, owner, head, mode, Some(state))
+    recover(sources, target, owner, head, mode, Some(state), None)
 }
 
 /// Only a validated external recovery record can authorize resuming into an
@@ -285,6 +285,7 @@ fn recover<T: WriteStore>(
     head: Snapshot,
     mode: RecoveryMode,
     state: Option<&mut dyn AnchorStore>,
+    mut callback: IntegrityCallback<'_>,
 ) -> Result<(Repository<T>, RecoveryReport)> {
     let location = target.location()?;
     if sources.is_empty()
@@ -386,6 +387,11 @@ fn recover<T: WriteStore>(
             ensure(&target, &access::mailbox(&root.delivery)?, &root.delivery)?;
         }
         ensure(&target, &commit_name(current.sequence), &raw)?;
+        parity::progress(
+            &mut callback,
+            Phase::Repair,
+            head.sequence - current.sequence + 1,
+        )?;
         current.sequence -= 1;
         current.digest = root.previous;
     }
@@ -396,7 +402,17 @@ fn recover<T: WriteStore>(
         None
     };
     let repo = Repository::open_at(target, owner, head)?;
-    let receipt = repo.verify_all(4096, |_| Ok(()))?;
+    let receipt = repo.verify_with_progress(4096, |p| {
+        if let Some(cb) = &mut callback {
+            cb(IntegrityEvent::Verification {
+                phase: p.phase,
+                publications: p.publications,
+                versions: p.versions,
+                logical_bytes: p.logical_bytes,
+            })?;
+        }
+        Ok(())
+    })?;
     if receipt.location() != location {
         return Err(invalid("recovery destination changed"));
     }
@@ -412,6 +428,25 @@ fn recover<T: WriteStore>(
 }
 
 impl<S: ReadStore> Repository<S> {
+    /// Reconstruct and verify the full history in a fresh store. Never mutate the source.
+    pub fn repair<T: WriteStore>(&self, target: T) -> Result<(Repository<T>, RecoveryReport)> {
+        self.repair_with_progress(target, None)
+    }
+    pub fn repair_with_progress<T: WriteStore>(
+        &self,
+        target: T,
+        callback: IntegrityCallback<'_>,
+    ) -> Result<(Repository<T>, RecoveryReport)> {
+        recover(
+            &[&self.store],
+            target,
+            ViewKey::from_secret(self.head.repository, self.owner.secret())?,
+            self.head,
+            RecoveryMode::FullHistory,
+            None,
+            callback,
+        )
+    }
     /// Push only signed successors to an existing copy. The caller retains
     /// the last acknowledged pin. Replaying a lost response is safe. This
     /// returns a copied pin, never a full verification receipt.

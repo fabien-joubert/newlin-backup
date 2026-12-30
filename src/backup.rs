@@ -41,14 +41,98 @@ pub enum BackupSource<'a, 'b> {
     Streams(&'a mut [Stream<'b>]),
 }
 
-pub(crate) struct Transaction<'a, S> {
+impl<'a> From<&'a Path> for BackupSource<'a, 'a> {
+    fn from(p: &'a Path) -> Self {
+        Self::Directory(p)
+    }
+}
+impl<'a> From<&'a std::path::PathBuf> for BackupSource<'a, 'a> {
+    fn from(p: &'a std::path::PathBuf) -> Self {
+        Self::Directory(p)
+    }
+}
+impl<'a, 'b> From<&'a mut [Stream<'b>]> for BackupSource<'a, 'b> {
+    fn from(streams: &'a mut [Stream<'b>]) -> Self {
+        Self::Streams(streams)
+    }
+}
+impl<'a, 'b, const N: usize> From<&'a mut [Stream<'b>; N]> for BackupSource<'a, 'b> {
+    fn from(streams: &'a mut [Stream<'b>; N]) -> Self {
+        Self::Streams(streams)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BackupOptions {
+    pub compression: Compression,
+    /// Save this before starting if you need to retry a lost publication response.
+    pub operation: Option<OperationId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackupReceipt {
+    pub snapshot: SnapshotInfo,
+    /// A receipt for this operation only. None when parity was disabled.
+    pub protection: Option<ProtectionReceipt>,
+}
+impl std::ops::Deref for BackupReceipt {
+    type Target = SnapshotInfo;
+    fn deref(&self) -> &SnapshotInfo {
+        &self.snapshot
+    }
+}
+#[derive(Debug)]
+pub enum BackupError {
+    Failed(io::Error),
+    /// Reopen before retrying with the same operation ID.
+    PublicationUncertain {
+        operation: Option<OperationId>,
+        cause: io::Error,
+    },
+    /// The snapshot exists. Resume the request without reading the input.
+    ProtectionIncomplete(Box<ProtectionError>),
+}
+impl BackupError {
+    pub fn cause(&self) -> &io::Error {
+        match self {
+            Self::Failed(e) | Self::PublicationUncertain { cause: e, .. } => e,
+            Self::ProtectionIncomplete(e) => &e.cause,
+        }
+    }
+}
+impl std::fmt::Display for BackupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(e) => e.fmt(f),
+            Self::PublicationUncertain { .. } => {
+                f.write_str("publication uncertain, reopen before retrying")
+            }
+            Self::ProtectionIncomplete(e) => e.fmt(f),
+        }
+    }
+}
+impl std::error::Error for BackupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.cause())
+    }
+}
+impl From<BackupError> for io::Error {
+    fn from(err: BackupError) -> Self {
+        match err {
+            BackupError::Failed(e) | BackupError::PublicationUncertain { cause: e, .. } => e,
+            BackupError::ProtectionIncomplete(e) => io::Error::new(e.cause.kind(), *e),
+        }
+    }
+}
+pub(crate) struct Transaction<'a, 'b, S> {
+    callback: &'a mut IntegrityCallback<'b>,
     batch: Option<Batch<'a, S>>,
     catalog: Tree,
     info: SnapshotInfo,
     fingerprint: State,
 }
 
-impl<S: WriteStore> Transaction<'_, S> {
+impl<S: WriteStore> Transaction<'_, '_, S> {
     pub(crate) fn add(
         &mut self,
         kind: EntryKind,
@@ -90,19 +174,60 @@ impl<S: WriteStore> Transaction<'_, S> {
             42,
             &[&details, metadata, &len.to_be_bytes(), &actual],
         )));
-        Ok(())
+        parity::progress(self.callback, Phase::Backup, self.info.entries)
     }
 }
 
 impl<S: WriteStore> RepositoryWriter<S> {
-    pub fn backup(&mut self, source: BackupSource<'_, '_>) -> Result<SnapshotInfo> {
-        self.backup_with(source, Compression::default(), None)
+    pub fn backup<'a, 'b: 'a>(
+        &mut self,
+        source: impl Into<BackupSource<'a, 'b>>,
+    ) -> std::result::Result<BackupReceipt, BackupError> {
+        self.backup_with_options(source, BackupOptions::default(), None)
+    }
+    pub fn backup_with_options<'a, 'b: 'a>(
+        &mut self,
+        source: impl Into<BackupSource<'a, 'b>>,
+        options: BackupOptions,
+        mut callback: IntegrityCallback<'_>,
+    ) -> std::result::Result<BackupReceipt, BackupError> {
+        let snapshot = self
+            .transaction(
+                source.into(),
+                options.compression,
+                options.operation,
+                &mut callback,
+            )
+            .map_err(|cause| {
+                if self.uncertain {
+                    BackupError::PublicationUncertain {
+                        operation: options.operation,
+                        cause,
+                    }
+                } else {
+                    BackupError::Failed(cause)
+                }
+            })?;
+        let protection = self.protect_backup(snapshot, &mut callback).map_err(|e| {
+            match e.downcast::<ProtectionError>() {
+                Ok(p) => BackupError::ProtectionIncomplete(Box::new(p)),
+                Err(e) => BackupError::Failed(e),
+            }
+        })?;
+        Ok(BackupReceipt {
+            snapshot,
+            protection,
+        })
     }
     pub fn backup_tree(&mut self, path: impl AsRef<Path>) -> Result<SnapshotInfo> {
-        self.backup(BackupSource::Directory(path.as_ref()))
+        self.backup_with(
+            BackupSource::Directory(path.as_ref()),
+            Compression::default(),
+            None,
+        )
     }
     pub fn backup_streams(&mut self, streams: &mut [Stream<'_>]) -> Result<SnapshotInfo> {
-        self.backup(BackupSource::Streams(streams))
+        self.backup_with(BackupSource::Streams(streams), Compression::default(), None)
     }
     /// Retry this exact ordered set of inputs. New backups need no saved ID.
     pub fn backup_once(
@@ -117,6 +242,24 @@ impl<S: WriteStore> RepositoryWriter<S> {
         source: BackupSource<'_, '_>,
         compression: Compression,
         operation: Option<OperationId>,
+    ) -> Result<SnapshotInfo> {
+        Ok(self
+            .backup_with_options(
+                source,
+                BackupOptions {
+                    compression,
+                    operation,
+                },
+                None,
+            )?
+            .snapshot)
+    }
+    fn transaction(
+        &mut self,
+        source: BackupSource<'_, '_>,
+        compression: Compression,
+        operation: Option<OperationId>,
+        callback: &mut IntegrityCallback<'_>,
     ) -> Result<SnapshotInfo> {
         compression.validate()?;
         let kind = match &source {
@@ -165,6 +308,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             kind,
         };
         let mut tx = Transaction {
+            callback,
             batch,
             catalog: Tree::new(self, CATALOG)?,
             info,
@@ -193,6 +337,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             mut catalog,
             info,
             mut fingerprint,
+            ..
         } = tx;
         let params: Id = array(&fingerprint.finalize())?;
         let Some(batch) = batch else {
@@ -204,7 +349,6 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 session.open_file(entry.version)?.verify_all()?;
             }
             let info = self.snapshot_info(id)?;
-            self.protect_backup(info)?;
             return Ok(info);
         };
         let mut roots = batch.finish()?;
@@ -221,7 +365,6 @@ impl<S: WriteStore> RepositoryWriter<S> {
         } else {
             self.commit(roots.bytes())?;
         }
-        self.protect_backup(info)?;
         Ok(info)
     }
 }

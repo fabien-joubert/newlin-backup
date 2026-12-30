@@ -101,8 +101,8 @@ mod parity;
 mod repository;
 pub use parity::{
     CheckScope, Damage, Incident, IntegrityCallback, IntegrityError, IntegrityEvent,
-    IntegrityReport, IntegrityResult, ObjectKind, Parity, ProtectionCost, ProtectionError,
-    ProtectionReceipt, ProtectionRequest, Resolution,
+    IntegrityReport, IntegrityResult, ObjectKind, Parity, Phase, ProtectionCost, ProtectionError,
+    ProtectionReceipt, ProtectionRequest, ProtectionStatus, Resolution,
 };
 pub use repository::{Repository, RepositoryWriter};
 mod disk;
@@ -112,7 +112,7 @@ pub use file::{FileInfo, Restore};
 mod backup;
 mod catalog;
 mod filesystem;
-pub use backup::{BackupSource, Stream};
+pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};
 pub use catalog::{EntryKind, SnapshotEntry, SnapshotId, SnapshotInfo, SnapshotKind};
 mod codec;
 pub use codec::Compression;

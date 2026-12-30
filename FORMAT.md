@@ -69,6 +69,8 @@ The private pack inventory is empty or starts with a 32-byte predecessor ID foll
 
 Every user backup publishes one ordered set of entries in the same root as its content, catalog and optional operation outcome. A rights decision, a low-level version and an index rebuild leave the set of user backups unchanged. A snapshot ID has the publication sequence in its first eight bytes and 24 random bytes. Always compare the complete ID.
 
+Starting with 0.3.0, an optional reserved catalog key of 32 zero bytes stores `R(50, sequence, rate)`. The sequence is the explicit configuration publication and the one-byte rate is 0, 5, 10, 15 or 20. This row contributes no user snapshot. The newest user header or explicit setting selects the policy. Without either, the setting is off. Old V3 repositories need no rewrite. Readers predating this extension cannot interpret the explicit configuration row, so upgrade all readers before using `configure_parity`.
+
 Catalog keys concatenate two unsigned 64-bit integers and 16 zero bytes. A header at `(0, sequence)` stores `R(43, snapshot_id, flags, created_unix_seconds, entry_count)`. The first byte of flags is 1 for a directory tree and 2 for streams. A protected backup appends exactly one byte containing 5, 10, 15 or 20. A single byte of flags requests no parity. This recorded intent lets a replay finish protection after losing the commit response. Only the signed protection directory confirms coverage.
 
 Catalog rows at `(sequence, ordinal)` hold version IDs, with contiguous ordinals starting at one. Rows are encrypted with the catalog table's index context. Full verification checks membership, names, counts, parent directories, manifests and content.

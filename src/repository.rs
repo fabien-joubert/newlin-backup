@@ -118,7 +118,7 @@ pub struct RepositoryWriter<S> {
     pub(crate) parity: crate::Parity,
     pub(crate) protection: Option<crate::ProtectionReceipt>,
     anchor: Option<Anchor>,
-    uncertain: bool,
+    pub(crate) uncertain: bool,
     prepared: bool,
 }
 impl<S> std::ops::Deref for RepositoryWriter<S> {
@@ -275,7 +275,7 @@ impl<S: WriteStore> Repository<S> {
         let (authority, first) = unlock_owner(&store, credentials)?;
         let view = Self::discover(store, authority.view_key()?, first)?;
         Ok(RepositoryWriter {
-            parity: Default::default(),
+            parity: view.saved_parity()?,
             protection: None,
             view,
             authority,
@@ -372,6 +372,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         if writer.head.sequence == 0 {
             writer.commit(vec![])?;
         }
+        writer.parity = writer.saved_parity()?;
         Ok(writer)
     }
     pub(crate) fn ready(&mut self) -> Result<()> {

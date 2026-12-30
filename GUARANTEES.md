@@ -37,7 +37,7 @@ The storage observer learns object names, sizes, counts, publication order, timi
 
 ## Optional protection
 
-The [parity guide](PARITY.md) describes the space tradeoff and API. Protection is opt-in per writer. A signed user snapshot can exist before its protection completes. A protection error identifies that committed snapshot and carries an authenticated retry request. A successful receipt covers the requested pin at finalization. An incremental operation inherits previously confirmed groups. It does not scrub all earlier packs or guarantee continued availability.
+The [parity guide](PARITY.md) describes the space tradeoff and API. Protection is opt-in and the last committed preference is restored on open. A signed user snapshot can exist before its protection completes. A protection error identifies that committed snapshot and carries an authenticated retry request. A successful receipt covers the requested pin at finalization. An incremental operation inherits previously confirmed groups. It does not scrub all earlier packs or guarantee continued availability.
 
 Loss tolerance is per group of stored bytes. Losing a parity position consumes one position of that group's budget. All objects bundled into one metadata unit share its recovery position. Substituted data, indexes, directories, pages and parity must pass their independent expected digest or authentication checks before use. The signed directory binds the exact repository and pin. Losing every required copy of the bootstrap, directory or a catalog page can prevent recovery. No parity scheme here tolerates total loss of the namespace.
 
