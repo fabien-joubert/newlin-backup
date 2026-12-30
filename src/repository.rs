@@ -118,6 +118,8 @@ pub struct RepositoryWriter<S> {
     pub(crate) authority: Owner,
     pub(crate) parity: crate::Parity,
     pub(crate) protection: Option<crate::ProtectionReceipt>,
+    pub(crate) navigation: crate::BrowseOptions,
+    pub(crate) index_attempt: Option<crate::IndexAttempt>,
     pub(crate) parity_cache: crate::parity::Cache,
     anchor: Option<Anchor>,
     pub(crate) uncertain: bool,
@@ -286,6 +288,8 @@ impl<S: WriteStore> Repository<S> {
         let mut writer = RepositoryWriter {
             parity: Default::default(),
             protection: None,
+            navigation: Default::default(),
+            index_attempt: None,
             parity_cache: Default::default(),
             view: Self {
                 opening: Vec::new(),
@@ -333,6 +337,8 @@ impl<S: WriteStore> Repository<S> {
         Ok(RepositoryWriter {
             parity: view.saved_parity()?,
             protection: None,
+            navigation: Default::default(),
+            index_attempt: None,
             parity_cache: Default::default(),
             view,
             authority,
@@ -358,6 +364,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
             view,
             authority,
             protection: None,
+            navigation: Default::default(),
+            index_attempt: None,
             parity_cache: Default::default(),
             anchor: None,
             uncertain: false,
@@ -432,6 +440,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
         let mut writer = Self {
             parity: Default::default(),
             protection: None,
+            navigation: Default::default(),
+            index_attempt: None,
             parity_cache: Default::default(),
             view: Repository {
                 opening: Vec::new(),

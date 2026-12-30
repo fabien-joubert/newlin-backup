@@ -32,6 +32,10 @@ for i in 1 through bound:
 
 Here `Open` uses the nonce prefix and authenticates the ciphertext and AAD before releasing plaintext. Names such as `ROOTKEY1` stand for derived keys. Never serialize a parsed structure again to obtain signature input or AAD.
 
+## Find a snapshot path
+
+A reader can always scan the catalog and validate its manifests. To avoid the scan, follow the [optional navigation format](FORMAT.md#optional-navigation-index). Select the first child whose upper key covers the requested key. Check the matching leaf and its boundaries. Validate the resulting rank in the V3 catalog before restoring. A failed page read cannot prove an absent path. A restricted reader derives its projection exclusively from its signed deliveries.
+
 ## Look up a version
 
 For each table in the current directory parse `R(37)`. A run is one immutable search tree. A journal change is an input to replay. Search only the runs for a current lookup. For each root, newest first, perform this descent.

@@ -261,7 +261,7 @@ def api(directory):
              "[Create a repository](API-Repository.md#init) · "
              "[Back up](API-RepositoryWriter.md#backup) · "
              "[Restore](API-Repository.md#restore) · [Salvage](API-Salvage.md#open) · "
-             "[Compare backups](DIFF.md)", "",
+             "[Browse a snapshot](NAVIGATION.md) · [Compare backups](DIFF.md)", "",
              "A [writer](API-RepositoryWriter.md) also has the read methods of "
              "[Repository](API-Repository.md). Both backends implement "
              "[ReadStore](API-ReadStore.md) and [WriteStore](API-WriteStore.md).", "",

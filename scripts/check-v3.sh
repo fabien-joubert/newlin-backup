@@ -30,6 +30,14 @@ for base in $releases; do
         shift
         cargo run --locked --quiet --release --example "$example" -- "$@"
     )
+    # Add a test driver only. The frozen production code stays byte-identical.
+    cat scripts/navigation_s3.rs >> "$root/base/src/s3_tests.rs"
+    (cd "$root/base" && CARGO_TARGET_DIR="$root/base/target" cargo test --locked --release --features s3 --lib --no-run --message-format=json > "$root/build.json")
+    frozen=$(python3 -c 'import json,sys
+binary, = [r["executable"] for r in map(json.loads, sys.stdin) if r.get("executable") and r["target"]["name"] == "steady_backup"]
+print(binary)' < "$root/build.json")
+    STEADY_FROZEN_S3="$frozen" \
+        cargo test --release --locked --features s3 --lib s3::tests::frozen_s3_interop -- --ignored --exact
     for direction in older-writes newer-writes; do
         echo "V3: $direction"
         if [ "$direction" = older-writes ]; then
@@ -53,6 +61,7 @@ for base in $releases; do
                 echo "$base $direction $secret step=$step writer/reader=$side"
                 run "$side" alternate "$root/$direction-$secret" "$step" "$secret"
             done
+            run . navigation_check "$root/$direction-$secret" "$secret" "$root/without-index-$direction-$secret"
         done
     done
 done
@@ -61,6 +70,8 @@ done
 cargo build --locked --release --lib
 release_dir="${CARGO_TARGET_DIR:-target}/release"
 rustdoc --edition 2024 --test SALVAGE.md -L "dependency=$release_dir/deps" \
+    --extern "steady_backup=$release_dir/libsteady_backup.rlib"
+rustdoc --edition 2024 --test NAVIGATION.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
 rustdoc --edition 2024 --test DIFF.md -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib"
@@ -99,6 +110,7 @@ echo "Offline guide round trip passed"
 
 cargo package --locked --list --allow-dirty > "$work/package-files"
 for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
+    NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
     DIFF.md src/diff/*.rs src/diff/bytes/*.rs tests/diff.rs \
     scripts/manual/reference.py scripts/manual/dependencies.json \
     scripts/manual/guide/*.md scripts/manual/figures/*.svg; do

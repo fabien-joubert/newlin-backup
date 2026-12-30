@@ -12,7 +12,7 @@ Read the [introduction](scripts/manual/guide/introduction.md), [back up a folder
 
 Download the `steady-backup-v3` artifact from CI, extract it and open `index.html`. The archive includes Markdown, standalone SVGs, the license and public test objects. No server, scripts or network connection are needed to read it. Never use example credentials for real data.
 
-The **Technical manual** link opens the detailed [restore](RESTORE.md), [salvage](SALVAGE.md) and [protection](PARITY.md) procedures. It also covers [architecture](ARCHITECTURE.md), [threat scenarios](GUARANTEES.md#threat-scenarios), [format 3](FORMAT.md), [reader implementation](READER.md), [vectors](VECTORS.md), [complexity](ALGORITHMS.md) and [compatibility](COMPATIBILITY.md).
+The **Technical manual** link opens the detailed [restore](RESTORE.md), [navigation](NAVIGATION.md), [salvage](SALVAGE.md) and [protection](PARITY.md) procedures. It also covers [architecture](ARCHITECTURE.md), [threat scenarios](GUARANTEES.md#threat-scenarios), [format 3](FORMAT.md), [reader implementation](READER.md), [vectors](VECTORS.md), [complexity](ALGORITHMS.md) and [compatibility](COMPATIBILITY.md).
 
 Build from the repository root with Python 3.10 or later, the native build prerequisites below and Rust 1.95.0 as used in CI. On Windows use `Scripts/python.exe` inside the virtual environment.
 
@@ -266,6 +266,8 @@ Generate and save the fresh key before starting. Alternatively supply a fresh pa
 Stop writers during full compaction. Publishing independently to the old and new locations can fork history. If the original used an anchor, keep it with the original only. Use autonomous open on the new copy. Full compaction uses the highest of the snapshot requests, the saved policy, the active catalog rate and the minimum rate needed to explain each retained group's shard count. It keeps the saved setting for future backups. You can interrupt the copy through the `Phase::Repair` progress callback in `compact_with_progress`. It can change which failures are recoverable together. Compacting small repositories may increase their size. Compare `usage()` at rest on both locations. It includes unreachable objects but excludes directory allocation, provider versions and billing overhead. Reclaim physical space by retiring the old location under your own retention policy after acceptance.
 
 ## Large repositories
+
+Use [snapshot navigation](NAVIGATION.md) for a single tree file, a directory page or a resumable walk. `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?` verifies the selected version and installs it exclusively. `entries(id)` still validates the full catalog. New backups build an optional signed path index. Check `writer.last_index_attempt()` for an independent warning and call `writer.build_path_index(id, Default::default())?` for older backups.
 
 If your application already accepted a verified journal position, retain its `Snapshot::to_bytes()` outside the repository. Pass that trusted position to `Repository::open_since(store, credentials, trusted)` or `open_read_only_since`. These operations authenticate genesis, check that exact boundary and verify each later publication. A stale listing or mismatched boundary fails. Use ordinary open on a new client and `verify_all` to recheck the complete history.
 

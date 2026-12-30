@@ -33,6 +33,8 @@ Storage keys use lowercase hex. Disk objects use a directory named by the last t
 | `k` | 64 hex digits | Locator for a copy of an encrypted parity catalog page |
 | `q` | 64 hex digits | Signed protection directory, keyed by journal sequence (16), percentage (46) and copy number (2), all zero-padded hex |
 | `r` | 64 hex digits | Private keyed operation or attempt locator, or a recovery marker |
+| `i` | 64 hex digits | Optional signed navigation root, located with a view key |
+| `j` | 64 hex digits | Random object holding independently authenticated navigation ranges |
 | `v3t` | 62 hex digits | Reserved S3 probe outside signed history |
 
 The genesis key is `c0000000000000001`. Read and validate this key before any write probe. The public header selects one unlock method. A new namespace must be empty apart from recognized S3 probes. Directory contents and object listings are never proof of a complete history.
@@ -100,6 +102,37 @@ Each member manifest carries context `R(40, snapshot_id, descriptor)`. The descr
 Trees list parents before descendants and store relative paths with slash separators. The root is implicit. Names are unique within a snapshot. A grant exposes the name and metadata in each authorized manifest, including ancestor names in its path. It gives no catalog key.
 
 Header and policy sequences are in `[2, journal_head]`. Stream backups require at least one entry. A directory tree can be empty. Every entry name is valid UTF-8 of length 1 through 4,096 bytes with no NUL. For time fields a reader converting to native timestamps must check representability, including negative values. See [path checks](READER.md#restore-the-file) before extraction.
+
+## Optional navigation index
+
+All original V3 records are unchanged. A reader can ignore every `i` and `j` object. These objects are outside the journal, the recovery inventory and the parity groups. Losing them costs performance. They cannot grant access, change a snapshot or establish freshness. Full verification of V3 data does not certify their availability.
+
+### Binding and publication
+
+Obtain the exact publication `P` of the snapshot by following authenticated predecessors from the selected head. Use the canonical `R(1, repository, sequence, digest)` for P. Match the entire snapshot ID and read the header from the selected V3 catalog. Derive two subkeys from the wide view seed by the same KDF rule as `INDEX002`. The eight ASCII bytes `PATHIDX1` derive the encryption key E and `PATHLOC1` derive the locator key L.
+
+1. Form the private binding `A = R(1003, P, snapshot_id, u64(count), u8(kind))`. The kind is 1 for a tree and 2 for streams. Never publish A in clear.
+2. For each one-byte slot t from 0 through 31, the key is `i` followed by the lowercase hex of keyed BLAKE2b-256 over `R(1004, A, u8(t))` using L. Probe in order to the first missing key. Keep the highest verified root encountered. Invalid occupied slots can be skipped. An inconclusive read or no usable root permits fallback to V3.
+3. At this key check the repository signature in `R(2, body, signature)`. Require `body = R(1005, ASCII(storage_key), u8(t), ciphertext)`. Decrypt the ciphertext with E and A to get `R(1006, u8(level), link)`. The level is at most 23. An empty tree has count zero, level zero and a zero-length link. Every other root references a page.
+4. Sign only after complete membership, ordinal, descriptor, parent and uniqueness checks. Ingest can use the rows the publisher itself just committed. A rebuild resolves V3 catalog ordinals 1 through count and authenticates each manifest. Read back newly created objects, then publish the root last. A replacement takes the next free slot. If none remains, signal failure and retain V3 access. A lost create response is accepted only after exact readback and durability confirmation.
+
+### Navigation pages
+
+A link is `R(1002, object_id, u32(offset), u32(length), digest)`. The object name is `j` followed by the lowercase hex of its random 32-byte ID. Each object holds at most 4 MiB of concatenated independent ciphertexts. Reject any range outside this bound. Check the exact length and unkeyed BLAKE2b-256 of the referenced ciphertext against the parent link before opening it with E and A. An owner-wide view key alone cannot replace a page under the signed root.
+
+A page is `R(1007, u8(level), records)` of at most 65,536 plaintext bytes. Concatenate a two-byte big-endian length and that many bytes for each record. Require at least one record and no trailing data. The level must decrease by one on every edge.
+
+- Level zero holds `R(1001, u64(ordinal), version_id, u64(size), descriptor)`. Use the exact `R(41, kind, name, timestamp)` descriptor and all validation rules from the V3 manifest. Ordinals must be positive and within count. Derive the path key from the entry.
+- An internal record is `R(1008, inclusive_upper_key, link)`. The last key of each child must match its upper key. Its lower boundary is exclusive and comes from the previous child or inherited lower boundary. A reader may skip subtrees whose certified intervals cannot intersect the query.
+- A tree key consists of parent path bytes, one zero byte and basename bytes. The implicit root has an empty parent path. A stream key consists of one zero byte and the complete stream name. Require strictly increasing unsigned byte order. No normalization or case folding occurs. For a directory seek its parent-prefix bytes including the separator, stopping before the prefix followed by `ff`. Validate the final count on a full walk.
+
+The signed projection proves names at publication time. For a restore, independently compare the V3 catalog row and version handle, open the authorized manifest, compare the snapshot, name, type, timestamp and size, then verify every content block, total length and final digest. An inaccessible neighboring manifest cannot change the signed path proof. Without a usable proof, authenticate the catalog or return uncertainty.
+
+### Resume tokens
+
+These are application-held opaque values. They are never required in the repository. Derive `PATHCUR1` from the view seed or `GRNTCUR1` from the restricted reader seed. For a global view the scope digest is `H(P)`. For a restricted view start with `H(R(1010, repository, recipient_id))` and fold each distinct selected ordinal in ascending order as `H(R(1011, previous_digest, u64(ordinal), signed_delivery_position))`. Each position is an encoded `R(1, ...)`. Reauthenticate the grants.
+
+Use `R(1012, scope_digest, snapshot_id, flags, directory)` as AAD. Flags contain three bytes for directory mode (0 or 1), requested manifest checking (0 or 1) and ordering version (1). Directory is empty for a full walk or the root. Seal the last accepted path key and resume strictly after that key. A rebuild changes physical page boundaries without changing this order. A valid older cursor can be replayed.
 
 ## Optional protection records
 

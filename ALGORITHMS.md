@@ -26,7 +26,55 @@ When a bound uses a variable such as height, it shows the work up to the format 
 
 **Range scan.** Merge one sorted cursor per run. Each emitted key requires scanning the heads to find the minimum and advancing all matching cursors. The newest run wins ties. Work is O(E + R × K) for row visits and head comparisons, plus page processing and initial seeks. Cursor state is O(R × (h + 1) × A) bytes in the worst case, plus caches and the consumer's retained output. A scan can read old occurrences of a key that it emits only once.
 
-**Lookup by name.** The current stream API materializes N entries, even if the first matches. Add N version lookups, N manifest decodes, the catalog range scan and O(N log(N + 1)) ordered-map comparisons for names. Each string comparison can inspect a common prefix. Entry storage takes O(N + S) in addition to the session. A known version ID bypasses that enumeration. Consequently one unreadable unrelated manifest can block a by-name restore.
+**Legacy lookup by name.** The original `restore_stream` API materializes N entries, even if the first matches. Add N version lookups, N manifest decodes, the catalog range scan and O(N log(N + 1)) ordered-map comparisons for names. Each string comparison can inspect a common prefix. Entry storage takes O(N + S) in addition to the session. A known version ID bypasses that enumeration. Consequently one unreadable unrelated manifest can block a by-name restore.
+
+## Snapshot navigation
+
+`snapshot_info` and the list of snapshot headers do not open entry manifests. The older `entries` API retains a vector and a separate ordered name map for one snapshot. It never needs all raw manifests in memory at once. For two million entries with 64-byte average names, two copies of the names and two 32-byte IDs already account for 384,000,000 bytes. Vector slots, timestamps, tree nodes, allocator overhead and caches add to that estimate. On a cold S3 view, the inventory alone needs two million manifest range reads, plus V3 index requests. A named stream restore opens the selected manifest again. The old tree API restores the entire tree. A previously known version has always bypassed the inventory.
+
+For [snapshot navigation](NAVIGATION.md), let H be the page height including the leaf, L the number of pages covering a directory and k its returned children. Costs below assume a valid signed index, full rights, fixed page and path bounds, and an open view. Count journal authentication, V3 index probes, damage and recovery separately.
+
+| Operation | Original inventory route | Authenticated path index |
+| --- | --- | --- |
+| Resolve one path | N version lookups, N manifests, O(N log(N + 1)) name comparisons | O(H) navigation pages, O(log(N + 1)) for a balanced tree |
+| Restore B bytes | Inventory if selecting by name, then decode | O(H) pages, catalog and version lookups, one manifest and O(B) payload work at fixed codec limits |
+| List k children | Inventory and filter | O(H + L) pages and O(k) results, zero manifest reads by default |
+| Walk the snapshot | O(N + S) retained entry data and N manifests | O(N + S) work over the pages, one descent stack of at most 24 pages and bounded buffers |
+| Check listed manifests | Global on the old route | k catalog and version probes and k manifest opens in addition to the selected pages |
+
+The view authenticates the header, follows the journal back to the original publication when needed and probes at most 32 root slots. An older publication can require one journal read per intervening position plus its own. A healthy new index normally requires two root probes including the first empty slot. The view caches up to four decrypted pages. Each uncached page uses one ranged GET on S3. A custom store implementing `range` by whole-object reads may fetch up to 4 MiB per navigation page. A new request after a pause seeks again. Repeating very small pages adds O(H) work per request.
+
+On ingest the writer passes metadata directly to the sorter. A directory contributes a parent marker that sorts immediately before its children. The merge checks that each required marker exists, that the parent rank precedes the child and that names are unique across runs. Repeated grants for a version are collapsed within the authorized view. The sorter uses O(N log(N + 1)) comparisons and O(N + S) temporary space. With R initial runs, groups of eight take O(1 + log₈ R) merge passes. At most eight input streams and one output are open during a merge. Each temporary run uses an independent random key and authenticated record positions. Record comparisons can examine long common prefixes.
+
+With no scratch space, keep a bounded prefix in a maximum heap, advance by the full logical sort key including rank and repeat. For K comparable records per batch this can require O(N × ⌈N/K⌉) manifest reads and O(log(K + 1)) heap work per candidate. At two million entries and 100,000 per batch this can reach 40 million manifest reads. Rebuilding an absent index with scratch normally needs one manifest scan. A missing proof can also require a second, tolerant search for a recovery candidate. Each unindexed page request can repeat the scan. Restricted readers pay these costs over selected grant capabilities, retaining the selected delivery positions and at most one authenticated envelope per scan step.
+
+The sort budget excludes fixed I/O buffers, merge heads, navigation pages, V3 caches, caller-owned results, incident reports and the existing backup source traversal. One snapshot's index occupies O(N + S) extra storage. Its version IDs alone cost 64,000,000 bytes at two million entries. New encrypted pages are grouped into create-only objects and read back. The root is published last. Neither parity generation nor a full integrity scan becomes sublinear.
+
+### Navigation measurements
+
+The S3 loopback test uses a folder of 30 three-byte files and either zero or 900 unrelated empty files. The counts below exclude repository opening and include cold snapshot selection. The new route includes a probe for the first unused root slot. These are HTTP response body bytes, excluding headers, in one local run. Page boundaries and cache state affect the figures.
+
+| Snapshot entries | Original inventory GETs | Inventory bytes | Indexed folder GETs | Indexed folder bytes | Manifest reads for listing |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 31 | 34 | 17,688 | 4 | 5,426 | 0 |
+| 931 | 938 | 423,415 | 6 | 154,235 | 0 |
+
+For 931 entries, selection took three GETs. Listing then fetched three navigation ranges totaling 92,370 bytes. Optional checks read exactly 30 manifests. Restoring one of those files from a new view needed two pack ranges, one for its manifest and one for its block, plus navigation and V3 metadata. No measured query listed objects or wrote data. These figures do not predict provider latency or the bill for a larger repository.
+
+Reproduce with `cargo test --release --locked --features s3 --lib navigation_request_bounds -- --nocapture`. Run `sh scripts/check-navigation-scale.sh` for a separate, local disk test. It creates a single snapshot of two million logical V3 entries and runs the reader in a fresh process. The test driver feeds tree entries directly to the real transaction to avoid creating two million host files. The older protected-history fixture creates twenty snapshots of 100,000 streams each and measures a different workload. Reduced tests run on pull requests. The full single-snapshot test runs on demand and is mandatory on the exact tagged commit before publication.
+
+### Single-snapshot disk run
+
+One release-profile run on macOS with Rust 1.95.0 wrote 2,000,000 logical tree entries, including one directory with 300,000 children. File payloads are eight bytes each with 1,024 possible values. The test visits files in reverse logical order after the parent and uses a 4 MiB sort budget. Parity is off. These timings describe one machine and its filesystem cache. They are separate from the S3 measurements.
+
+| Stage | Observed result |
+| --- | --- |
+| Write the V3 transaction and navigation index | 327.65 s, 12,778 objects, 1,598,767,590 stored bytes including the V3 data |
+| External metadata sort | 4,194,258 peak accounted batch bytes, 923,130,573 cumulative encrypted scratch bytes written, zero extra manifest scans |
+| Fresh reader process | 9,535,488 bytes peak resident memory (9.09 MiB) from macOS `/usr/bin/time -l` |
+| Indexed queries after reopening | 4.46 s for three complete sample file restores, an absent path, an ordered walk of all entries with a stop at 417 and a resumed walk, and the 300,000-child listing with a page size change |
+
+The reader checks names and sizes against a generated oracle as they arrive. It does not collect the walk in a vector or read every file body. The time excludes initial opening and generating the data. A fresh process does not guarantee cold OS caches. The test exercises real manifests, encryption and storage. It does not time operating-system enumeration, two million unique payloads or a complete byte-level verification. The measured process peak and the earlier 384 MB estimate describe different workloads and are not a measured reduction ratio.
 
 ## Ingest and publish
 

@@ -155,7 +155,10 @@ fn crash_snapshot_child() -> Result<()> {
         cut: std::env::var("STEADY_CUT").unwrap(),
         pages: Default::default(),
     };
-    let parity = matches!(store.cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q');
+    let parity = matches!(
+        store.cut.as_bytes()[0],
+        b'y' | b'k' | b'b' | b'q' | b'j' | b'i'
+    );
     let mut repo = Repository::open(store, Credentials::Key(&OP))?;
     if parity {
         repo.set_parity(Parity::Ten);
@@ -167,9 +170,10 @@ fn crash_snapshot_child() -> Result<()> {
 #[test]
 fn observe_before_retry() -> Result<()> {
     for cut in [
-        "p0", "p1", "o0", "o1", "c0", "c1", "y0", "y1", "k0", "k1", "b0", "b1", "q0", "q1",
+        "p0", "p1", "o0", "o1", "c0", "c1", "y0", "y1", "k0", "k1", "b0", "b1", "q0", "q1", "j0",
+        "j1", "i0", "i1",
     ] {
-        let parity = matches!(cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q');
+        let parity = matches!(cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q' | b'j' | b'i');
         let committed = parity || cut == "c1";
         let root = std::env::temp_dir().join(format!(
             "steady-cut-{}",
@@ -206,7 +210,10 @@ fn observe_before_retry() -> Result<()> {
         if committed {
             assert_eq!(visible[1], completed);
         }
+        assert!(observer.browse(completed.id, Default::default())?.indexed());
+        let published = observer.snapshot();
         assert_eq!(completed, publish_three(&mut observer)?);
+        assert_eq!(observer.snapshot(), published);
         assert_eq!(observer.snapshots()?, [first, completed]);
         assert_eq!(observer.verify()?, 4);
         if parity {

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       large_fixture:
-        description: Run the two-million-file protected disk test on Linux
+        description: Run the protected history and single-snapshot two-million-entry tests on Linux
         type: boolean
         default: false
 
@@ -100,9 +100,12 @@ jobs:
           cargo test --release --locked --test parity -- --ignored --nocapture --test-threads=1
           cargo test --release --locked --features s3 --lib parity_request_costs -- --ignored --nocapture
           cargo test --release --locked --test scale large_stream_snapshot -- --ignored --exact
+          cargo test --release --locked --lib backup::scale::navigation_runs -- --ignored --exact
       - name: Verify two million logical files
         if: runner.os == 'Linux' && inputs.large_fixture
-        run: cargo test --release --locked --test scale two_million_protected_files -- --ignored --exact --nocapture
+        run: |
+          sh scripts/check-navigation-scale.sh
+          cargo test --release --locked --test scale two_million_protected_files -- --ignored --exact --nocapture
       - name: Build a separate consumer
         run: sh scripts/consumer.sh
       - name: Write a synthetic repository

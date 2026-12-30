@@ -104,11 +104,22 @@ pub(crate) fn restore(
     repo: &Id,
     version: Id,
     r: &[u8],
+    out: impl Write,
+    limits: Parallelism,
+    observe: impl FnMut(&[u8], &[u8]) -> Result<()>,
+) -> Result<FileInfo> {
+    let manifest = Manifest::load(store, repo, version, r, None)?;
+    restore_manifest(store, repo, manifest, out, limits, observe)
+}
+
+pub(crate) fn restore_manifest(
+    store: &impl ReadStore,
+    repo: &Id,
+    manifest: Manifest,
     mut out: impl Write,
     limits: Parallelism,
     mut observe: impl FnMut(&[u8], &[u8]) -> Result<()>,
 ) -> Result<FileInfo> {
-    let manifest = Manifest::load(store, repo, version, r, None)?;
     let mut total = 0u64;
     let mut state = State::new(None, 32).map_err(failure)?;
     let slots = limits.slots()?;

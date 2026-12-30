@@ -36,8 +36,9 @@ The result is ordered by publication, oldest first. An empty list is valid for a
 
 ## Select and restore
 
-Use the complete snapshot ID, including its random suffix. Check `snapshot_info(id)` and `entries(id)`. Names and version IDs belong to this particular backup. Choose the tree or streams path according to its kind.
+Use the complete snapshot ID, including its random suffix. Check `snapshot_info(id)`. Use `entries(id)` when you need the full inventory and its global manifest checks. Names and version IDs belong to this particular backup. Choose the tree or streams path according to its kind.
 
+- **One tree file.** [Browse the snapshot](NAVIGATION.md) and call `view.restore_file("photos/a.jpg", "recovered.jpg")?`. Use an explicit new destination. If uniqueness is uncertain, inspect `view.lookup` and select a recoverable version explicitly.
 - **Directory tree.** Call `restore_reported(id, destination, None)` with a new or empty private directory under an existing parent. Inspect the returned report. After interruption keep completed files separate and retry in a fresh destination.
 - **Named stream.** Call `restore_reported((id, name), writer, None)`. Use a private temporary output. Accept the data and returned metadata only on success. A stream name is an application identifier, never a trusted filesystem path.
 - **Known version.** Call `restore_reported(version_id, writer, None)` for a single version. A version handle selects content but grants no access on its own.

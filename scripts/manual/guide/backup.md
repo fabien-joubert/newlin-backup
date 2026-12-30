@@ -18,6 +18,8 @@ fn backup(password: &[u8]) -> Result<SnapshotId, Box<dyn std::error::Error>> {
 }
 ```
 
+The library also builds an encrypted [path index](../../../NAVIGATION.md#build-or-repair-the-index). Check `repo.last_index_attempt()` if you need to know whether it succeeded. You can rebuild it later without repeating the backup.
+
 Keep the returned ID to select this exact snapshot. You can also find it later with `repo.snapshots()?`.
 
 ![The second backup keeps the first two blocks and adds only the changed block.](../figures/backup.svg "Both snapshots stay available. Unchanged blocks share the same stored bytes.")

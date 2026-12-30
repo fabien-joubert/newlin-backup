@@ -171,6 +171,11 @@ pub use file::{FileInfo, Restore};
 mod backup;
 mod compact;
 pub use compact::{CompactionReport, Retention, StoreUsage};
+mod browse;
+pub use browse::{
+    BrowseOptions, BrowsePage, BrowsePosition, BrowseReport, IndexAttempt, PathLookup,
+    SnapshotView, SortStats,
+};
 mod catalog;
 mod filesystem;
 pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};

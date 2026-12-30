@@ -31,6 +31,8 @@ Within V3 limits, `Stream` accepts a non-seekable Rust `Read` with no known leng
 
 Given a version ID, `Repository::restore` sends verified blocks in order to a `Write` destination. On healthy S3 storage the reader fetches metadata and byte ranges for the selected version. Neither direction requires a local repository mirror or a whole-file staging buffer. Accept the complete output only after success, since the final length and digest checks can fail after bytes have been emitted.
 
+For a [snapshot walk](NAVIGATION.md), the writer signs a separate ordered index. Its root binds the original publication and the complete snapshot ID. A reader can authenticate a branch without reading other manifests. The signed V3 catalog, the authorized version and its content checks remain essential to a targeted restore. A restricted reader derives its visible names from grants alone. A missing index cannot invalidate a committed backup.
+
 For random access, `VirtualFile::read_at` checks the blocks it touches. Even a one-byte read can require a full block. Content buffers are bounded independently of file length. Journal discovery, catalog entries, caches and parity recovery can add memory use and storage requests.
 
 ## What a successful operation establishes

@@ -152,6 +152,7 @@ pub(crate) struct Transaction<'a, 'b, S> {
     catalog: Tree,
     info: SnapshotInfo,
     fingerprint: State,
+    capture: Option<browse::Capture>,
 }
 
 impl<S: WriteStore> Transaction<'_, '_, S> {
@@ -184,6 +185,19 @@ impl<S: WriteStore> Transaction<'_, '_, S> {
             let key = catalog::row(self.info.id.sequence(), self.info.entries);
             self.catalog
                 .insert(&batch.repo.store, key, Zeroizing::new(version.to_vec()))?;
+            if let Some(capture) = &mut self.capture {
+                capture.add(
+                    self.info.entries,
+                    SnapshotEntry {
+                        snapshot: self.info.id,
+                        version,
+                        name: name.to_owned(),
+                        kind,
+                        size: len,
+                        modified,
+                    },
+                );
+            }
             (actual, len)
         } else {
             // Validate an identified replay without creating even orphan packs.
@@ -219,8 +233,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
         options: BackupOptions,
         mut callback: IntegrityCallback<'_>,
     ) -> std::result::Result<BackupReceipt, BackupError> {
+        self.index_attempt = None;
         let previous = self.previous_coverage().map_err(|e| e.kind());
-        let snapshot = self
+        let (snapshot, capture) = self
             .transaction(
                 source.into(),
                 options.compression,
@@ -243,6 +258,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 Err(e) => BackupError::Failed(e),
             }
         })?;
+        self.after_backup(snapshot, capture);
         Ok(BackupReceipt {
             previous,
             snapshot,
@@ -301,7 +317,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         compression: Compression,
         operation: Option<OperationId>,
         callback: &mut IntegrityCallback<'_>,
-    ) -> Result<SnapshotInfo> {
+    ) -> Result<(SnapshotInfo, Option<browse::Capture>)> {
         compression.validate()?;
         let kind = match &source {
             BackupSource::Directory(root) => {
@@ -362,7 +378,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
     ) -> Result<SnapshotInfo> {
         let entries = source.entries_raw(info.id)?;
         let session = source.read_session(ReadOptions::default())?;
-        self.publish_snapshot(
+        let (saved, capture) = self.publish_snapshot(
             info.kind,
             Some(info.created_unix_seconds),
             BackupOptions::default(),
@@ -386,7 +402,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 }
                 Ok(())
             },
-        )
+        )?;
+        self.after_backup(saved, capture);
+        Ok(saved)
     }
 
     fn publish_snapshot(
@@ -396,7 +414,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         options: BackupOptions,
         callback: &mut IntegrityCallback<'_>,
         build: impl FnOnce(&mut Transaction<'_, '_, S>) -> Result<()>,
-    ) -> Result<SnapshotInfo> {
+    ) -> Result<(SnapshotInfo, Option<browse::Capture>)> {
         let BackupOptions {
             compression,
             operation,
@@ -431,6 +449,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             kind,
         };
         let mut tx = Transaction {
+            capture: (!replay).then(|| browse::Capture::new(self)),
             callback,
             batch,
             catalog: Tree::new(self, CATALOG)?,
@@ -441,6 +460,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         build(&mut tx)?;
         let Transaction {
             batch,
+            capture,
             mut catalog,
             info,
             mut fingerprint,
@@ -456,7 +476,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 session.open_file(entry.version)?.verify_all()?;
             }
             let info = self.snapshot_info(id)?;
-            return Ok(info);
+            return Ok((info, None));
         };
         let mut roots = batch.finish()?;
         info.insert(&mut catalog, &self.store)?;
@@ -472,6 +492,10 @@ impl<S: WriteStore> RepositoryWriter<S> {
         } else {
             self.commit(roots.bytes())?;
         }
-        Ok(info)
+        Ok((info, capture))
     }
 }
+
+#[cfg(test)]
+#[path = "browse/scale.rs"]
+mod scale;

@@ -11,6 +11,8 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | Scenario | What the reader can establish | What can still go wrong |
 | --- | --- | --- |
 | Storage operator reads the objects | File data, paths and private index values require the appropriate keys | Sizes, names of storage objects, history length, reuse, timing and access patterns can leak information |
+| A navigation page is missing, altered or swapped | A signed root binds its encrypted ranges to one repository, publication and full snapshot ID. A separate branch can still be searched. | Gaps can force a V3 scan or an uncertain result. Index pages have no separate parity. |
+| A navigation cursor is stolen or edited | The encrypted position is verified against the selected rights and scan parameters. The reader must still authenticate. | A valid older cursor can repeat work. A token cannot commit application side effects. |
 | A range is altered or truncated | The expected extent, digest and authenticated decryption must all pass | Recovery requires enough surviving authenticated information |
 | One shared block is lost | Every referencing version checks it when read | Deduplication can concentrate loss across many logical files |
 | A middle publication disappears | Normal discovery requires a continuous chain. Salvage checks later signed versions independently | A verified file cannot certify chronology, freshness or snapshot completeness |
@@ -81,6 +83,8 @@ Full inspection retains catalog descriptions and a map of covered objects. A tar
 `recover_resumable` requires an exclusive, private [recovery record](FORMAT.md#optional-recovery-state) separate from the publishing anchor, starting on the first attempt. Protect it against replacement and rollback. Retries use the owner view key to authenticate the mode, location and snapshot, check the immutable marker, recheck reused objects and copy missing objects. If a partial recovery has left data without a matching record and marker, use a new destination. A crash before publishing the marker can leave such a target. Preserve partial copies for diagnosis. Recovery never overwrites or reclaims objects.
 
 ## Reading and acceptance
+
+[Snapshot navigation](NAVIGATION.md) separates authenticated metadata from current data availability. A signed index is a publisher assertion covering every entry. A global reader holding the view key can decrypt the index but cannot sign a replacement. Restore checks membership and the complete V3 file independently. If a surviving manifest alone proves a name, the reader may offer its version for explicit recovery without claiming the name is unique. Neither a read-only traversal nor an index rebuild changes the signed history.
 
 A virtual read authenticates the manifest, traversed reference pages and each intersecting full block. Direct reads retain no block cache. An explicit session can reuse previously authenticated data even if storage later fails. Set the session budget to zero to disable caching. In-flight data, open handles and codec workspaces are outside the budget. A partial read says nothing about unread blocks. Only full-file verification or a successful full restore checks the final ordered digest and length. Discard streamed output on any error. The optional explicit disk export may leave a temporary plaintext file after interruption. Native snapshot entries carry their own names. Applications implementing the optional virtual name adapter must scope directory names themselves.
 

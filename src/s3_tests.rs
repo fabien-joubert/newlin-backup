@@ -11,11 +11,29 @@ use std::{
 };
 
 const OBJECT: &str = "c0000000000000001";
+#[derive(Debug, Default)]
+struct Traffic {
+    lists: usize,
+    writes: usize,
+    full: BTreeMap<char, usize>,
+    ranges: BTreeMap<char, usize>,
+    bytes: usize,
+}
+impl Traffic {
+    fn ranges(&self, kind: char) -> usize {
+        self.ranges.get(&kind).copied().unwrap_or_default()
+    }
+    fn check_reads(&self) {
+        assert_eq!((self.lists, self.writes), (0, 0));
+        assert!(!self.full.contains_key(&'j') && !self.full.contains_key(&'p'));
+    }
+}
 struct Server(
     String,
     Option<thread::JoinHandle<()>>,
     Arc<AtomicUsize>,
     Arc<AtomicUsize>,
+    Arc<std::sync::Mutex<Traffic>>,
 );
 const TRUNCATED: usize = 1;
 const LOOP: usize = 2;
@@ -40,6 +58,8 @@ impl Server {
         let puts = count.clone();
         let fault = Arc::new(AtomicUsize::new(0));
         let injected = fault.clone();
+        let traffic = Arc::new(std::sync::Mutex::new(Traffic::default()));
+        let http = traffic.clone();
         let task = thread::spawn(move || {
             let mut objects = BTreeMap::<String, Vec<u8>>::new();
             for stream in listener.incoming() {
@@ -210,13 +230,36 @@ impl Server {
                         _ => panic!("only read and create are permitted"),
                     }
                 }
+                {
+                    let mut trace = http.lock().unwrap();
+                    let kind = path
+                        .rsplit('/')
+                        .next()
+                        .and_then(|p| p.chars().next())
+                        .unwrap_or('?');
+                    if url.contains("list-type=2") {
+                        trace.lists += 1;
+                    } else if method == "PUT" {
+                        trace.writes += 1;
+                    } else if h.contains_key("range") {
+                        *trace.ranges.entry(kind).or_default() += 1;
+                    } else {
+                        *trace.full.entry(kind).or_default() += 1;
+                    }
+                    if method != "HEAD" {
+                        trace.bytes += data.len();
+                    }
+                }
                 write!(stream,"HTTP/1.1 {status} mock\r\nConnection: close\r\n{extra}Content-Length: {}\r\n\r\n",data.len()).unwrap();
                 if method != "HEAD" {
                     stream.write_all(&data).unwrap()
                 }
             }
         });
-        Ok(Self(addr, Some(task), count, fault))
+        Ok(Self(addr, Some(task), count, fault, traffic))
+    }
+    fn traffic(&self) -> Traffic {
+        std::mem::take(&mut *self.4.lock().unwrap())
     }
     fn config(&self) -> Config {
         Config {
@@ -849,5 +892,106 @@ fn parity_request_costs() -> Result<()> {
     server.3.store(LOST_PACK, Ordering::SeqCst);
     repo.restore_stream(id, "x", io::sink())?;
     report("reconstructed restore");
+    Ok(())
+}
+
+#[test]
+fn navigation_request_bounds() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[47; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    let dir = std::env::temp_dir().join(format!(
+        "steady-http-{}",
+        utils::bin2hex(&OperationId::generate()?.0)
+    ));
+    std::fs::create_dir(&dir)?;
+    std::fs::create_dir(dir.join("photos"))?;
+    for i in 0..30 {
+        std::fs::write(dir.join(format!("photos/{i:02}")), [i, 255, 1])?;
+    }
+    for extra in [0, 900] {
+        for i in 0..extra {
+            std::fs::write(dir.join(format!("unrelated-{i:04}")), [])?;
+        }
+        let info = repo.backup_tree(&dir)?;
+        let writes = server.traffic();
+        assert!(writes.writes > 0);
+        let fresh = Repository::open_read_only(server.store()?, creds)?;
+        let opening = server.traffic();
+        assert_eq!(fresh.entries(info.id)?.len() as u64, info.entries);
+        let legacy = server.traffic();
+        legacy.check_reads();
+        assert_eq!(legacy.ranges('p') as u64, info.entries);
+        let view = fresh.browse(info.id, Default::default())?;
+        let selection = server.traffic();
+        assert!(view.indexed());
+        assert_eq!(view.read_dir("photos", None, 31)?.entries.len(), 30);
+        let listing = server.traffic();
+        listing.check_reads();
+        assert_eq!(listing.ranges('p'), 0);
+        assert!(listing.ranges('j') <= 6 && listing.bytes <= 6 * (65536 + 40));
+        assert!(matches!(view.lookup("photos/missing")?, PathLookup::Absent));
+        let missing = server.traffic();
+        missing.check_reads();
+        assert_eq!(missing.ranges('p'), 0);
+        let mut bytes = Vec::new();
+        fresh
+            .browse(info.id, Default::default())?
+            .restore_path("photos/29", &mut bytes)?;
+        assert_eq!(bytes, [29, 255, 1]);
+        let restore = server.traffic();
+        restore.check_reads();
+        assert_eq!(restore.ranges('p'), 2);
+        assert!(restore.ranges('j') <= 3);
+        let checked = fresh.browse(
+            info.id,
+            BrowseOptions {
+                verify_manifests: true,
+                ..Default::default()
+            },
+        )?;
+        let page = checked.read_dir("photos", None, 31)?;
+        assert!(page.report.complete && page.report.manifests_checked);
+        let verified = server.traffic();
+        verified.check_reads();
+        assert_eq!(verified.ranges('p'), 30);
+        println!(
+            "{} entries, open {opening:?}, inventory {legacy:?}, select {selection:?}, listing {listing:?}, restore {restore:?}, verified {verified:?}",
+            info.entries
+        );
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "scripts/check-v3.sh supplies the unmodified V3 binary"]
+fn frozen_s3_interop() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[48; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    for _ in 0..2 {
+        let info = repo.backup_streams(&mut [Stream::new("indexed", &mut &b"current"[..])])?;
+        assert!(repo.browse(info.id, Default::default())?.indexed());
+        drop(repo);
+        let port = server.0.parse::<std::net::SocketAddr>().unwrap().port();
+        let status = std::process::Command::new(
+            std::env::var_os("STEADY_FROZEN_S3").expect("missing compatibility binary"),
+        )
+        .args(["--exact", "s3::tests::frozen_read_append"])
+        .env("STEADY_NAVIGATION_PORT", port.to_string())
+        .status()?;
+        assert!(status.success());
+        repo = Repository::open(server.store()?, creds)?;
+        let legacy = repo.latest()?.unwrap().id;
+        assert!(repo.browse(info.id, Default::default())?.indexed());
+        let view = repo.browse(legacy, Default::default())?;
+        assert!(!view.indexed());
+        let mut bytes = Vec::new();
+        view.restore_named("legacy", &mut bytes)?;
+        assert_eq!(bytes, b"older");
+        repo.build_path_index(legacy, Default::default())?;
+        assert!(repo.browse(legacy, Default::default())?.indexed());
+    }
     Ok(())
 }

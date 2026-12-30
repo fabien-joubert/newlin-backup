@@ -18,6 +18,10 @@ fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
 }
 ```
 
+## Restore just one file
+
+For one file, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`. Choose a new destination. You can also [list a folder or resume a long search](../../../NAVIGATION.md).
+
 ## Check the result
 
 On success, the files in `restored` match the bytes saved in that snapshot. Open a file you know and check that you chose the right version.

@@ -14,6 +14,8 @@ For every pair of releases supporting V3 from v0.6.0 onward, either reader must 
 | Current V3 with explicit parity configuration | Pre-0.3.0 V3 | Upgrade the reader first. Those readers cannot interpret kind 50 |
 | V1, V2 or unknown | Current V3 | Refuse before preparing writes. No in-place upgrade |
 
+[Navigation](NAVIGATION.md) adds only independent `i` and `j` objects. Old readers ignore them and old writers can append unindexed snapshots. An authorized new publisher can add missing indexes later. The compatibility suite alternates writes on disk and on a loopback S3 server, then exercises the new view and a separate disk copy containing only original V3 objects. The frozen S3 driver runs in the release's unit-test module to use its existing loopback exception. Production HTTPS checks are unchanged.
+
 The compatibility guarantee covers the stored representation. The 0.6.0 reader can restore the valid bytes written here. It does not acquire the new salvage, inspection or historical search APIs. In this revision `IntegrityReport::healthy()` requires repository scope. Use `scope_clean()` for an individual file or tree. Consumers matching public events or constructing reports should review the added variants and fields.
 
 An application API change, a faster index cache or a different valid Zstandard frame need not change the format. Adding a field to a fixed-size record, requiring a new decoder or using a larger accepted page size can break old readers. Test every emitted variant. A feature being optional for a writer does not make its stored representation optional for a reader.
@@ -27,7 +29,7 @@ The commitment is to valid records. Rejecting invalid encodings remains required
 3. Keep the historical Windows fixture and original parity vectors. Exercise each supported rate and size, failure beyond the group's budget, malformed data and unauthorized reads. Maintain cross-platform restores for supported filesystems.
 4. Review any new write path against the grammar even if the tests pass. A finite set of repositories cannot prove compatibility for every input or a future implementation.
 
-Keep the release commit list in `scripts/check-v3.sh` current. Cross each new candidate directly with every supported release. Compatibility of A with B and B with C is insufficient evidence for A with C. CI runs the matrix on the checkout. Release publication requires a successful main build for the exact tagged commit.
+Keep the release commit list in `scripts/check-v3.sh` current. Cross each new candidate directly with every supported release. Compatibility of A with B and B with C is insufficient evidence for A with C. CI runs the matrix on the checkout. Release publication requires a successful main build and a successful [single-snapshot qualification](ALGORITHMS.md#navigation-measurements) on the exact tagged commit. Both tag pushes and manual releases perform this check.
 
 ![A and B take turns on one store at 5%, 20%, Off, 10% and 15%. The sixth process reads with a simulated pack loss. Repeat with roles reversed.](scripts/manual/figures/compatibility.svg "The cross-release test alternates writers on one repository.")
 

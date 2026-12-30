@@ -1,0 +1,559 @@
+#[allow(dead_code)]
+mod common;
+use common::Memory;
+use std::{
+    fs,
+    io::{self, Result},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+use steady_backup::*;
+
+const KEY: Credentials<'static> = Credentials::Key(&[45; 32]);
+#[derive(Clone, Default)]
+struct Store {
+    data: Memory,
+    requests: Arc<Mutex<Vec<(char, usize)>>>,
+    fail: Arc<AtomicU8>,
+}
+impl Store {
+    fn record(&self, k: &str, n: usize) {
+        self.requests
+            .lock()
+            .unwrap()
+            .push((k.as_bytes()[0] as char, n));
+    }
+    fn reset(&self) {
+        self.requests.lock().unwrap().clear();
+    }
+    fn count(&self, k: char) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| *p == k)
+            .count()
+    }
+    fn keys(&self, p: char) -> Vec<String> {
+        self.data
+            .0
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|k| k.starts_with(p))
+            .cloned()
+            .collect()
+    }
+    fn remove_index(&self) {
+        self.data
+            .0
+            .lock()
+            .unwrap()
+            .retain(|k, _| !k.starts_with(['i', 'j']));
+    }
+}
+impl ReadStore for Store {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.record(key, 0);
+        self.data.get(key)
+    }
+    fn range(&self, key: &str, start: usize, len: usize) -> Result<Vec<u8>> {
+        self.record(key, len);
+        self.data.range(key, start, len)
+    }
+    fn location(&self) -> Result<Id> {
+        self.data.location()
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.data.last_publication()
+    }
+    fn last_protection(&self) -> Result<u64> {
+        self.data.last_protection()
+    }
+}
+impl WriteStore for Store {
+    fn is_empty(&self) -> Result<bool> {
+        self.data.is_empty()
+    }
+    fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        let f = self.fail.load(Ordering::SeqCst);
+        if key.as_bytes()[0] == f {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.data.create(key, bytes)?;
+        if key.starts_with('i') && f == 1 {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+}
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Result<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "steady-path-{}",
+            libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn tree(writer: &mut RepositoryWriter<impl WriteStore>, n: usize) -> Result<SnapshotInfo> {
+    let d = Scratch::new()?;
+    fs::create_dir_all(d.0.join("photos/nested"))?;
+    fs::create_dir(d.0.join("empty"))?;
+    fs::write(d.0.join("photos/nested/private"), b"private")?;
+    for i in 0..30 {
+        fs::write(d.0.join(format!("photos/photo-{i:02}")), [i, 255, 0, 13])?;
+    }
+    for i in 0..n {
+        fs::write(d.0.join(format!("other-{i:04}")), [])?;
+    }
+    writer.backup_tree(d.0.as_path())
+}
+fn streams(writer: &mut RepositoryWriter<impl WriteStore>, n: usize) -> Result<SnapshotInfo> {
+    let names: Vec<_> = (0..n)
+        .rev()
+        .map(|i| format!("id/{i:05}{}", "v".repeat(i % 93)))
+        .collect();
+    let mut bytes = vec![&b"item"[..]; n];
+    let mut inputs: Vec<_> = names
+        .iter()
+        .zip(&mut bytes)
+        .map(|(name, data)| Stream::new(name, data))
+        .collect();
+    writer.backup_streams(&mut inputs)
+}
+fn tiny(temporary: bool) -> BrowseOptions {
+    BrowseOptions {
+        sort_bytes: 16384,
+        temporary,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn cold_navigation_costs_tree_paths_and_exclusive_output() -> Result<()> {
+    for n in [0, 950] {
+        let s = Store::default();
+        let mut writer = Repository::init(s.clone(), KEY)?;
+        let snap = tree(&mut writer, n)?;
+        let view_key = writer.view_key()?;
+        drop(writer);
+        let repo = Repository::open_view(s.clone(), view_key)?;
+        s.reset();
+        assert_eq!(repo.entries(snap.id)?.len(), snap.entries as usize);
+        assert_eq!(s.count('p'), snap.entries as usize);
+        let view = repo.browse(snap.id, Default::default())?;
+        assert!(view.indexed());
+        s.reset();
+        let page = view.read_dir("photos", None, 50)?;
+        assert_eq!(page.entries.len(), 31);
+        assert_eq!(page.entries[0].name, "photos/nested");
+        assert_eq!(s.count('p'), 0);
+        assert!(s.count('j') <= 6);
+        assert!(view.read_dir("empty", None, 10)?.entries.is_empty());
+        assert!(view.read_dir("missing", None, 10).is_err());
+        assert!(view.read_dir("photos/photo-00", None, 10).is_err());
+        assert!(view.read_dir("photos", None, 0).is_err());
+        assert!(matches!(view.lookup("photos/absent")?, PathLookup::Absent));
+        assert!(view.lookup("photos/../outside").is_err());
+        assert!(view.restore_path("photos", io::sink()).is_err());
+        assert_eq!(s.count('p'), 0);
+        let mut out = Vec::new();
+        repo.browse(snap.id, Default::default())?
+            .restore_path("photos/photo-29", &mut out)?;
+        assert_eq!(out, [29, 255, 0, 13]);
+        assert_eq!(s.count('p'), 2); // one manifest and one data block
+        s.reset();
+        let verified = repo.browse(
+            snap.id,
+            BrowseOptions {
+                verify_manifests: true,
+                ..Default::default()
+            },
+        )?;
+        let checked = verified.read_dir("photos", None, 50)?;
+        assert!(checked.report.manifests_checked);
+        assert_eq!(s.count('p'), 31);
+        let dest = Scratch::new()?;
+        let file = dest.0.join("saved");
+        view.restore_file("photos/photo-29", &file)?;
+        assert!(view.restore_file("photos/photo-00", &file).is_err());
+        assert_eq!(fs::read(file)?, out);
+    }
+    Ok(())
+}
+
+#[test]
+fn resume_after_any_entry_and_reject_wrong_scopes() -> Result<()> {
+    let s = Store::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let snap = tree(&mut w, 0)?;
+    let mut first = Vec::new();
+    let mut token = None;
+    let v = w.browse(snap.id, Default::default())?;
+    let page = v.read_dir("photos", None, 7)?;
+    let r = v.stream(None, |entry, p| {
+        first.push(entry.name.clone());
+        if first.len() == 12 {
+            token = Some(p.cursor()?);
+            return Ok(false);
+        }
+        Ok(true)
+    })?;
+    assert!(!r.complete && r.accepted == 12);
+    let mut calls = 0;
+    assert!(
+        v.stream(None, |_, _| {
+            calls += 1;
+            Err(io::ErrorKind::Interrupted.into())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+    let mut cursor = token.unwrap();
+    assert!(!cursor.windows(6).any(|s| s == b"photos"));
+    s.remove_index();
+    assert_eq!(w.build_path_index(snap.id, tiny(true))?.scans, 1);
+    let other = tree(&mut w, 0)?;
+    drop(w);
+    let repo = Repository::open_read_only(s, KEY)?;
+    let resumed = repo.browse(snap.id, Default::default())?;
+    let r = resumed.stream(Some(&cursor), |entry, _| {
+        first.push(entry.name.clone());
+        Ok(true)
+    })?;
+    assert!(r.complete && r.accepted + 12 == snap.entries);
+    let mut full = Vec::new();
+    resumed.stream(None, |e, _| {
+        full.push(e.name.clone());
+        Ok(true)
+    })?;
+    assert_eq!(first, full);
+    assert_eq!(
+        resumed
+            .read_dir("photos", page.next.as_deref(), 45)?
+            .entries
+            .len(),
+        24
+    );
+    assert!(resumed.read_dir("empty", page.next.as_deref(), 10).is_err());
+    assert!(resumed.read_dir("photos", Some(&cursor), 10).is_err());
+    let wrong = repo.browse(other.id, Default::default())?;
+    assert!(wrong.stream(Some(&cursor), |_, _| panic!()).is_err());
+    let strict = repo.browse(
+        snap.id,
+        BrowseOptions {
+            verify_manifests: true,
+            ..Default::default()
+        },
+    )?;
+    assert!(strict.stream(Some(&cursor), |_, _| panic!()).is_err());
+    cursor[0] ^= 1;
+    assert!(resumed.stream(Some(&cursor), |_, _| panic!()).is_err());
+    Ok(())
+}
+
+#[test]
+fn scratch_and_repeated_scans_agree_across_variable_length_names() -> Result<()> {
+    let s = Store::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    w.set_index_options(tiny(false))?;
+    let snap = streams(&mut w, 330)?;
+    let initial = w.last_index_attempt().unwrap().result.unwrap();
+    assert!(initial.scans > 0 && initial.spill_bytes == 0);
+    let mut names = Vec::new();
+    assert!(
+        w.browse(snap.id, Default::default())?
+            .stream(None, |e, _| {
+                names.push(e.name.clone());
+                Ok(true)
+            })?
+            .indexed
+    );
+    assert!(names.windows(2).all(|p| p[0] < p[1]));
+    assert_eq!(names.len(), 330);
+    s.remove_index();
+    let before = s.data.0.lock().unwrap().clone();
+    for temp in [true, false] {
+        let v = w.browse(snap.id, tiny(temp))?;
+        assert!(!v.indexed());
+        let mut actual = Vec::new();
+        let r = v.stream(None, |e, _| {
+            actual.push(e.name.clone());
+            Ok(true)
+        })?;
+        assert!(r.complete && r.manifests_checked && !r.indexed);
+        assert_eq!(actual, names);
+        assert_eq!(r.sort.spill_bytes > 0, temp);
+        assert_eq!(r.sort.scans > 1, !temp);
+        assert!(r.sort.peak_batch_bytes <= 16384);
+        assert_eq!(*s.data.0.lock().unwrap(), before);
+    }
+    assert!(w.build_path_index(snap.id, tiny(true))?.spill_bytes > 0);
+    let v = w.browse(snap.id, Default::default())?;
+    assert!(v.read_dir("", None, 1).is_err());
+    assert!(v.restore_path(&names[0], io::sink()).is_err());
+    v.restore_named(&names[0], io::sink())?;
+    Ok(())
+}
+
+#[test]
+fn irrelevant_manifest_failure_and_uncertain_candidate_are_distinct() -> Result<()> {
+    let s = Store::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let snap = w.backup_streams(&mut [
+        Stream::new("one", &mut &b"survivor"[..]),
+        Stream::new("other", &mut &b"broken"[..]),
+    ])?;
+    let id = w.entries(snap.id)?[0].version;
+    let pack = s.keys('p').pop().unwrap();
+    s.data.0.lock().unwrap().get_mut(&pack).unwrap().pop();
+    assert!(w.entries(snap.id).is_err());
+    let v = w.browse(snap.id, Default::default())?;
+    let mut bytes = Vec::new();
+    v.restore_named("one", &mut bytes)?;
+    assert_eq!(bytes, b"survivor");
+    assert_eq!(v.stream(None, |_, _| Ok(true))?.accepted, 2);
+    let strict = w.browse(
+        snap.id,
+        BrowseOptions {
+            verify_manifests: true,
+            ..Default::default()
+        },
+    )?;
+    assert!(strict.stream(None, |_, _| Ok(true)).is_err());
+    s.remove_index();
+    let fallback = w.browse(snap.id, Default::default())?;
+    assert!(
+        matches!(fallback.lookup("one")?,PathLookup::Indeterminate{candidate:Some(e),grant:None,..} if e.version==id)
+    );
+    assert!(matches!(
+        fallback.lookup("absent")?,
+        PathLookup::Indeterminate {
+            candidate: None,
+            ..
+        }
+    ));
+    bytes.clear();
+    assert!(fallback.restore_named("one", &mut bytes).is_err());
+    assert!(bytes.is_empty());
+    w.restore(id, &mut bytes)?;
+    assert_eq!(bytes, b"survivor");
+    assert!(w.build_path_index(snap.id, tiny(true)).is_err());
+    assert!(s.keys('i').is_empty());
+    Ok(())
+}
+
+#[test]
+fn damaged_pages_are_local_and_foreign_roots_cannot_attest_absence() -> Result<()> {
+    let s = Store::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let a = streams(&mut w, 1800)?;
+    let first_root = s.keys('i').pop().unwrap();
+    let object = s.keys('j').pop().unwrap();
+    let raw = s.data.get(&object)?.unwrap();
+    assert!(!raw.windows(8).any(|s| s == b"id/00000"));
+    assert!(
+        !s.data
+            .get(&first_root)?
+            .unwrap()
+            .windows(32)
+            .any(|v| v == a.id.0)
+    );
+    // The first leaf and the last leaf share a container but have distinct authentication.
+    s.data.0.lock().unwrap().get_mut(&object).unwrap()[6] ^= 1;
+    let v = w.browse(a.id, Default::default())?;
+    let last = format!("id/01799{}", "v".repeat(1799 % 93));
+    s.reset();
+    v.restore_named(&last, io::sink())?;
+    assert_eq!(s.count('p'), 2);
+    let mut seen = 0;
+    let fallback = v.stream(None, |_, _| {
+        seen += 1;
+        Ok(true)
+    })?;
+    assert_eq!(seen, 1800);
+    assert!(fallback.index_error.is_some() && !fallback.indexed);
+    let head = w.snapshot();
+    w.build_path_index(a.id, tiny(true))?;
+    assert_eq!(w.snapshot(), head);
+    assert_eq!(s.keys('i').len(), 2);
+    assert!(
+        w.browse(a.id, Default::default())?
+            .stream(None, |_, _| Ok(true))?
+            .indexed
+    );
+    let b = streams(&mut w, 1)?;
+    let mut map = s.data.0.lock().unwrap();
+    let unrelated = map[&first_root].clone();
+    for (k, v) in map.iter_mut() {
+        if k.starts_with('i') {
+            *v = unrelated.clone()
+        }
+    }
+    drop(map);
+    let v = w.browse(b.id, Default::default())?;
+    assert!(!v.indexed());
+    assert!(matches!(v.lookup("id/00000")?, PathLookup::Found(_)));
+    Ok(())
+}
+
+#[test]
+fn grants_never_open_the_global_index_and_cursors_do_not_delegate() -> Result<()> {
+    let s = Store::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let snap = tree(&mut w, 1)?;
+    let entries = w.entries(snap.id)?;
+    let version = |name: &str| entries.iter().find(|e| e.name == name).unwrap().version;
+    let key = ReaderKey::generate(w.snapshot().repository)?;
+    let who = key.recipient()?;
+    let a = w.grant(&who, &[version("photos/photo-00")])?;
+    let b = w.grant(&who, &[version("photos/photo-01")])?;
+    let reader = Reader::open(s.clone(), key)?;
+    s.reset();
+    let one = reader.browse(snap.id, &[a], tiny(true))?;
+    let page = one.read_dir("photos", None, 1)?;
+    assert_eq!(page.entries[0].name, "photos/photo-00");
+    assert!(
+        one.read_dir("photos", page.next.as_deref(), 4)?
+            .entries
+            .is_empty()
+    );
+    assert!(matches!(one.lookup("photos/photo-01")?, PathLookup::Absent));
+    assert!(one.restore_path("photos/photo-01", io::sink()).is_err());
+    let both = reader.browse(snap.id, &[b, a, a], tiny(true))?;
+    assert!(both.read_dir("photos", page.next.as_deref(), 4).is_err());
+    assert_eq!(both.stream(None, |_, _| Ok(true))?.accepted, 2);
+    let mut restored = Vec::new();
+    both.restore_path("photos/photo-01", &mut restored)?;
+    assert_eq!(restored, [1, 255, 0, 13]);
+    assert_eq!(s.count('i') + s.count('j'), 0);
+    assert!(
+        w.browse(snap.id, tiny(true))?
+            .read_dir("photos", page.next.as_deref(), 1)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_index_is_repairable_without_an_extra_commit_or_protection_change() -> Result<()> {
+    for fault in [b'i', b'j', 1] {
+        let s = Store::default();
+        let mut w = Repository::init(s.clone(), KEY)?;
+        w.set_parity(Parity::Ten);
+        s.fail.store(fault, Ordering::SeqCst);
+        let snap = streams(&mut w, 2)?;
+        let attempt = w.last_index_attempt().unwrap();
+        assert_eq!(attempt.snapshot, snap.id);
+        assert_eq!(attempt.result.is_ok(), fault == 1);
+        assert_eq!(w.browse(snap.id, Default::default())?.indexed(), fault == 1);
+        let pin = w.snapshot();
+        assert_eq!(w.entries(snap.id)?.len(), 2);
+        s.fail.store(0, Ordering::SeqCst);
+        let mut fresh = Repository::open(s.clone(), KEY)?;
+        fresh.build_path_index(snap.id, tiny(true))?;
+        let saved = s.data.0.lock().unwrap().clone();
+        fresh.build_path_index(snap.id, tiny(true))?;
+        assert_eq!(saved, *s.data.0.lock().unwrap());
+        assert_eq!(fresh.snapshot(), pin);
+        assert!(fresh.browse(snap.id, Default::default())?.indexed());
+        assert!(fresh.check().unwrap().healthy());
+        assert!(fresh.backup_streams(&mut []).is_err());
+        assert!(fresh.last_index_attempt().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_snapshot_long_names_failed_destination_and_last_pause() -> Result<()> {
+    let root = Scratch::new()?;
+    let source = Scratch::new()?;
+    let mut repo = Repository::init(Disk::new(&root.0)?, KEY)?;
+    let first = repo.backup_tree(&source.0)?;
+    let empty = repo.browse(first.id, Default::default())?;
+    assert!(empty.indexed());
+    assert!(empty.stream(None, |_, _| panic!())?.complete);
+    assert!(empty.read_dir("", None, 1)?.entries.is_empty());
+    assert!(matches!(empty.lookup("missing")?, PathLookup::Absent));
+    fs::write(source.0.join("file"), b"data")?;
+    let tree = repo.backup_tree(&source.0)?;
+    let v = repo.browse(tree.id, Default::default())?;
+    assert!(v.restore_file("file", root.0.join("forbidden")).is_err());
+    let name = "ü".repeat(2048);
+    let snap = repo.backup_streams(&mut [Stream::new(&name, &mut io::empty())])?;
+    let v = repo.browse(snap.id, tiny(true))?;
+    let mut token = None;
+    let r = v.stream(None, |e, p| {
+        assert_eq!(e.name, name);
+        token = Some(p.cursor()?);
+        Ok(false)
+    })?;
+    assert!(!r.complete);
+    assert!(v.stream(token.as_deref(), |_, _| panic!())?.complete);
+    assert!(v.lookup(&(name + "a")).is_err());
+    Ok(())
+}
+
+#[test]
+fn late_index_damage_returns_an_error_without_replaying_the_visitor() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let snap = streams(&mut repo, 1500)?;
+    let object = store.keys('j').pop().unwrap();
+    let v = repo.browse(snap.id, Default::default())?;
+    let mut count = 0;
+    let mut token = None;
+    let result = v.stream(None, |_, pos| {
+        if count == 0 {
+            store.data.0.lock().unwrap().remove(&object);
+        }
+        count += 1;
+        token = Some(pos.cursor()?);
+        Ok(true)
+    });
+    assert!(result.is_err());
+    assert!(count > 0 && count < snap.entries);
+    let remaining = repo
+        .browse(snap.id, Default::default())?
+        .stream(token.as_deref(), |_, _| Ok(true))?;
+    assert!(!remaining.indexed && remaining.complete);
+    assert_eq!(count + remaining.accepted, snap.entries);
+    Ok(())
+}
+
+#[test]
+fn failed_content_is_never_installed_and_parity_can_restore_it() -> Result<()> {
+    for level in [Parity::Off, Parity::Ten] {
+        let store = Store::default();
+        let mut repo = Repository::init(store.clone(), KEY)?;
+        repo.set_parity(level);
+        let snap = tree(&mut repo, 0)?;
+        let pack = store.keys('p').pop().unwrap();
+        store.data.0.lock().unwrap().remove(&pack);
+        let out = Scratch::new()?;
+        let path = out.0.join("restored");
+        let v = repo.browse(snap.id, Default::default())?;
+        assert!(matches!(v.lookup("photos/photo-08")?, PathLookup::Found(_)));
+        let result = v.restore_file("photos/photo-08", &path);
+        if level == Parity::Off {
+            assert!(result.is_err());
+            assert!(fs::read_dir(&out.0)?.next().is_none());
+        } else {
+            result?;
+            assert_eq!(fs::read(path)?, [8, 255, 0, 13]);
+        }
+        assert!(store.data.get(&pack)?.is_none());
+    }
+    Ok(())
+}

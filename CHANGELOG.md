@@ -4,6 +4,8 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- Browse V3 trees by path, page through folders and resume ordered walks. New snapshots include optional encrypted navigation pages. Rebuild them on demand without rewriting the signed history.
+
 - Compare files in one logical pass and inspect snapshots or full backup histories with `diff_files`, `diff_snapshots` and `diff_repositories`. Supports restricted grants, optional full verification and per-side recovery reports without changing V3.
 - Add a six-page offline guide and generate the public Rust API reference and dependency inventory from the build, including optional S3 support.
 - Recover a requested V3 version through older signed protection when recent catalog pages fail. Report its provenance and keep the original position.
