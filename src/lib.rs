@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
 #![deny(unsafe_op_in_unsafe_fn)]
 /// Storage format. Unknown versions must be rejected before writing.
-pub const FORMAT: u16 = 2;
+pub const FORMAT: u16 = 3;
+mod unlock;
+pub use unlock::Credentials;
 mod record;
 pub use record::Snapshot;
 use std::io::{self, Result};
@@ -17,8 +19,37 @@ fn invalid(reason: &'static str) -> io::Error {
 /// A missing key is distinct from a denied or inconclusive read.
 pub trait ReadStore: Send + Sync {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>>;
+    /// File adapters expose their canonical root to prevent self-backup.
+    fn local_root(&self) -> Option<&std::path::Path> {
+        None
+    }
+    /// Highest visible journal sequence, zero for none. Discovery is a hint:
+    /// the opener independently verifies the chain, including every predecessor.
+    fn last_publication(&self) -> Result<u64> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "store cannot enumerate publications",
+        ))
+    }
+    /// Optional discovery hint for a protected tail with missing publications.
+    /// Exact pins do not require enumeration of protection records.
+    fn last_protection(&self) -> Result<u64> {
+        Ok(0)
+    }
     /// Stable caller-trusted identity of this storage location, independent of copied objects.
     fn location(&self) -> Result<Id>;
+    /// Internal recovery hook for a range whose authenticated segment failed.
+    /// Plain stores (including verification sources) preserve the original error.
+    #[doc(hidden)]
+    fn repair_range(
+        &self,
+        _name: &str,
+        _offset: usize,
+        _length: usize,
+        error: io::Error,
+    ) -> Result<Vec<u8>> {
+        Err(error)
+    }
     fn range(&self, name: &str, offset: usize, length: usize) -> Result<Vec<u8>> {
         let end = offset
             .checked_add(length)
@@ -66,12 +97,23 @@ pub use recovery::{
     RecoveryMode, RecoveryPermit, RecoveryReport, recover_resumable, recover_to,
     recover_with_options,
 };
+mod parity;
 mod repository;
+pub use parity::{
+    CheckScope, Damage, Incident, IntegrityCallback, IntegrityError, IntegrityEvent,
+    IntegrityReport, IntegrityResult, ObjectKind, Parity, ProtectionCost, ProtectionError,
+    ProtectionReceipt, ProtectionRequest, Resolution,
+};
 pub use repository::{Repository, RepositoryWriter};
 mod disk;
 pub use disk::Disk;
 mod file;
-pub use file::FileInfo;
+pub use file::{FileInfo, Restore};
+mod backup;
+mod catalog;
+mod filesystem;
+pub use backup::{BackupSource, Stream};
+pub use catalog::{EntryKind, SnapshotEntry, SnapshotId, SnapshotInfo, SnapshotKind};
 mod codec;
 pub use codec::Compression;
 mod index;
@@ -81,5 +123,7 @@ mod access;
 pub use access::{GrantReceipt, Reader, ReaderKey, Recipient};
 mod resume;
 pub use resume::{OperationId, Source};
+#[cfg(test)]
+mod qualification;
 #[cfg(feature = "s3")]
 pub mod s3;

@@ -19,6 +19,7 @@ type Page = (u8, Entries);
 type Child = (Id, Option<(u8, Id)>);
 pub(crate) const VERSIONS: usize = 0;
 pub(crate) const BLOCKS: usize = 1;
+pub(crate) const CATALOG: usize = 4;
 
 #[derive(Default, Clone)]
 pub(crate) struct Table {
@@ -26,16 +27,16 @@ pub(crate) struct Table {
     pub changes: Vec<Id>,
 }
 #[derive(Default)]
-pub(crate) struct Roots(pub [Table; 4], pub Vec<u8>);
+pub(crate) struct Roots(pub [Table; 5], pub Vec<u8>);
 impl Roots {
     pub fn parse(b: &[u8]) -> Result<Self> {
         if b.is_empty() {
             return Ok(Self::default());
         }
         let mut result = Self::default();
-        let [a, b, c, d, packs] = decode(b, 5)?;
+        let [a, b, c, d, e, packs] = decode(b, 5)?;
         result.1 = packs.to_vec();
-        for (t, row) in result.0.iter_mut().zip([a, b, c, d]) {
+        for (t, row) in result.0.iter_mut().zip([a, b, c, d, e]) {
             let [runs, changes] = decode(row, 37)?;
             let (changes, tail) = changes.as_chunks::<32>();
             if runs.len() > 33 * RADIX * 22 || !runs.len().is_multiple_of(33) || !tail.is_empty() {
@@ -81,7 +82,10 @@ impl Roots {
             }
             encode(37, &[&runs, t.changes.as_flattened()])
         });
-        encode(5, &[&rows[0], &rows[1], &rows[2], &rows[3], &self.1])
+        encode(
+            5,
+            &[&rows[0], &rows[1], &rows[2], &rows[3], &rows[4], &self.1],
+        )
     }
 }
 // These filters only summarize authenticated rows seen during this transaction.

@@ -97,3 +97,112 @@ fn process_restart() -> Result<()> {
     }
     Ok(())
 }
+
+// No sidecar survives into the observer. Inject an abrupt exit while writing
+// a pack, the third index (catalog), and the root on either side of create.
+struct CrashStore {
+    disk: Disk,
+    cut: String,
+    pages: std::sync::atomic::AtomicUsize,
+}
+impl ReadStore for CrashStore {
+    fn location(&self) -> Result<Id> {
+        self.disk.location()
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.disk.last_publication()
+    }
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.disk.get(key)
+    }
+}
+impl WriteStore for CrashStore {
+    fn is_empty(&self) -> Result<bool> {
+        self.disk.is_empty()
+    }
+    fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        let kind = key.as_bytes()[0];
+        let selected = kind == self.cut.as_bytes()[0]
+            && (kind != b'o' || self.pages.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2);
+        if selected && self.cut.ends_with('0') {
+            std::process::exit(64)
+        }
+        self.disk.create(key, bytes)?;
+        if selected {
+            std::process::exit(64)
+        }
+        Ok(())
+    }
+}
+fn publish_three(repo: &mut RepositoryWriter<impl WriteStore>) -> Result<SnapshotInfo> {
+    repo.backup_once(
+        OperationId(OP),
+        BackupSource::Streams(&mut [
+            Stream::new("one", &mut &b"first"[..]),
+            Stream::new("two", &mut &b"second"[..]),
+            Stream::new("three", &mut &b"third"[..]),
+        ]),
+    )
+}
+
+#[test]
+fn crash_snapshot_child() -> Result<()> {
+    let Some(path) = std::env::var_os("STEADY_CUT_V3") else {
+        return Ok(());
+    };
+    let store = CrashStore {
+        disk: Disk::new(path)?,
+        cut: std::env::var("STEADY_CUT").unwrap(),
+        pages: Default::default(),
+    };
+    let mut repo = Repository::open(store, Credentials::Key(&OP))?;
+    publish_three(&mut repo)?;
+    panic!("expected abrupt termination")
+}
+
+#[test]
+fn observe_before_retry() -> Result<()> {
+    for cut in ["p0", "p1", "o0", "o1", "c0", "c1"] {
+        let root = std::env::temp_dir().join(format!(
+            "steady-cut-{}",
+            libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
+        ));
+        fs::create_dir(&root)?;
+        let key = Credentials::Key(&OP);
+        let mut repo = Repository::init(Disk::new(&root)?, key)?;
+        let first = repo.backup_streams(&mut [Stream::new("original", &mut &INPUT[..])])?;
+        drop(repo);
+        let outcome = Command::new(std::env::current_exe()?)
+            .args(["--exact", "crash_snapshot_child"])
+            .env("STEADY_CUT_V3", &root)
+            .env("STEADY_CUT", cut)
+            .output()?;
+        assert_eq!(
+            outcome.status.code(),
+            Some(64),
+            "{cut}: {}",
+            String::from_utf8_lossy(&outcome.stderr)
+        );
+        let mut observer = Repository::open(Disk::new(&root)?, key)?;
+        let visible = observer.snapshots()?;
+        assert_eq!(visible.len(), if cut == "c1" { 2 } else { 1 });
+        assert_eq!(visible[0], first);
+        let mut out = vec![];
+        observer.restore_stream(first.id, "original", &mut out)?;
+        assert_eq!(out, INPUT);
+        if cut == "c1" {
+            assert_eq!(observer.entries(visible[1].id)?.len(), 3);
+        }
+        observer.verify()?;
+        let completed = publish_three(&mut observer)?;
+        if cut == "c1" {
+            assert_eq!(visible[1], completed);
+        }
+        assert_eq!(completed, publish_three(&mut observer)?);
+        assert_eq!(observer.snapshots()?, [first, completed]);
+        assert_eq!(observer.verify()?, 4);
+        drop(observer);
+        fs::remove_dir_all(&root)?;
+    }
+    Ok(())
+}

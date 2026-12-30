@@ -67,16 +67,24 @@ impl<S: WriteStore> RepositoryWriter<S> {
 /// A missing source can be tolerated only for a superseded derived index.
 /// Destination failures and malformed authenticated data are always fatal.
 #[derive(Debug)]
-struct Unavailable(String);
+struct Unavailable {
+    object: String,
+    causes: Vec<&'static str>,
+}
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no authenticated copy of {}", self.0)
+        write!(f, "no authenticated copy of {}", self.object)?;
+        for (index, cause) in self.causes.iter().enumerate() {
+            write!(f, ", source {} {cause}", index + 1)?;
+        }
+        Ok(())
     }
 }
 impl std::error::Error for Unavailable {}
 struct Copying<'a, T> {
     sources: &'a [&'a dyn ReadStore],
     target: &'a T,
+    rescue: &'a parity::Rescue<'a>,
 }
 impl<T: WriteStore> Copying<'_, T> {
     fn root(&self, owner: &ViewKey, pin: Snapshot) -> Result<(Vec<u8>, repository::Root)> {
@@ -109,17 +117,41 @@ impl<T: WriteStore> Copying<'_, T> {
         Ok(bytes)
     }
     fn find(&self, name: &str, digest: Id) -> Result<Vec<u8>> {
+        let mut causes = Vec::new();
+        let mut damage = Damage::Missing;
         for src in self.sources {
-            if let Ok(Some(bytes)) = src.get(name)
-                && bytes.len() <= MAX_OBJECT
-                && hash(&bytes, None)? == digest
-            {
-                return Ok(bytes);
-            }
+            // Never forward a provider's raw error, URL or credential details.
+            causes.push(match src.get(name) {
+                Ok(None) => "missing",
+                Ok(Some(bytes)) if bytes.len() <= MAX_OBJECT && hash(&bytes, None)? == digest => {
+                    if !causes.is_empty() {
+                        self.rescue.replica(name, damage)?;
+                    }
+                    return Ok(bytes);
+                }
+                Ok(Some(_)) => {
+                    damage = Damage::Corrupt;
+                    "invalid content"
+                }
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    damage = Damage::Unreadable;
+                    "access denied"
+                }
+                Err(_) => {
+                    damage = Damage::Unreadable;
+                    "read failed"
+                }
+            });
+        }
+        if let Some(raw) = self.rescue.find(name, digest, damage)? {
+            return Ok(raw);
         }
         Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            Unavailable(name.to_owned()),
+            Unavailable {
+                object: name.to_owned(),
+                causes,
+            },
         ))
     }
 }
@@ -146,6 +178,8 @@ pub enum RecoveryMode {
 #[derive(Debug)]
 pub struct RecoveryReport {
     pub receipt: VerificationReceipt,
+    pub incidents: Vec<Incident>,
+    pub protected_through: Option<Snapshot>,
     /// Ascending, inclusive sequence ranges missing a historical search index.
     pub unavailable_views: Vec<std::ops::RangeInclusive<u64>>,
 }
@@ -201,7 +235,7 @@ impl RecoveryPermit {
         mode: RecoveryMode,
         empty: bool,
     ) -> Result<Self> {
-        const AAD: &[u8] = b"steady-recovery-v2";
+        const AAD: &[u8] = b"steady-recovery-v3";
         let key = owner.derive(b"RECVRY02")?;
         let policy = match mode {
             RecoveryMode::Snapshot => 0,
@@ -268,7 +302,9 @@ fn recover<T: WriteStore>(
     {
         return Err(invalid("foreign or occupied recovery destination"));
     }
+    let rescue = parity::Rescue::new(sources, &owner, head);
     let first = Copying {
+        rescue: &rescue,
         sources,
         target: &target,
     }
@@ -287,6 +323,7 @@ fn recover<T: WriteStore>(
         target.prepare()?;
     }
     let transfer = Copying {
+        rescue: &rescue,
         sources,
         target: &target,
     };
@@ -353,7 +390,12 @@ fn recover<T: WriteStore>(
         current.digest = root.previous;
     }
     unavailable.reverse();
-    let repo = Repository::open(target, owner, head)?;
+    let protected_through = if unavailable.is_empty() {
+        rescue.copy(&target, &owner)?
+    } else {
+        None
+    };
+    let repo = Repository::open_at(target, owner, head)?;
     let receipt = repo.verify_all(4096, |_| Ok(()))?;
     if receipt.location() != location {
         return Err(invalid("recovery destination changed"));
@@ -362,6 +404,8 @@ fn recover<T: WriteStore>(
         repo,
         RecoveryReport {
             receipt,
+            incidents: rescue.incidents()?,
+            protected_through,
             unavailable_views: unavailable,
         },
     ))
@@ -372,6 +416,14 @@ impl<S: ReadStore> Repository<S> {
     /// the last acknowledged pin. Replaying a lost response is safe. This
     /// returns a copied pin, never a full verification receipt.
     pub fn copy_since<T: WriteStore>(&self, target: &mut T, after: Snapshot) -> Result<Snapshot> {
+        self.copy_since_with_protection(target, after).map(|p| p.0)
+    }
+    /// Returns both the copied journal pin and the confirmed parity coverage.
+    pub fn copy_since_with_protection<T: WriteStore>(
+        &self,
+        target: &mut T,
+        after: Snapshot,
+    ) -> Result<(Snapshot, Option<Snapshot>)> {
         if self.store.location()? == target.location()?
             || after.repository != self.head.repository
             || after.sequence == 0
@@ -385,12 +437,17 @@ impl<S: ReadStore> Repository<S> {
         if self.publication_at(after.sequence)?.map(|(pin, _)| pin) != Some(after) {
             return Err(invalid("unrelated replica history"));
         }
-        if after == self.head {
-            return Ok(after);
+        let sources: [&dyn ReadStore; 1] = [&self.store];
+        let rescue = parity::Rescue::new(&sources, &self.owner, self.head);
+        if !rescue.incidents()?.is_empty() {
+            return Err(invalid("source protection unavailable"));
+        }
+        if after == self.head && !rescue.has_catalog() {
+            return Ok((after, None));
         }
         target.prepare()?;
-        let sources: [&dyn ReadStore; 1] = [&self.store];
         let transfer = Copying {
+            rescue: &rescue,
             sources: &sources,
             target,
         };
@@ -424,6 +481,6 @@ impl<S: ReadStore> Repository<S> {
             current = next;
             old = root.indexes.0;
         }
-        Ok(current)
+        Ok((current, rescue.copy(target, &self.owner)?))
     }
 }

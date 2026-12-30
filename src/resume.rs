@@ -107,6 +107,11 @@ impl Progress {
 }
 fn fingerprint(input: &mut (impl Read + Seek)) -> Result<(Id, u64)> {
     input.rewind()?;
+    let result = fingerprint_stream(input)?;
+    input.rewind()?;
+    Ok(result)
+}
+pub(crate) fn fingerprint_stream(input: &mut dyn Read) -> Result<(Id, u64)> {
     let mut state = State::new(None, 32).map_err(failure)?;
     let mut len = 0u64;
     let mut data = Zeroizing::new(vec![0; 65536]);
@@ -120,11 +125,10 @@ fn fingerprint(input: &mut (impl Read + Seek)) -> Result<(Id, u64)> {
             .ok_or_else(|| invalid("source too large"))?;
         state.update(&data[..n]);
     }
-    input.rewind()?;
     Ok((array(&state.finalize())?, len))
 }
 impl<S: WriteStore> RepositoryWriter<S> {
-    fn lookup(&self, id: &Id) -> Result<Option<(Id, Id)>> {
+    pub(crate) fn lookup(&self, id: &Id) -> Result<Option<(Id, Id)>> {
         let Some(row) = Tree::new(self, OPS)?.get(&self.store, id)? else {
             return Ok(None);
         };
@@ -261,6 +265,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         inputs: &mut [Source<'_>],
         mode: Compression,
     ) -> Result<Vec<Id>> {
+        mode.validate()?;
         if inputs.is_empty() {
             return Err(invalid("empty operation"));
         }
@@ -328,6 +333,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         metadata: &[u8],
         compression: Compression,
     ) -> Result<Id> {
+        compression.validate()?;
         if metadata.len() > file::MAX_METADATA {
             return Err(invalid("metadata limit"));
         }

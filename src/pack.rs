@@ -126,11 +126,12 @@ pub(crate) fn read(
             .ok_or_else(|| invalid("missing staged block"))?;
         part.unseal(repo, kind, data)
     } else {
-        part.unseal(
-            repo,
-            kind,
-            &store.range(&name(&part.id), part.offset, part.len)?,
-        )
+        let name = name(&part.id);
+        let bytes = store.range(&name, part.offset, part.len)?;
+        part.unseal(repo, kind, &bytes).or_else(|error| {
+            let repaired = store.repair_range(&name, part.offset, part.len, error)?;
+            part.unseal(repo, kind, &repaired)
+        })
     }
 }
 pub(crate) struct Reference<'a> {

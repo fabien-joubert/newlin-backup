@@ -10,6 +10,7 @@ use std::sync::Mutex;
 #[derive(Debug)]
 pub struct VerificationReceipt {
     snapshot: Snapshot,
+    snapshots: u64,
     location: Id,
     versions: u64,
     bytes: u64,
@@ -17,6 +18,10 @@ pub struct VerificationReceipt {
     blocks: u64,
 }
 impl VerificationReceipt {
+    /// Number of complete user backups, excluding technical publications.
+    pub fn snapshots(&self) -> u64 {
+        self.snapshots
+    }
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot
     }
@@ -178,7 +183,7 @@ impl<S: ReadStore> Repository<S> {
     }
 
     /// The first notification precedes the journal scan. Return an error from
-    /// any callback to stop. No read session participates in this operation.
+    /// any callback to stop. No existing read session participates.
     pub fn verify_with_progress(
         &self,
         limit: u64,
@@ -254,6 +259,13 @@ impl<S: ReadStore> Repository<S> {
         check(&mut stripe, &mut p)?;
         p.phase = VerificationPhase::Indexes;
         report(p)?;
+        let (snapshots, catalog_entries) =
+            self.verify_catalog(&indexes[crate::index::CATALOG], || {
+                if add(&mut p.index_rows, 1)?.is_multiple_of(limit) {
+                    report(p)?;
+                }
+                Ok(())
+            })?;
         for table in [access::RIGHTS, resume::OPS] {
             indexes[table].scan(&self.store, None, |_, entry| {
                 if table == resume::OPS {
@@ -289,9 +301,10 @@ impl<S: ReadStore> Repository<S> {
         let key = self.owner.derive(b"DEDUP001")?;
         p.phase = VerificationPhase::Versions;
         report(p)?;
+        let mut linked = 0u64;
         indexes[VERSIONS].scan(&self.store, None, |id, r| {
             fresh.prefetch_manifest(r)?;
-            file::restore(
+            let info = file::restore(
                 &fresh,
                 &self.head.repository,
                 id,
@@ -324,6 +337,9 @@ impl<S: ReadStore> Repository<S> {
                     Ok(())
                 },
             )?;
+            if info.entry.is_some() {
+                add(&mut linked, 1)?;
+            }
             if add(&mut p.versions, 1)?.is_multiple_of(limit) {
                 report(p)?;
             }
@@ -361,11 +377,15 @@ impl<S: ReadStore> Repository<S> {
             }
             report(p)?;
         }
+        if linked != catalog_entries {
+            return Err(invalid("unlisted snapshot entries"));
+        }
         if self.store.location()? != location {
             return Err(invalid("storage identity changed"));
         }
         Ok(VerificationReceipt {
             snapshot: self.head,
+            snapshots,
             location,
             versions: p.versions,
             bytes: p.logical_bytes,

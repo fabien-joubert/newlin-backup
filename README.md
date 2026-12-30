@@ -2,86 +2,137 @@
 
 [![CI](https://github.com/fabien-joubert/steady-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/steady-backup/actions/workflows/ci.yml)
 
-Rust storage for immutable streams, scoped sharing and one-way backups. The same package works with a private local directory, an S3-compatible endpoint or a caller-provided object store. It has no application, account, provider, scheduler or network requirement for local operation.
+A Rust library for encrypted, self-contained backups. Use a private local directory or an S3-compatible prefix directly. A fresh process with access to the store and the chosen repository secret can list snapshots, restore them and continue writing. Each repository contains its own journal, catalogs, indexes and data.
 
-**Format 2 is experimental.** V1 is rejected before repository writes. Keep the prior software available for prior data. Start in an empty namespace with newly generated secrets. See [guarantees and evidence](GUARANTEES.md), [the v2 format](FORMAT.md) and [historical measurements](QUALIFICATION-v2.md).
-
-## Why
-
-Independent readers should be able to restore selected versions from offline copies without the publisher or an access server. Shared content should occupy one encrypted block per repository while metadata and access remain specific to a version. The writer uses content-defined boundaries, checks any duplicate against the original plaintext and retains the original encoding. New blocks use adjustable Rust Zstandard compression when beneficial.
-
-A single publisher orders commits. Separate workers can prepare several inputs. A backup can receive the already signed bytes. It never needs a signing key.
+**Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [V3 test record](QUALIFICATION-v3.md).
 
 ## Installation
 
-Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard reference is a test dependency. Add the tagged dependency to your `Cargo.toml`.
+Use Rust 1.90 or later with a native C toolchain for libsodium. The C Zstandard reference is a test dependency. To try the current checkout from a sibling project, use a path dependency.
 
 ```toml
 [dependencies]
-steady-backup = { git = "https://github.com/fabien-joubert/steady-backup.git", tag = "v0.1.0" }
+steady-backup = { path = "../steady-backup" }
 ```
 
-Add `features = ["s3"]` inside the dependency table to enable the S3-compatible backend. Commit your application's `Cargo.lock` to pin the resolved Git revision.
-
-[GitHub Releases](https://github.com/fabien-joubert/steady-backup/releases/tag/v0.1.0) provides the packaged Rust source and `SHA256SUMS`. [GitHub Packages](https://github.com/users/fabien-joubert/packages/container/package/steady-backup) holds the same files as an OCI artifact. Cargo uses the Git tag above. To download the source package with [ORAS](https://oras.land/), run these commands in an empty directory.
-
-```sh
-oras pull ghcr.io/fabien-joubert/steady-backup:0.1.0
-shasum -a 256 -c SHA256SUMS
-```
+Add `features = ["s3"]` inside the dependency table for S3. Pin the revision and the application's lockfile when deploying from Git. The previous `v0.1.0` release uses format 2.
 
 ## First use
 
-This disposable example uses separate private directories for data and the trusted anchor. In an application escrow the owner and reader secrets independently **before the first write**, retain the trusted repository identity and save each accepted snapshot outside the object store. Protect the anchor against loss and rollback.
+Create a private empty directory. Choose exactly one unlock method for the new repository. The example uses a password supplied by the caller.
 
 ```rust
-use steady_backup::*;
-use std::io::{Read, Result};
-use std::path::Path;
+use steady_backup::{Credentials, Disk, Repository, Stream};
+use std::{io::Result, path::Path};
 
-fn example(path: &Path) -> Result<()> {
-    let objects = path.join("objects");
-    let trusted = path.join("trusted");
-    std::fs::create_dir(&objects)?;
-    std::fs::create_dir(&trusted)?;
-    let owner = Owner::generate()?;
-    let view = owner.view_key()?;
-    let key = ReaderKey::generate(owner.identity()?)?;
-    let mut writer = RepositoryWriter::create(
-        Disk::new(&objects)?, owner, FileAnchor::new(&trusted)
-    )?;
-    let id = OperationId::generate()?;
-    let v = writer.resume(id, std::io::Cursor::new(b"example"), b"sample", Compression::Zstd(1))?;
-    let grant = writer.grant_once(OperationId::generate()?, &key.recipient()?, &[v])?;
-    grant.delivery?;
-    let pin = writer.snapshot();
-    drop(writer);
+fn example(base: &Path, password: &[u8]) -> Result<()> {
+    let store = || Disk::new(base.join("objects"));
+    let secret = Credentials::Password(password);
+    let mut repo = Repository::init(store()?, secret)?;
+    repo.backup_tree(base.join("documents"))?;
+    let mut input = &b"database export"[..];
+    let mut stream = Stream::new("database", &mut input);
+    stream.metadata = b"example-v1";
+    repo.backup_streams(&mut [stream])?;
+    drop(repo);
 
-    let reader = Reader::open(Disk::new(&objects)?, key)?;
-    let session = reader.read_session(grant.ordinal, ReadOptions::default())?;
-    let mut file = session.open_file(v)?;
-    let mut out = [0; 3];
-    file.read_exact(&mut out)?;
-    assert_eq!(&out, b"exa");
-    assert_eq!(file.read_at(4, &mut out)?, 3);
-    assert_eq!(&out, b"ple");
-    file.verify_all()?;
-
-    let repo = Repository::open(Disk::new(&objects)?, view, pin)?;
-    let receipt = repo.verify_all(4096, |_| Ok(()))?;
-    assert_eq!(receipt.versions(), 1);
+    // Only the address and the secret are needed to reopen.
+    let mut repo = Repository::open(store()?, secret)?;
+    let list = repo.snapshots()?;
+    assert_eq!(list.len(), 2);
+    repo.restore(list[0].id, base.join("restored"))?;
+    let mut bytes = vec![];
+    let info = repo.restore((list[1].id, "database"), &mut bytes)?;
+    assert_eq!(info.metadata, b"example-v1");
+    assert_eq!(bytes, b"database export");
+    repo.backup_tree(base.join("restored"))?;
+    assert_eq!(repo.verify_all(32, |_| Ok(()))?.snapshots(), 3);
     Ok(())
 }
 # fn main() -> Result<()> {
 # let dir = std::env::temp_dir().join(format!("steady-doc-{}", std::process::id()));
 # std::fs::create_dir(&dir)?;
-# let result = example(&dir);
+# std::fs::create_dir(dir.join("objects"))?;
+# std::fs::create_dir(dir.join("documents"))?;
+# std::fs::write(dir.join("documents/report.txt"), b"report")?;
+# let result = example(&dir, b"disposable test password");
 # std::fs::remove_dir_all(&dir)?;
 # result
 # }
 ```
 
-## Choosing a write operation
+For key access, generate a fresh `Owner::generate()?` and retain its 32-byte secret securely **before** calling `init`. Use `Credentials::Key(owner.secret())` to initialize and `Credentials::Key(&saved_key)` to reopen. Never use password bytes as a raw key. In password mode, the repository contains an encrypted copy of a random owner secret. Losing the chosen password or key can make all backups inaccessible.
+
+### Using S3 directly
+
+With the `s3` feature, supply the endpoint, region, bucket, prefix and URL style in `s3::Config`. The callback returns the current S3 credentials for each request. The repository key is separate. This example appends to an existing repository. For a new, empty prefix use `Repository::init` once.
+
+```rust,no_run
+# #[cfg(feature = "s3")]
+# mod example {
+use steady_backup::{Credentials, Id, Repository, SnapshotInfo, s3};
+use std::{io::Result, path::Path};
+
+fn append(
+    config: s3::Config,
+    access: impl Fn() -> Result<s3::Credentials> + Send + Sync + 'static,
+    repository_key: &Id,
+    source: &Path,
+) -> Result<SnapshotInfo> {
+    let store = s3::S3::new(config, access)?;
+    let mut repo = Repository::open(store, Credentials::Key(repository_key))?;
+    repo.backup_tree(source)
+}
+# }
+# fn main() {}
+```
+
+## Snapshot operations
+
+- `Repository::open` returns a writer with read access. `open_read_only` takes the same credentials and drops signing authority. `open_view` accepts a read-only `ViewKey` from `writer.view_key()?`. Opening never writes. Only `init` initializes storage.
+- `snapshots()` lists complete backups oldest first. `latest()` returns `None` on a new repository. Ordering follows the authenticated journal, independent of clock drift. Each handle sees the history as of opening and its own subsequent writes. Reopen to see other writers.
+- `backup(BackupSource::Directory(path))` and `backup(BackupSource::Streams(&mut streams))` share the same deduplication, compression and publication logic. One snapshot contains one kind. Use `entries(id)` for names and version IDs. Rights changes, index rebuilds and low-level additions do not create user snapshots.
+- `restore_tree` restores a complete tree into a new or empty private directory with an existing parent. An interruption can leave completed files. Retry into a fresh directory. `restore_stream(id, name, writer)` returns the metadata after verifying the stream. Discard output on error.
+- `backup_once(operation, source)` allows an identical retry after a lost response. Retain the operation ID only when this behavior is needed. A retry rereads the source and checks its contents, names, order, metadata, times and compression. A new plain backup always expresses a new intent. If a publication is uncertain or conflicts with another writer, reopen before retrying.
+
+Tree backups preserve file contents, relative names, empty subdirectories and modification times, subject to destination timestamp precision. The source root is implicit. Use ordinary files and directories with UTF-8 names, up to 255 bytes per component, 4,096 bytes per relative path and 256 levels. Unsupported names, symbolic links, special files and unreadable entries abort publication. Permissions, ownership, extended attributes and hard-link relationships are outside this format. Restore uses private files and directories. Use a stable source or an OS snapshot for a consistent point in time. A live directory walk cannot freeze concurrent changes.
+
+Stream names are unique within each snapshot. A stream can have up to 32 KiB of application metadata. Supply `size` and/or `digest` when available to reject early EOF or incorrect data. A non-replayable export needs a fresh source after a failed read.
+
+## Optional repair parity
+
+**Use `Parity::RECOMMENDED` (10%) especially on storage without end-to-end file data checksums.** Even on [ZFS](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) or [Btrfs](https://btrfs.readthedocs.io/en/latest/Scrub.html), check the actual data checksum and redundancy configuration. Checksums detect damage. Repair requires enough intact information. Keep an independent backup because the parity lives in the same repository.
+
+Each writer starts with `Parity::Off`. Set the policy after opening the writer. `Five`, `Ten`, `Fifteen` and `Twenty` target 5%, 10%, 15% and 20%. The first protected backup covers existing history. Subsequent backups protect new objects immediately and raise older groups to the requested minimum.
+
+```rust,no_run
+use steady_backup::*;
+use std::{io::Result, path::Path};
+
+fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<SnapshotInfo> {
+    repo.set_parity(Parity::RECOMMENDED);
+    let info = repo.backup_tree(source)?;
+    let receipt = repo.last_protection().unwrap();
+    assert_eq!(receipt.request.backup, Some(info.id));
+    Ok(info)
+}
+
+fn extract(repo: &Repository<Disk>, version: Id, to: &Path) -> IntegrityResult<FileInfo> {
+    let mut events = Vec::new();
+    repo.restore_file_with_report(version, to, Some(&mut |event| {
+        events.push(event);
+        Ok(())
+    }))
+}
+```
+
+**The target is not a storage cap.** At 10%, a group of 20 equal packs adds two parity packs. Eight add one (+12.5%). A lone new pack gets a full-size parity object (+100%) even if earlier backups have space in their groups. Indexes, the encrypted parity catalog and its rescue copies add bytes too. Use `estimate_protection` before protecting existing data and inspect the receipt after each backup.
+
+Run `check_integrity(None)` on demand. A restore reconstructs damaged objects in memory and leaves the source untouched. If finalizing protection fails, the backup has already committed. Resume the `ProtectionError` request without repeating the input. See the [parity guide](PARITY.md) for sizing, notifications, retries and recovery into a fresh store.
+
+## Lower-level operations
+
+`SnapshotId` selects a backup. The low-level `Snapshot` returned by `snapshot()` identifies an exact journal publication. `Repository::open_at` opens an explicitly selected position. Use these lower-level APIs for individual versions, sharing and optional replication.
 
 | Need | API and contract |
 | --- | --- |
@@ -101,7 +152,7 @@ Authenticate each public `Recipient` outside the store. A normal grant allows re
 
 The publisher must deliver each committed grant even after revocation. Check `GrantReceipt::delivery` separately. If a recipient's first delivery fails, further decisions can commit, but delivery waits for the preceding authenticated envelope. Other recipients can continue. Call `deliver_pending` after an outage or restart. It scans the signed journal and retries affected windows oldest first. Reuse an operation ID only for the same intent.
 
-A reader needs its own high-entropy secret, the authenticated repository identity and a copy containing its grants. Grants are numbered from one. Use `require_through` with an independently retained ordinal to detect a missing prefix. Absence of the next grant cannot prove freshness.
+Use `Reader::entries(ordinal)` to obtain the names from just the granted manifests. A reader needs its own high-entropy secret, the authenticated repository identity and a copy containing its grants. Grants are numbered from one. Use `require_through` with an independently retained ordinal to detect a missing prefix. Absence of the next grant cannot prove freshness.
 
 `ReadSession` pins one owner snapshot or one reader grant. Its default 64 MiB cache budget covers reusable page and content payloads. Allocator overhead, pinned capabilities, open handles, codec state and in-flight work are additional. Set `cache_bytes` to zero to disable optional caching. Concurrent requests for the same segment in a caching session can share the load. Errors are retried on the next independent request. Sessions are independent and do not write plaintext to disk.
 
@@ -109,7 +160,7 @@ A reader needs its own high-entropy secret, the authenticated repository identit
 
 ## Recovery and replication
 
-Reopen the active publisher with `RepositoryWriter::open`, the original owner secret, the original storage location and its exclusive trusted anchor. A pending signed root is reconciled byte for byte before new work. Open a read-only copy with `Repository::open`, the owner's `ViewKey` and an independently trusted `Snapshot`.
+For normal recovery, call `Repository::open` on the existing store. The following tools are optional for copying or reconstructing a repository. The completed copy is independently usable with its original credentials.
 
 | Need | Operation |
 | --- | --- |
@@ -120,9 +171,9 @@ Reopen the active publisher with `RepositoryWriter::open`, the original owner se
 
 Supply read-only sources from the same history. `RecoveryMode::default()` selects `Snapshot`. Both modes require the entire signed journal, the pinned indexes and all recorded packs. The report contains a fresh destination `receipt` and ascending inclusive ranges in `unavailable_views` for older views missing superseded search indexes.
 
-Give each resumable recovery its own private, exclusive `AnchorStore`. For example, pass a separate, existing directory to `FileAnchor::new`. Never supply the publisher's anchor. Retain the record through success. A partial target without its matching record and marker requires a fresh destination. Recovery never promotes the copy to a writer.
+Give each resumable recovery its own private, exclusive `AnchorStore`. For example, pass a separate, existing directory to `FileAnchor::new`. Never supply the publisher's anchor. Retain the record through success. A partial target without its matching record and marker requires a fresh destination. The transfer returns a read-only handle. A completed copy can be reopened independently. Writing to divergent copies creates separate histories.
 
-Use `rebuild_indexes` on the active publisher to reconstruct derived checkpoints from intact journal deltas. After key compromise or loss of the trusted publishing state, use `reimport` to copy verified versions into a new repository. Re-establish permissions explicitly.
+Use `rebuild_indexes` on the active publisher to reconstruct derived checkpoints from intact journal deltas. `reimport` copies individual verified V3 versions and their application metadata into another V3 repository. It does not import the source snapshot catalog or permissions.
 
 Keep independent copies. A stream can return an authenticated prefix before a later error. Discard incomplete output. `restore_file` is an explicit plaintext export to a new destination. A crash can leave private staging data.
 
@@ -134,11 +185,13 @@ Return an error from the callback to cancel. Only a successful return yields a `
 
 ## Storage and minimalism
 
-`ReadStore` provides bounded reads and a trusted location identity. `WriteStore` adds exclusive durable creation and namespace checks. `AnchorStore` must hold an exclusive lease until drop and persist whole records atomically. A caller that duplicates or rewinds the authority violates the security model.
+A custom `ReadStore` needs bounded reads, a stable location identity and `last_publication` for discovery. Implement `last_protection` to discover a protected tail when several final publications disappear. Without this hint the opener can probe the next sequence. `open_at` accepts an exact trusted pin without listing. A local adapter should return its canonical `local_root`. `WriteStore` adds exclusive durable creation and namespace checks. Local Linux storage must support `renameat2(RENAME_NOREPLACE)`.
 
-Enable the optional `s3` feature and supply HTTPS endpoint, bucket, region, prefix, URL style and a credential callback. Support conditional creates, readback, listing on creation and exact-version reads. Use a dedicated namespace protected against replacement and deletion, including by lifecycle rules. A conditional probe leaves a small immutable canary. Never log signed URLs. Credentials are independent of repository keys.
+The optional low-level `RepositoryWriter::create` and `RepositoryWriter::open` pair maintains caller-managed publication state through `AnchorStore`. Never mix these operations with autonomous writes to the same history. New deployments can use `Repository::init` and `Repository::open` throughout.
 
-No provider policy, app-specific metadata, background service, filesystem crawler, garbage collection, destructive repair, bidirectional sync or automatic old-format conversion is included. This keeps placement, retention, recovery policy and acceptance decisions in the caller.
+Enable the optional `s3` feature and supply HTTPS endpoint, bucket, region, prefix, URL style and a credential callback. Support conditional creates, readback, ordered listing on initialization and discovery and exact-version reads. Use a dedicated namespace protected against replacement and deletion, including by lifecycle rules. A conditional probe leaves a small immutable canary. Never log signed URLs. Credentials are independent of repository keys.
+
+No provider policy, app-specific metadata, background service, garbage collection, destructive repair, bidirectional sync or automatic old-format conversion is included. This keeps placement, retention, recovery policy and acceptance decisions in the caller.
 
 ## Reproduce
 
@@ -156,10 +209,10 @@ STEADY_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- -
 STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test disk real_prior_binary -- --ignored
 ```
 
-The qualification records predate the standalone repository. Their original revision identifiers and measurements are preserved for provenance.
+The [V2 measurements](QUALIFICATION-v2.md) are historical. See [V3 qualification](QUALIFICATION-v3.md) for running the opt-in live S3 test.
 
 ## License
 
-This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at <https://mozilla.org/MPL/2.0/>.
 
-The [MPL-2.0 license](LICENSE) covers the original source files, tests, examples, scripts and documentation in this repository. Dependencies retain their own licenses.
+The [MPL-2.0 license](./LICENSE) covers the original source files, tests, examples, scripts and documentation in this repository. Dependencies retain their own licenses.

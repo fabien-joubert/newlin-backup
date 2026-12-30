@@ -2,7 +2,7 @@ use crate::{FORMAT, Id, invalid};
 use minicbor::{Decoder, Encoder};
 use std::io::{self, Result};
 
-/// An externally retained, authenticated-by-the-caller point of reference.
+/// A journal position. User backups have a separate SnapshotId.
 /// The repository identity is its Ed25519 verification key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Snapshot {
@@ -99,14 +99,14 @@ mod tests {
     use super::*;
     #[test]
     fn canonical() {
-        assert_eq!(encode(4, &[b"ab"]), [0x83, 2, 4, 0x42, 97, 98]);
+        assert_eq!(encode(4, &[b"ab"]), [0x83, 3, 4, 0x42, 97, 98]);
         for bad in [
-            &[0x83, 2, 4, 0x58, 0][..],
-            &[0x83, 0x18, 2, 4, 0x40][..],
+            &[0x83, 3, 4, 0x58, 0][..],
+            &[0x83, 0x18, 3, 4, 0x40][..],
             &[0x83, 1, 4, 0x40],
-            &[0x83, 2, 4, 0x40, 0],
-            &[0x9f, 2, 4, 0x40, 0xff],
-            &[0x83, 2, 4, 0x5b, 255, 255, 255, 255, 255, 255, 255, 255],
+            &[0x83, 3, 4, 0x40, 0],
+            &[0x9f, 3, 4, 0x40, 0xff],
+            &[0x83, 3, 4, 0x5b, 255, 255, 255, 255, 255, 255, 255, 255],
         ] {
             assert!(decode::<1>(bad, 4).is_err());
         }

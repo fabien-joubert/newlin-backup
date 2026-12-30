@@ -86,7 +86,7 @@ fn delegation_and_revocation() -> Result<()> {
         repo.accept(&bob.request(repo.snapshot(), &pa, &[a])?)
             .is_err()
     );
-    let stale = Repository::open(
+    let stale = Repository::open_at(
         mem.clone(),
         Owner::from_secret(&secret)?.view_key()?,
         repo.snapshot(),
@@ -146,7 +146,7 @@ fn delivery_after_decision_only() -> Result<()> {
     assert_eq!(viewer.versions(1)?, None);
     assert_eq!(r.snapshot(), before);
     drop(r);
-    let r = RepositoryWriter::open(
+    let mut r = RepositoryWriter::open(
         Gate(mem.clone(), AtomicU8::new(b'g')),
         Owner::from_secret(&secret)?,
         anchor.clone(),

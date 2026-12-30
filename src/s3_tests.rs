@@ -11,13 +11,29 @@ use std::{
 };
 
 const OBJECT: &str = "c0000000000000001";
-struct Server(String, Option<thread::JoinHandle<()>>, Arc<AtomicUsize>);
+struct Server(
+    String,
+    Option<thread::JoinHandle<()>>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+);
+const TRUNCATED: usize = 1;
+const LOOP: usize = 2;
+const DENIED: usize = 3;
+const LOST: usize = 4;
+const UNCONFIRMED: usize = 5;
+const HIDE_SECOND: usize = 6;
+const DENY_INDEX: usize = 7;
+const LOST_PACK: usize = 8;
+const LOST_TIP: usize = 9;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?.to_string();
         let count = Arc::new(AtomicUsize::new(0));
         let puts = count.clone();
+        let fault = Arc::new(AtomicUsize::new(0));
+        let injected = fault.clone();
         let task = thread::spawn(move || {
             let mut objects = BTreeMap::new();
             for stream in listener.incoming() {
@@ -49,19 +65,49 @@ impl Server {
                 let mut status = 200;
                 let mut extra = String::from("x-amz-version-id: v1\r\n");
                 let mut data = vec![];
+                let scenario = injected.load(Ordering::SeqCst);
                 if url.contains("list-type=2") {
                     assert!(url.contains("prefix="));
-                    if !objects.keys().any(|k: &String| k.ends_with(OBJECT)) {
-                        data=br#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>"#.to_vec();
-                    } else {
-                        let second = url.contains("continuation-token=next");
-                        let next = if second {
-                            ""
-                        } else {
-                            "<NextContinuationToken>next</NextContinuationToken>"
-                        };
-                        data=format!(r#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>{}</IsTruncated><Contents><Key>lab/data/{OBJECT}</Key></Contents>{next}</ListBucketResult>"#,!second).into_bytes();
+                    let prefix = url
+                        .split(['?', '&'])
+                        .find_map(|s| s.strip_prefix("prefix="))
+                        .unwrap();
+                    let commits = prefix.ends_with('c');
+                    let protections = prefix.ends_with('q');
+                    let start: usize = url
+                        .split(['?', '&'])
+                        .find_map(|s| s.strip_prefix("continuation-token="))
+                        .map_or(0, |s| s.parse().unwrap());
+                    let keys: Vec<_> = objects
+                        .keys()
+                        .map(|k: &String| k.strip_prefix("/bucket/").unwrap())
+                        .filter(|s| !commits || s.starts_with("lab/data/c"))
+                        .filter(|s| !protections || s.starts_with("lab/data/q"))
+                        .filter(|s| scenario != HIDE_SECOND || !s.ends_with("c0000000000000002"))
+                        .filter(|s| scenario != LOST_TIP || !s.ends_with("c0000000000000003"))
+                        .collect();
+                    let end = (start + 2).min(keys.len());
+                    let truncated = end < keys.len();
+                    let mut xml = format!(
+                        r#"<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>{truncated}</IsTruncated>"#
+                    );
+                    for key in &keys[start..end] {
+                        xml.push_str(&format!("<Contents><Key>{key}</Key></Contents>"));
                     }
+                    if truncated {
+                        xml.push_str(&format!(
+                            "<NextContinuationToken>{end}</NextContinuationToken>"
+                        ));
+                    }
+                    xml.push_str("</ListBucketResult>");
+                    if scenario == TRUNCATED {
+                        xml = xml.replace("<IsTruncated>false", "<IsTruncated>true");
+                    } else if scenario == LOOP {
+                        xml=r#"<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>0</NextContinuationToken></ListBucketResult>"#.to_string();
+                    } else if scenario == DENIED {
+                        status = 403;
+                    }
+                    data = xml.into_bytes();
                 } else {
                     assert!(path.starts_with("/bucket/lab/data/"));
                     match method {
@@ -78,17 +124,31 @@ impl Server {
                                     utils::BASE64_VARIANT_ORIGINAL
                                 )
                             );
-                            if objects.contains_key(path) && exclusive {
+                            if scenario == DENY_INDEX && path.starts_with("/bucket/lab/data/o") {
+                                status = 403;
+                            } else if objects.contains_key(path) && exclusive {
                                 status = 412
                             } else {
                                 objects.insert(path.to_string(), bytes);
-                                if path.ends_with("abcdef0123456789") {
+                                if path.ends_with("abcdef0123456789")
+                                    || (matches!(scenario, LOST | UNCONFIRMED)
+                                        && path.ends_with("c0000000000000002"))
+                                {
                                     continue;
                                 }
                             }
                         }
                         "GET" | "HEAD" => {
-                            if path.ends_with("aaaaaaaaaaaaaaaa") {
+                            if (scenario == LOST_PACK && path.starts_with("/bucket/lab/data/p"))
+                                || (scenario == LOST_TIP && path.ends_with("c0000000000000003"))
+                            {
+                                status = 404;
+                            } else if scenario == UNCONFIRMED
+                                && path.ends_with("c0000000000000002")
+                                && objects.contains_key(path)
+                            {
+                                status = 503;
+                            } else if path.ends_with("aaaaaaaaaaaaaaaa") {
                                 status = 403
                             } else if let Some(bytes) = objects.get(path) {
                                 if let Some(range) = h.get("range") {
@@ -121,7 +181,7 @@ impl Server {
                 }
             }
         });
-        Ok(Self(addr, Some(task), count))
+        Ok(Self(addr, Some(task), count, fault))
     }
     fn config(&self) -> Config {
         Config {
@@ -146,6 +206,29 @@ impl Drop for Server {
             result.unwrap()
         }
     }
+}
+#[test]
+fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
+    let server = Server::new(true)?;
+    let key = crate::Credentials::Key(&[65; 32]);
+    let mut repo = Repository::init(server.store()?, key)?;
+    repo.set_parity(Parity::Ten);
+    repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
+    let info = repo.backup_streams(&mut [Stream::new("two", &mut &b"new"[..])])?;
+    let before = server.2.load(Ordering::SeqCst);
+    for scenario in [HIDE_SECOND, LOST_TIP, LOST_PACK] {
+        server.3.store(scenario, Ordering::SeqCst);
+        let fresh = Repository::open_read_only(server.store()?, key)?;
+        assert_eq!(fresh.snapshot(), repo.snapshot());
+        let mut out = vec![];
+        let (_, report) = fresh
+            .restore_stream_with_report(info.id, "two", &mut out, None)
+            .unwrap();
+        assert_eq!(out, b"new");
+        assert_eq!(report.healthy(), scenario == HIDE_SECOND);
+        assert_eq!(server.2.load(Ordering::SeqCst), before);
+    }
+    Ok(())
 }
 #[test]
 fn conformance() -> Result<()> {
@@ -175,7 +258,7 @@ fn conformance() -> Result<()> {
         io::ErrorKind::AlreadyExists
     );
     drop(repo);
-    let fresh = Repository::open(server.store()?, Owner::from_secret(&key)?.view_key()?, head)?;
+    let fresh = Repository::open_at(server.store()?, Owner::from_secret(&key)?.view_key()?, head)?;
     let mut out = Vec::new();
     fresh.restore(version, &mut out)?;
     assert_eq!(out, b"synthetic");
@@ -183,11 +266,11 @@ fn conformance() -> Result<()> {
     assert_eq!(store.head(OBJECT)?.unwrap().version.as_deref(), Some("v1"));
     assert!(store.get_version(OBJECT, "wrong").is_err());
     let page = store.list(None)?;
-    assert_eq!(page.names, [OBJECT]);
-    assert_eq!(page.next.as_deref(), Some("next"));
-    assert!(store.list(page.next.as_deref())?.next.is_none());
+    assert!(page.names.contains(&OBJECT.to_string()));
+    assert_eq!(page.next.as_deref(), Some("2"));
+    assert!(!store.list(page.next.as_deref())?.names.is_empty());
     assert!(store.list_pages(1, |_| Ok(())).is_err());
-    store.list_pages(2, |_| Ok(()))?;
+    store.list_pages(10, |_| Ok(()))?;
     Ok(())
 }
 #[test]
@@ -229,5 +312,300 @@ fn v1_refused_before_conditional_probe() -> Result<()> {
     );
     assert_eq!(store.get(OBJECT)?.unwrap(), old);
     assert_eq!(server.2.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn s3_reopen() -> Result<()> {
+    for password in [false, true] {
+        let server = Server::new(true)?;
+        crate::qualification::exercise(password, |child| {
+            child
+                .env("STEADY_FIXTURE_BACKEND", "s3")
+                .env("STEADY_FIXTURE_ENDPOINT", server.config().endpoint)
+                .env("STEADY_FIXTURE_BUCKET", "bucket")
+                .env("STEADY_FIXTURE_REGION", "lab")
+                .env("STEADY_FIXTURE_PREFIX", "lab/data")
+                .env("STEADY_FIXTURE_KEY", "synthetic-key")
+                .env("STEADY_FIXTURE_SECRET", "synthetic-secret")
+                .env_remove("STEADY_FIXTURE_TOKEN");
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a dedicated test bucket and STEADY_TEST_S3_* credentials"]
+fn live_s3() -> Result<()> {
+    use std::env;
+    let get = |field: &str| {
+        env::var(format!("STEADY_TEST_S3_{field}")).expect("missing test S3 configuration")
+    };
+    let endpoint = get("ENDPOINT");
+    let bucket = get("BUCKET");
+    let region = get("REGION");
+    let access = get("KEY");
+    let secret = get("SECRET");
+    let token = env::var("STEADY_TEST_S3_TOKEN").ok();
+    let config = |prefix: &str| Config {
+        endpoint: endpoint.clone(),
+        bucket: bucket.clone(),
+        region: region.clone(),
+        prefix: prefix.to_owned(),
+        style: UrlStyle::Path,
+    };
+    for password in [false, true] {
+        let prefix = format!(
+            "steady-v3-test-{}",
+            utils::bin2hex(&OperationId::generate()?.0)
+        );
+        crate::qualification::exercise(password, |child| {
+            child
+                .env("STEADY_FIXTURE_BACKEND", "s3")
+                .env("STEADY_FIXTURE_ENDPOINT", &endpoint)
+                .env("STEADY_FIXTURE_BUCKET", &bucket)
+                .env("STEADY_FIXTURE_REGION", &region)
+                .env("STEADY_FIXTURE_PREFIX", &prefix)
+                .env("STEADY_FIXTURE_KEY", &access)
+                .env("STEADY_FIXTURE_SECRET", &secret)
+                .env_remove("STEADY_FIXTURE_TOKEN");
+            if let Some(token) = &token {
+                child.env("STEADY_FIXTURE_TOKEN", token);
+            }
+        })?;
+        if let Ok(key) = env::var("STEADY_TEST_S3_DENIED_KEY") {
+            let secret = get("DENIED_SECRET");
+            let token = env::var("STEADY_TEST_S3_DENIED_TOKEN").ok();
+            let denied = S3::new(config(&prefix), move || {
+                Ok(match &token {
+                    Some(token) => Credentials::new_with_token(&key, &secret, token),
+                    None => Credentials::new(&key, &secret),
+                })
+            })?;
+            assert!(denied.last_publication()? >= 3);
+            assert_eq!(
+                denied.get(OBJECT).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
+    if let Ok(count) = env::var("STEADY_TEST_S3_HISTORY") {
+        let count = count.parse::<u64>().expect("positive history size");
+        assert!(count > 0);
+        let requests = Arc::new(AtomicUsize::new(0));
+        let prefix = format!(
+            "steady-v3-test-{}",
+            utils::bin2hex(&OperationId::generate()?.0)
+        );
+        let store = || {
+            let (requests, access, secret, token) = (
+                requests.clone(),
+                access.clone(),
+                secret.clone(),
+                token.clone(),
+            );
+            S3::new(config(&prefix), move || {
+                requests.fetch_add(1, Ordering::Relaxed);
+                Ok(match &token {
+                    Some(token) => Credentials::new_with_token(&access, &secret, token),
+                    None => Credentials::new(&access, &secret),
+                })
+            })
+        };
+        let owner = Owner::generate()?;
+        let key = crate::Credentials::Key(owner.secret());
+        let mut repo = Repository::init(store()?, key)?;
+        let mut stale = Repository::open(store()?, key)?;
+        for i in 0..count {
+            repo.backup_streams(&mut [Stream::new("dump", &mut &i.to_be_bytes()[..])])?;
+        }
+        assert_eq!(
+            stale.add(io::empty(), b"").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        requests.store(0, Ordering::Relaxed);
+        let start = std::time::Instant::now();
+        let fresh = Repository::open(store()?, key)?;
+        println!(
+            "open {count} snapshots: {} signed requests in {:?}",
+            requests.load(Ordering::Relaxed),
+            start.elapsed()
+        );
+        assert_eq!(fresh.snapshots()?.len() as u64, count);
+        fresh.verify()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
+    for (name, data) in [
+        (
+            OBJECT,
+            include_bytes!("../tests/fixtures/v1-genesis.bin").as_slice(),
+        ),
+        (
+            OBJECT,
+            include_bytes!("../tests/fixtures/v2-genesis.bin").as_slice(),
+        ),
+        (OBJECT, b"unknown"),
+        ("c0000000000000002", b"incomplete"),
+        ("p0000000000000000", b"data"),
+    ] {
+        let server = Server::new(true)?;
+        let store = server.store()?;
+        store.write(name, data)?;
+        assert!(!store.is_empty()?);
+        for credentials in [
+            crate::Credentials::Key(&[3; 32]),
+            crate::Credentials::Password(b"example"),
+        ] {
+            assert!(Repository::init(server.store()?, credentials).is_err());
+            assert!(Repository::open(server.store()?, credentials).is_err());
+            assert!(Repository::open_read_only(server.store()?, credentials).is_err());
+        }
+        assert_eq!(server.2.load(Ordering::SeqCst), 1);
+        assert_eq!(store.get(name)?.unwrap(), data);
+    }
+    let server = Server::new(true)?;
+    let mut store = server.store()?;
+    store.prepare()?;
+    assert!(server.store()?.is_empty()?);
+    let key = crate::Credentials::Key(&[5; 32]);
+    let mut repo = Repository::init(server.store()?, key)?;
+    for _ in 0..2 {
+        repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
+    }
+    let before = server.2.load(Ordering::SeqCst);
+    assert!(Repository::open(server.store()?, crate::Credentials::Key(&[6; 32])).is_err());
+    Repository::open(server.store()?, key)?.verify()?;
+    for scenario in [TRUNCATED, LOOP, DENIED, HIDE_SECOND] {
+        server.3.store(scenario, Ordering::SeqCst);
+        let err = Repository::open(server.store()?, key).err().unwrap();
+        if scenario == DENIED {
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        }
+        assert_eq!(server.2.load(Ordering::SeqCst), before);
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_s3_copy_requires_matching_permit() -> Result<()> {
+    let source = Server::new(true)?;
+    let target = Server::new(true)?;
+    let key = crate::Credentials::Key(&[43; 32]);
+    let mut repo = Repository::init(source.store()?, key)?;
+    let info = repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
+    let copy = |state: &mut dyn AnchorStore| {
+        recover_resumable(
+            &[repo.storage()],
+            target.store()?,
+            repo.view_key()?,
+            repo.snapshot(),
+            RecoveryMode::Snapshot,
+            state,
+        )
+    };
+    let mut state = crate::anchor::TestAnchor::default();
+    target.3.store(DENY_INDEX, Ordering::SeqCst);
+    assert!(copy(&mut state).is_err());
+    target.3.store(0, Ordering::SeqCst);
+    let mut names = Vec::new();
+    target.store()?.list_pages(100, |page| {
+        names.extend_from_slice(page);
+        Ok(())
+    })?;
+    assert!(names.iter().any(|name| name.starts_with('p')));
+    assert!(!names.iter().any(|name| name.starts_with('c')));
+    let before = target.2.load(Ordering::SeqCst);
+    assert!(Repository::init(target.store()?, key).is_err());
+    assert!(Repository::open(target.store()?, key).is_err());
+    assert!(copy(&mut crate::anchor::TestAnchor::default()).is_err());
+    assert_eq!(target.2.load(Ordering::SeqCst), before);
+    copy(&mut state)?;
+    drop(repo);
+    drop(source);
+    let fresh = Repository::open(target.store()?, key)?;
+    assert_eq!(fresh.snapshots()?, [info]);
+    let mut out = vec![];
+    fresh.restore_stream(info.id, "one", &mut out)?;
+    assert_eq!(out, b"bytes");
+    fresh.verify()?;
+    Ok(())
+}
+
+#[test]
+fn publication_response_loss_and_conflict() -> Result<()> {
+    for scenario in [LOST, UNCONFIRMED] {
+        let server = Server::new(true)?;
+        let key = crate::Credentials::Key(&[42; 32]);
+        let mut repo = Repository::init(server.store()?, key)?;
+        let mut concurrent = Repository::open(server.store()?, key)?;
+        let id = OperationId::generate()?;
+        let write = |repo: &mut RepositoryWriter<S3>| {
+            repo.backup_once(
+                id,
+                BackupSource::Streams(&mut [Stream::new("data", &mut &b"payload"[..])]),
+            )
+        };
+        server.3.store(scenario, Ordering::SeqCst);
+        let result = write(&mut repo);
+        assert_eq!(result.is_err(), scenario == UNCONFIRMED);
+        server.3.store(0, Ordering::SeqCst);
+        if scenario == UNCONFIRMED {
+            assert!(write(&mut repo).is_err());
+        }
+        assert_eq!(
+            concurrent.add(&b"stale"[..], b"").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let mut fresh = Repository::open(server.store()?, key)?;
+        let snapshots = fresh.snapshots()?;
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(write(&mut fresh)?, snapshots[0]);
+        assert_eq!(fresh.snapshots()?, snapshots);
+        fresh.verify()?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "count signed requests against the synthetic S3 server"]
+fn parity_request_costs() -> Result<()> {
+    let server = Server::new(true)?;
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let store = S3::new(server.config(), move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Credentials::new("synthetic-key", "synthetic-secret"))
+    })?;
+    let key = crate::Credentials::Key(&[3; 32]);
+    let mut repo = Repository::init(store, key)?;
+    let report = |action: &str| {
+        println!(
+            "{action} {} signed requests",
+            requests.swap(0, Ordering::Relaxed)
+        )
+    };
+    report("init");
+    repo.backup_streams(&mut [Stream::new("x", &mut &b"first"[..])])?;
+    report("unprotected");
+    repo.protect(Parity::Ten)?;
+    report("initial");
+    repo.set_parity(Parity::Ten);
+    let id = repo
+        .backup_streams(&mut [Stream::new("x", &mut &b"second"[..])])?
+        .id;
+    report("incremental");
+    repo.protect(Parity::Twenty)?;
+    report("raise");
+    assert!(repo.check_integrity(None).unwrap().healthy());
+    report("check");
+    repo.restore_stream(id, "x", io::sink())?;
+    report("healthy restore");
+    server.3.store(LOST_PACK, Ordering::SeqCst);
+    repo.restore_stream(id, "x", io::sink())?;
+    report("reconstructed restore");
     Ok(())
 }

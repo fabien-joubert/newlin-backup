@@ -34,13 +34,13 @@ fn roundtrip() -> std::io::Result<()> {
     let id = r.add(&input[..], b"binary")?;
     let head = r.snapshot();
     drop(r);
-    let r = Repository::open(lab.disk(), Owner::from_secret(&key)?.view_key()?, head)?;
+    let r = Repository::open_at(lab.disk(), Owner::from_secret(&key)?.view_key()?, head)?;
     let out = lab.0.join("out");
     assert_eq!(r.restore_file(id, &out)?.metadata, b"binary");
     assert!(r.restore_file(empty, &out).is_err());
     assert_eq!(fs::read(out)?, input);
     assert_eq!(r.verify()?, 2);
-    assert!(Repository::open(lab.disk(), Owner::generate()?.view_key()?, head).is_err());
+    assert!(Repository::open_at(lab.disk(), Owner::generate()?.view_key()?, head).is_err());
     assert!(lab.disk().get("../outside").is_err());
     Ok(())
 }
@@ -169,4 +169,162 @@ fn real_prior_binary() -> std::io::Result<()> {
     assert_eq!(before, after);
     run("read")?;
     run("reader")
+}
+
+#[test]
+fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let src = lab.0.join("src");
+    fs::create_dir_all(src.join("photos/hidden-empty"))?;
+    fs::write(src.join("photos/photo.jpg"), b"first")?;
+    fs::write(src.join("photos/note.txt"), b"note")?;
+    fs::write(src.join("old"), [])?;
+    let owner = Owner::generate()?;
+    let key = Credentials::Key(owner.secret());
+    let mut repo = Repository::init(lab.disk(), key)?;
+    assert!(repo.backup_tree(&lab.0).is_err());
+    let monday = repo.backup_tree(&src)?;
+    fs::rename(src.join("old"), src.join("new"))?;
+    fs::write(src.join("photos/photo.jpg"), b"second")?;
+    fs::remove_file(src.join("photos/note.txt"))?;
+    let tuesday = repo.backup_tree(&src)?;
+    let private = repo
+        .entries(monday.id)?
+        .into_iter()
+        .find(|e| e.name.ends_with(".txt"))
+        .unwrap();
+    let public = repo
+        .entries(tuesday.id)?
+        .into_iter()
+        .find(|e| e.name.ends_with(".jpg"))
+        .unwrap();
+    let export = repo.backup_streams(&mut [
+        Stream::new("public", &mut &b"second"[..]),
+        Stream::new("hidden", &mut &b"second"[..]),
+    ])?;
+    let streams = repo.entries(export.id)?;
+    let stream = streams[0].version;
+    let reader = ReaderKey::generate(owner.identity()?)?;
+    repo.grant(&reader.recipient()?, &[stream, public.version])?;
+    repo.rebuild_indexes()?;
+    drop(repo);
+    let read = Reader::open(lab.disk(), reader)?;
+    let mut names: Vec<_> = read.entries(1)?.into_iter().map(|e| e.name).collect();
+    names.sort();
+    assert_eq!(names, ["photos/photo.jpg", "public"]);
+    assert!(read.restore(1, private.version, std::io::sink()).is_err());
+    assert!(
+        read.restore(1, streams[1].version, std::io::sink())
+            .is_err()
+    );
+    let repo = Repository::open_view(lab.disk(), owner.view_key()?)?;
+    assert_eq!(repo.latest()?, Some(export));
+    assert_eq!(repo.snapshots()?, [monday, tuesday, export]);
+    let a = lab.0.join("monday");
+    let b = lab.0.join("tuesday");
+    fs::create_dir(&b)?;
+    repo.restore_tree(monday.id, &a)?;
+    repo.restore_tree(tuesday.id, &b)?;
+    assert_eq!(fs::read(a.join("photos/photo.jpg"))?, b"first");
+    assert_eq!(fs::read(a.join("photos/note.txt"))?, b"note");
+    assert!(a.join("old").is_file() && !a.join("new").exists());
+    assert_eq!(fs::read(b.join("photos/photo.jpg"))?, b"second");
+    assert!(b.join("new").is_file() && !b.join("old").exists());
+    assert!(!b.join("photos/note.txt").exists());
+    assert!(b.join("photos/hidden-empty").is_dir());
+    assert_eq!(
+        fs::metadata(b.join("photos/photo.jpg"))?.modified()?,
+        public.modified.unwrap()
+    );
+    assert!(repo.restore_tree(monday.id, &b).is_err());
+    assert_eq!(fs::read(b.join("photos/photo.jpg"))?, b"second");
+    assert!(
+        repo.restore_tree(monday.id, lab.0.join("data/restore"))
+            .is_err()
+    );
+    assert!(!lab.0.join("data/restore").exists());
+    assert!(
+        repo.restore_tree(export.id, lab.0.join("not-a-tree"))
+            .is_err()
+    );
+    assert_eq!(repo.verify_all(1, |_| Ok(()))?.blocks(), 3);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unsafe_tree_aborts_before_publication() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let src = lab.0.join("src");
+    fs::create_dir(&src)?;
+    let mut repo = Repository::init(lab.disk(), Credentials::Key(Owner::generate()?.secret()))?;
+    let empty = repo.backup_tree(&src)?;
+    assert_eq!(empty.entries, 0);
+    let outside = lab.0.join("outside");
+    fs::create_dir(&outside)?;
+    let dest = lab.0.join("restore-link");
+    std::os::unix::fs::symlink(&outside, &dest)?;
+    assert!(repo.restore_tree(empty.id, &dest).is_err());
+    assert_eq!(fs::read_dir(outside)?.count(), 0);
+    fs::write(src.join("a"), b"normal")?;
+    std::os::unix::fs::symlink(lab.0.join("data"), src.join("bad-link"))?;
+    let err = repo.backup_tree(&src).unwrap_err();
+    assert!(err.to_string().contains("bad-link"));
+    assert_eq!(repo.snapshots()?, [empty]);
+    assert_eq!(repo.verify()?, 0);
+    Ok(())
+}
+
+#[test]
+fn merged_catalog_includes_empty_trees_between_streams() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let empty = lab.0.join("empty");
+    fs::create_dir(&empty)?;
+    let owner = Owner::generate()?;
+    let key = Credentials::Key(owner.secret());
+    let mut repo = Repository::init(lab.disk(), key)?;
+    let mut expected = Vec::new();
+    for n in 0..10u8 {
+        expected.push(if n % 2 == 0 {
+            repo.backup_streams(&mut [Stream::new("same", &mut &[n][..])])?
+        } else {
+            repo.backup_tree(&empty)?
+        });
+    }
+    repo.rebuild_indexes()?;
+    drop(repo);
+    let view = Repository::open_read_only(lab.disk(), key)?;
+    assert_eq!(view.snapshots()?, expected);
+    assert_eq!(view.latest()?, expected.last().copied());
+    assert_eq!(view.verify_all(1, |_| Ok(()))?.snapshots(), 10);
+    Ok(())
+}
+
+#[test]
+fn reject_legacy_and_incomplete_without_mutation() -> std::io::Result<()> {
+    for data in [
+        include_bytes!("fixtures/v1-genesis.bin").as_slice(),
+        include_bytes!("fixtures/v2-genesis.bin").as_slice(),
+        b"unknown",
+    ] {
+        for name in ["c0000000000000001", "c0000000000000002"] {
+            let lab = Lab::new();
+            lab.disk().create(name, data)?;
+            for key in [
+                Credentials::Password(b"example"),
+                Credentials::Key(&[3; 32]),
+            ] {
+                assert!(Repository::init(lab.disk(), key).is_err());
+                assert!(Repository::open(lab.disk(), key).is_err());
+                assert!(Repository::open_read_only(lab.disk(), key).is_err());
+            }
+            assert_eq!(lab.disk().get(name)?.unwrap(), data);
+            assert_eq!(fs::read_dir(lab.0.join("data"))?.count(), 1);
+            assert_eq!(
+                fs::read_dir(lab.0.join("data").join(&name[15..]))?.count(),
+                1
+            );
+        }
+    }
+    Ok(())
 }

@@ -35,6 +35,8 @@ pub struct FileInfo {
     pub version: Id,
     pub size: u64,
     pub metadata: Vec<u8>,
+    /// Only this version's name is disclosed to a scoped recipient.
+    pub entry: Option<SnapshotEntry>,
 }
 
 use crate::{
@@ -64,7 +66,7 @@ impl Manifest {
         let raw = session::cached(cache, MANIFEST, cap, || {
             pack::read(store, repo, MANIFEST, cap, None)
         })?;
-        let [metadata, size, digest, depth, refs] = decode(&raw, 9)?;
+        let [metadata, context, size, digest, depth, refs] = decode(&raw, 9)?;
         let [depth] = array(depth)?;
         let size = u64::from_be_bytes(array(size)?);
         if metadata.len() > MAX_METADATA {
@@ -76,6 +78,7 @@ impl Manifest {
                 version,
                 size,
                 metadata: metadata.to_vec(),
+                entry: SnapshotEntry::decode(context, version, size)?,
             },
             digest: Digest(array(digest)?),
             depth,
@@ -294,6 +297,15 @@ impl<'a, S: WriteStore> Batch<'a, S> {
         metadata: &[u8],
         cancel: &AtomicBool,
     ) -> Result<Id> {
+        self.ingest(input, metadata, cancel, &[]).map(|row| row.0)
+    }
+    pub(crate) fn ingest(
+        &mut self,
+        input: impl Read,
+        metadata: &[u8],
+        cancel: &AtomicBool,
+        context: &[u8],
+    ) -> Result<(Id, u64, Id)> {
         if self.failed || metadata.len() > MAX_METADATA {
             self.failed = true;
             return Err(invalid("batch aborted or invalid metadata"));
@@ -337,15 +349,30 @@ impl<'a, S: WriteStore> Batch<'a, S> {
         if let Some(p) = &mut self.progress {
             p.finish(store, &mut self.pack)?;
         }
-        self.manifest(parts, size, &digest, metadata)
+        let version = self.manifest(parts, size, &digest, metadata, context)?;
+        Ok((version, size, array(&digest)?))
     }
-    fn manifest(&mut self, parts: Parts, size: u64, digest: &[u8], metadata: &[u8]) -> Result<Id> {
+    fn manifest(
+        &mut self,
+        parts: Parts,
+        size: u64,
+        digest: &[u8],
+        metadata: &[u8],
+        context: &[u8],
+    ) -> Result<Id> {
         let repo = self.repo.head.repository;
         let store = &self.repo.store;
         let (depth, refs) = parts.finish(store, &mut self.pack, &repo)?;
         let manifest = Zeroizing::new(encode(
             9,
-            &[metadata, &size.to_be_bytes(), digest, &[depth], &refs],
+            &[
+                metadata,
+                context,
+                &size.to_be_bytes(),
+                digest,
+                &[depth],
+                &refs,
+            ],
         ));
         let r = self
             .pack
@@ -376,6 +403,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         compression: Compression,
         write: impl FnOnce(&mut Batch<'_, S>) -> Result<T>,
     ) -> Result<T> {
+        compression.validate()?;
         self.ready()?;
         let mut batch = Batch::new(self, compression)?;
         batch.set_parallelism(4, 4 * codec::MAX)?;
@@ -396,6 +424,34 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.batch(compression, |b| b.add(input, metadata))
     }
 }
+/// A tree snapshot restores to a path. A named stream or version restores
+/// to a writer. Only a successful return authenticates the complete output.
+pub trait Restore<D> {
+    type Output;
+    fn restore_from(
+        self,
+        repo: &Repository<impl ReadStore>,
+        destination: D,
+    ) -> Result<Self::Output>;
+}
+impl<D: AsRef<Path>> Restore<D> for SnapshotId {
+    type Output = ();
+    fn restore_from(self, repo: &Repository<impl ReadStore>, dest: D) -> Result<()> {
+        repo.restore_tree(self, dest)
+    }
+}
+impl<W: Write> Restore<W> for (SnapshotId, &str) {
+    type Output = FileInfo;
+    fn restore_from(self, repo: &Repository<impl ReadStore>, out: W) -> Result<FileInfo> {
+        repo.restore_stream(self.0, self.1, out)
+    }
+}
+impl<W: Write> Restore<W> for Id {
+    type Output = FileInfo;
+    fn restore_from(self, repo: &Repository<impl ReadStore>, out: W) -> Result<FileInfo> {
+        repo.restore_with(self, out, Parallelism::default())
+    }
+}
 impl<S: ReadStore> Repository<S> {
     pub(crate) fn key_for(&self, version: &Id) -> Result<Plain> {
         Tree::new(self, VERSIONS)?
@@ -403,10 +459,18 @@ impl<S: ReadStore> Repository<S> {
             .ok_or_else(|| invalid("unknown version"))
     }
     /// Only a successful return authenticates the complete stream.
-    pub fn restore(&self, version: Id, out: impl Write) -> Result<FileInfo> {
-        self.restore_with(version, out, Parallelism::default())
+    pub fn restore<D, R: Restore<D>>(&self, source: R, destination: D) -> Result<R::Output> {
+        source.restore_from(self, destination)
     }
     pub fn restore_with(
+        &self,
+        version: Id,
+        out: impl Write,
+        limits: Parallelism,
+    ) -> Result<FileInfo> {
+        self.restore_recovering(version, out, limits)
+    }
+    pub(crate) fn restore_raw(
         &self,
         version: Id,
         out: impl Write,
@@ -423,7 +487,9 @@ impl<S: ReadStore> Repository<S> {
         )
     }
     pub fn restore_file(&self, version: Id, path: impl AsRef<Path>) -> Result<FileInfo> {
-        disk::atomic(path.as_ref(), |f| self.restore(version, f))
+        self.restore_file_with_report(version, path, None)
+            .map(|p| p.0)
+            .map_err(|e| e.cause)
     }
     /// Visit versions in ascending order, resuming after an optional identifier.
     /// Use the same snapshot between calls. Return false to stop.
@@ -500,6 +566,7 @@ mod tests {
         }
         let owner = Owner::generate()?;
         let r = Repository {
+            opening: Vec::new(),
             head: Snapshot {
                 repository: owner.identity()?,
                 sequence: 1,

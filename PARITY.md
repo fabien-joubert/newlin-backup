@@ -1,0 +1,128 @@
+# Repairing damaged backups with optional parity
+
+Steady Backup can reconstruct missing, truncated or corrupt objects in a format 3 repository. Enable `Parity::RECOMMENDED` (10%) especially when the filesystem does not checksum file contents end to end. Metadata-only checksums do not cover the bytes in a pack.
+
+Check the actual deployment. A [ZFS scrub](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) can repair damaged blocks with healthy redundancy. [Btrfs scrub](https://btrfs.readthedocs.io/en/latest/Scrub.html) also needs a valid replica to repair a damaged block. In particular, Btrfs files with `NOCOW` can lack data checksums. A single device may detect errors it cannot repair.
+
+**Keep another independent copy and your credentials.** All parity and recovery records live in the protected repository. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
+
+## Turn it on
+
+```rust
+use steady_backup::*;
+
+fn backup(repo: &mut RepositoryWriter<Disk>, mut input: &[u8])
+    -> std::io::Result<ProtectionReceipt>
+{
+    repo.set_parity(Parity::RECOMMENDED);
+    let info = repo.backup_streams(&mut [Stream::new("export", &mut input)])?;
+    let receipt = repo.last_protection().unwrap();
+    assert_eq!(receipt.request.backup, Some(info.id));
+    Ok(receipt)
+}
+```
+
+Set the policy after each open. `backup`, `backup_tree`, `backup_streams`, `backup_with` and `backup_once` all finish the same way. Data and the user snapshot commit first. Before returning success the writer then creates parity, checks readback and publishes a signed protection record. The snapshot header records the requested policy so an identified retry after a restart honors it even on a newly opened writer.
+
+- **First use** covers all referenced packs, including deduplicated historical versions, and all required metadata. This can involve a full read of existing storage.
+- **Subsequent use** adds groups for the new objects. Existing groups retain their membership. Increasing the rate also strengthens older groups, reusing existing parity positions.
+- **Lowering or disabling** preserves existing protection and consumes no less space on existing objects. Off skips generation for new backups. Re-enabling catches up on the gap.
+- **Low-level writes** such as `add`, grants and index rebuilds do not independently finalize parity. The next protected backup covers them. Call `writer.protect(Parity::Ten)?` to protect the current position immediately, without a new user snapshot or a policy change.
+
+`last_protection()` is the last successful receipt on this writer. Compare its request to the intended snapshot. An older receipt does not certify the latest backup. `SnapshotInfo::requested_parity` records intent only.
+
+## Budget for incomplete groups
+
+The unit of repair is a stored object or a bundle of small metadata objects. A pack can contain many encrypted segments. Packing follows compression and deduplication. Parity is calculated over the stored bytes. Only one physical copy of shared data enters the groups.
+
+| Policy | Parity for 20 data units | Identified losses tolerated in that group |
+| --- | ---: | ---: |
+| `Off` | 0 | 0 |
+| `Five` | 1 | 1 |
+| `Ten` (recommended) | 2 | 2 |
+| `Fifteen` | 3 | 3 |
+| `Twenty` | 4 | 4 |
+
+For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil(n × p / 100)` parity objects. It never waits for a future backup. Each parity object is as long as the longest unit in its group. Shorter inputs are zero-padded in memory. Different groups have independent loss budgets. In a 20 + 2 group, one missing pack and one corrupt parity object exhaust the budget. A third loss in that group may prevent recovery even if every other group is healthy.
+
+| Equal-size units at 10% | Parity now | Raw extra bytes as a percentage of data |
+| ---: | ---: | ---: |
+| 0 | 0 | 0% |
+| 1 | 1 | 100% |
+| 4 | 1 | 25% |
+| 8 | 1 | 12.5% |
+| 10 | 1 | 10% |
+| 11 | 2 | 18.18% |
+| 20 | 2 | 10% |
+| 28 across two groups | 3 | 10.71% |
+
+**The isolated addition matters.** One new 16 MiB pack adds 16 MiB of parity at every active level, plus metadata and catalog costs. Ten successive single-pack backups each pay this cost. The previous groups are already sealed. When practical, put related files or streams in one backup. An incomplete group can still be worth protecting immediately if its newest data exists nowhere else.
+
+`writer.estimate_protection(level)?` performs the read and encoding work for the current pin without writing. It cannot predict the next backup's deduplication. A receipt uses the same accounting.
+
+- `pack_bytes` and `metadata_bytes` count unique protected physical inputs. `incomplete_groups` counts groups smaller than 20.
+- `parity_bytes` includes `retained_parity_bytes` above a lowered target. `catalog_bytes` includes active page, bootstrap and signed directory copies.
+- `overhead_percent()` divides the sum of those two overheads by the sum of protected input bytes. It returns `None` for zero input. Group percentages are never averaged.
+- `added_bytes` includes only newly created payloads for this successful call. `added_parity_bytes` is the parity share. Objects already present during a retry do not count as new. Obsolete directories, abandoned attempts, provider versions, billing minimums, directory entries and filesystem allocation can increase the actual bill.
+
+See [measured examples](QUALIFICATION-v3.md#parity-measurements) including a tiny repository where the catalog dominates.
+
+## Resume after a protection failure
+
+The high-level backup functions retain their `std::io::Result` API. If the error contains `ProtectionError`, the snapshot already exists. Save the original request bytes if resuming later.
+
+```rust
+use steady_backup::*;
+use std::io;
+
+fn retry_token(error: &io::Error) -> Option<Vec<u8>> {
+    let failure = error.get_ref()?.downcast_ref::<ProtectionError>()?;
+    Some(failure.request.to_bytes())
+}
+
+fn resume(repo: &mut RepositoryWriter<Disk>, saved: &[u8])
+    -> io::Result<ProtectionReceipt>
+{
+    repo.resume_protection(ProtectionRequest::from_bytes(saved)?)
+}
+```
+
+The request binds the repository, exact signed journal pin, optional user snapshot ID and level. The writer authenticates the binding before resuming. `previous` reports the last known protection pin if available. Inspect `cause` locally before retrying. Do not log raw provider errors. A failure before the journal commit follows normal backup error handling.
+
+No source stream, new snapshot or extra input read is necessary for `resume_protection`. An older request still targets its original pin. Use `protect` to request a different level. If a process stops before returning a request, reopen and inspect the snapshot history. `protect` can complete protection at the current pin. Repeating `backup_once` with the same operation ID also completes protection after validating the original ordered inputs. An ordinary new backup expresses new intent.
+
+## Diagnose and restore
+
+`check_integrity(None)` inspects the active catalog, bootstrap copies, original protected data and metadata, and the parity itself. It also checks the logical history with a fresh view. An intact file can coexist with degraded parity. Inspect `healthy()`, `incidents` and `protected_through` separately. No coverage pin means the operation did not establish coverage. This can be normal for a direct, healthy file restore.
+
+`check_file(version, callback)` checks a single version without writing its plaintext. Use a known version for a targeted restore when an unrelated entry in the same backup cannot be read. Restoring by stream name requires resolving that snapshot's entries.
+
+```rust
+use steady_backup::*;
+use std::path::Path;
+
+fn restore(repo: &Repository<Disk>, version: Id, to: &Path) -> IntegrityResult<FileInfo> {
+    let mut incidents = Vec::new();
+    let mut notify = |event| {
+        if let IntegrityEvent::Incident(incident) = event {
+            incidents.push(incident);
+        }
+        Ok(())
+    };
+    repo.restore_file_with_report(version, to, Some(&mut notify))
+}
+```
+
+The callback is optional, synchronous and serialized. It can run on a worker thread and must be `Send`. It receives incident transitions, group and verification progress during a full scan, and a final outcome. Return an error to stop work. An error in the final notification cannot undo an already published file. Applications choose how to display events. The library sends no desktop alerts.
+
+Use `restore_with_report` for a version to a writer, `restore_stream_with_report` for a named stream, and `restore_tree_with_report` for a directory. Success returns the normal result and an `IntegrityReport`. Failure retains the partial report and cause in `IntegrityError`. Events may describe both detection and resolution. The final report lists each physical incident once. Discard streamed output on any failure. A successful file restore validates the final size and ordered digest, even after reconstruction. Disk exports require a fresh destination.
+
+Ordinary owner restores also recover automatically. A scoped `Reader` keeps only its existing grants. The private repair catalog requires an owner-wide view. Ask the owner to recover a damaged repository without handing a reader the owner key.
+
+## Repair a separate copy
+
+Use `recover_with_options` with an empty target, the same owner view key and the trusted journal pin. Choose `FullHistory` to require every historical checkpoint. Recovery prefers a healthy authorized source, then tries parity. It validates reconstructed objects against independent expected digests. The report separates `incidents`, `protected_through`, `unavailable_views` and the destination verification `receipt`.
+
+The damaged source remains unchanged. If opening required reconstructing the journal, recover to a fresh destination before writing. Run `verify_all` on an actual copy to obtain a strict source receipt. It never uses the automatic repair view. Run `check_integrity` there as well to test redundancy.
+
+`copy_since_with_protection` returns both the copied journal pin and the confirmed parity pin. Repeat it after a rate increase or a resumed finalization even when the journal has not advanced. A complete copy does not require the publisher's retry token. Keep a trusted pin outside the repository when freshness matters. A fully hidden suffix cannot always be detected by discovery.

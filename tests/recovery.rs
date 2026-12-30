@@ -213,7 +213,7 @@ fn one_way_copy_retries_without_publishing_new_history() -> Result<()> {
     let count = copy.0.lock().unwrap().len();
     assert_eq!(repo.copy_since(&mut copy, checkpoint)?, last);
     assert_eq!(copy.0.lock().unwrap().len(), count);
-    let restored = Repository::open(copy.clone(), Owner::from_secret(&seed)?.view_key()?, last)?;
+    let restored = Repository::open_at(copy.clone(), Owner::from_secret(&seed)?.view_key()?, last)?;
     assert_eq!(restored.verify()?, 11);
     Reader::open(copy, reader)?.restore(1, v, io::sink())?;
     let mut wrong = checkpoint;
@@ -266,5 +266,142 @@ fn changed_during_second_pass() -> Result<()> {
     let version = repo.resume_attempt(op, 1, &mut source, b"", Compression::Zstd(1))?;
     assert_eq!(repo.completed(op.0)?, Some(version));
     assert_eq!(repo.verify()?, 1);
+    Ok(())
+}
+
+#[test]
+fn interrupted_copy_requires_recognized_target_then_reopens_independently() -> Result<()> {
+    let source = Memory::default();
+    let key = Credentials::Key(&[45; 32]);
+    let mut repo = Repository::init(source.clone(), key)?;
+    let info = repo.backup_streams(&mut [Stream::new("one", &mut &b"test"[..])])?;
+    let reader = ReaderKey::generate(repo.snapshot().repository)?;
+    repo.grant(&reader.recipient()?, &[repo.entries(info.id)?[0].version])?;
+    for cut in *b"rpogc" {
+        let target = Memory::default();
+        let mut state = common::TestAnchor::default();
+        let mode = RecoveryMode::Snapshot;
+        let result = recover_resumable(
+            &[&source],
+            Fault(target.clone(), cut, true),
+            repo.view_key()?,
+            repo.snapshot(),
+            mode,
+            &mut state,
+        );
+        assert!(result.is_err());
+        let inventory = target.0.lock().unwrap().clone();
+        assert!(inventory.keys().any(|name| name.starts_with('r')));
+        assert!(Repository::init(target.clone(), key).is_err());
+        assert!(
+            recover_resumable(
+                &[&source],
+                target.clone(),
+                repo.view_key()?,
+                repo.snapshot(),
+                mode,
+                &mut common::TestAnchor::default()
+            )
+            .is_err()
+        );
+        assert_eq!(*target.0.lock().unwrap(), inventory);
+        let (_, report) = recover_resumable(
+            &[&source],
+            target.clone(),
+            repo.view_key()?,
+            repo.snapshot(),
+            mode,
+            &mut state,
+        )?;
+        assert!(report.unavailable_views.is_empty());
+        let mut restored = Repository::open(target, key)?;
+        assert_eq!(restored.latest()?, Some(info));
+        let mut out = Vec::new();
+        restored.restore_stream(info.id, "one", &mut out)?;
+        assert_eq!(out, b"test");
+        restored.backup_streams(&mut [Stream::new("two", &mut &b"more"[..])])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn obsolete_checkpoint_is_reported_but_data_loss_fails_both_modes() -> Result<()> {
+    let source = Memory::default();
+    let mut repo = Repository::init(source.clone(), Credentials::Key(&[13; 32]))?;
+    for n in 0..8 {
+        repo.add(&[n][..], b"")?;
+    }
+    let old = source
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with('o'))
+        .max_by_key(|(_, data)| data.len())
+        .unwrap()
+        .0
+        .clone();
+    repo.rebuild_indexes()?;
+    source.0.lock().unwrap().remove(&old);
+    let recover = |mode| {
+        recover_with_options(
+            &[&source],
+            Memory::default(),
+            repo.view_key()?,
+            repo.snapshot(),
+            mode,
+        )
+    };
+    let (_, report) = recover(RecoveryMode::Snapshot)?;
+    assert_eq!(report.unavailable_views, vec![9..=9]);
+    assert!(recover(RecoveryMode::FullHistory).is_err());
+    source.0.lock().unwrap().retain(|n, _| !n.starts_with('p'));
+    assert!(recover(RecoveryMode::Snapshot).is_err());
+    assert!(recover(RecoveryMode::FullHistory).is_err());
+    Ok(())
+}
+
+#[test]
+fn recovery_errors_identify_sources_without_transport_details() -> Result<()> {
+    struct Denied(io::ErrorKind);
+    impl ReadStore for Denied {
+        fn location(&self) -> Result<Id> {
+            Ok([0; 32])
+        }
+        fn get(&self, _: &str) -> Result<Option<Vec<u8>>> {
+            Err(io::Error::new(self.0, "secret signed URL"))
+        }
+    }
+    let mem = Memory::default();
+    let repo = Repository::init(mem.clone(), Credentials::Key(&[11; 32]))?;
+    let absent = Memory::default();
+    let bad = Memory::default();
+    bad.create("c0000000000000001", b"invalid")?;
+    let denied = Denied(io::ErrorKind::PermissionDenied);
+    let broken = Denied(io::ErrorKind::Other);
+    let error = recover_to(
+        &[&absent, &denied, &broken, &bad],
+        Memory::default(),
+        repo.view_key()?,
+        repo.snapshot(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    for message in [
+        "source 1 missing",
+        "source 2 access denied",
+        "source 3 read failed",
+        "source 4 invalid content",
+    ] {
+        assert!(error.contains(message), "{error}");
+    }
+    assert!(!error.contains("secret"));
+    recover_to(
+        &[&broken, &mem],
+        Memory::default(),
+        repo.view_key()?,
+        repo.snapshot(),
+    )?;
     Ok(())
 }

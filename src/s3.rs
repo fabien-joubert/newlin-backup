@@ -156,7 +156,7 @@ impl S3 {
         self.probe_conditional()
     }
     fn probe_conditional(&mut self) -> Result<()> {
-        let canary = format!("v2t{}", utils::bin2hex(&crypto::random_id()[1..]));
+        let canary = format!("v3t{}", utils::bin2hex(&crypto::random_id()[1..]));
         let bytes = crypto::random_id();
         self.write(&canary, &bytes)?;
         let second = self.put(&canary, &bytes)?;
@@ -280,12 +280,20 @@ impl S3 {
     pub fn list_pages(
         &self,
         max_pages: usize,
+        visit: impl FnMut(&[String]) -> Result<()>,
+    ) -> Result<()> {
+        self.pages("", max_pages, visit)
+    }
+    fn pages(
+        &self,
+        suffix: &str,
+        max_pages: usize,
         mut visit: impl FnMut(&[String]) -> Result<()>,
     ) -> Result<()> {
         let mut token = None;
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..max_pages {
-            let page = self.list(token.as_deref())?;
+            let page = self.list_prefix(suffix, token.as_deref())?;
             visit(&page.names)?;
             let Some(t) = page.next else { return Ok(()) };
             if !seen.insert(crypto::hash(t.as_bytes(), None)?) {
@@ -296,9 +304,12 @@ impl S3 {
         Err(invalid("pagination limit"))
     }
     pub fn list(&self, token: Option<&str>) -> Result<Page> {
+        self.list_prefix("", token)
+    }
+    fn list_prefix(&self, suffix: &str, token: Option<&str>) -> Result<Page> {
         let creds = self.creds()?;
         let mut a = self.bucket.list_objects_v2(Some(&creds));
-        a.with_prefix(self.prefix.as_str());
+        a.with_prefix(format!("{}{suffix}", self.prefix));
         a.with_max_keys(1000);
         if let Some(t) = token {
             check_token(t)?;
@@ -318,6 +329,7 @@ impl S3 {
         let next = page.next_continuation_token;
         if !page.common_prefixes.is_empty()
             || (next.is_none() && !xml.contains("<IsTruncated>false</IsTruncated>"))
+            || (next.is_some() && !xml.contains("<IsTruncated>true</IsTruncated>"))
         {
             return Err(invalid("incomplete S3 listing"));
         }
@@ -337,6 +349,9 @@ impl S3 {
                 .strip_prefix(&self.prefix)
                 .ok_or_else(|| invalid("unexpected prefix"))?;
             disk::check_name(name)?;
+            if !name.starts_with(suffix) {
+                return Err(invalid("unexpected list entry"));
+            }
             names.push(name.to_owned());
         }
         Ok(Page { names, next })
@@ -344,12 +359,15 @@ impl S3 {
 }
 impl WriteStore for S3 {
     fn is_empty(&self) -> Result<bool> {
-        let page = self.list(None)?;
-        Ok(page.next.is_none()
-            && page
-                .names
-                .iter()
-                .all(|n| n.len() == 65 && n.starts_with("v2t")))
+        let mut empty = true;
+        self.list_pages(1_000_000, |keys| {
+            empty &= keys.iter().all(|n| {
+                n.strip_prefix("v3t")
+                    .is_some_and(|s| s.len() == 62 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            });
+            Ok(())
+        })?;
+        Ok(empty)
     }
     fn prepare(&mut self) -> Result<()> {
         self.enable_writes()
@@ -370,6 +388,31 @@ impl WriteStore for S3 {
     }
 }
 impl ReadStore for S3 {
+    fn last_protection(&self) -> Result<u64> {
+        let mut last = 0;
+        self.pages("q", 1_000_000, |keys| {
+            for name in keys {
+                last = last.max(parity::root_sequence(name)?);
+            }
+            Ok(())
+        })?;
+        Ok(last)
+    }
+    fn last_publication(&self) -> Result<u64> {
+        let mut last = 0u64;
+        self.pages("c", 1_000_000, |keys| {
+            for name in keys {
+                let n = repository::sequence(name)?;
+                if n <= last || (last.checked_add(1) != Some(n) && self.last_protection()? < n - 1)
+                {
+                    return Err(invalid("discontinuous S3 publication list"));
+                }
+                last = n;
+            }
+            Ok(())
+        })?;
+        Ok(last)
+    }
     fn location(&self) -> Result<Id> {
         crypto::hash(
             format!("{}|{}", self.bucket.base_url(), self.prefix).as_bytes(),

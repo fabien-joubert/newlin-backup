@@ -10,6 +10,43 @@ impl Drop for Scratch {
 }
 
 #[test]
+#[ignore = "cross the 32768-row catalog flush boundary in one snapshot"]
+fn large_stream_snapshot() -> Result<()> {
+    let owner = Owner::generate()?;
+    let path = std::env::temp_dir().join(format!(
+        "steady-catalog-{}",
+        libsodium_rs::utils::bin2hex(&owner.identity()?)
+    ));
+    fs::create_dir(&path)?;
+    let path = Scratch(path);
+    let key = Credentials::Key(owner.secret());
+    let mut repo = Repository::init(Disk::new(&path.0)?, key)?;
+    let names: Vec<_> = (0..32_769).map(|i| format!("export-{i}")).collect();
+    let payloads: Vec<_> = (0u64..1024).map(u64::to_be_bytes).collect();
+    let mut inputs: Vec<_> = (0..names.len())
+        .map(|i| payloads[i % payloads.len()].as_slice())
+        .collect();
+    let mut streams: Vec<_> = names
+        .iter()
+        .zip(&mut inputs)
+        .map(|(name, input)| Stream::new(name, input))
+        .collect();
+    let info = repo.backup_streams(&mut streams)?;
+    drop(repo);
+    let view = Repository::open_read_only(Disk::new(&path.0)?, key)?;
+    assert_eq!(view.snapshots()?, [info]);
+    let entries = view.entries(info.id)?;
+    assert!(entries.iter().map(|e| &e.name).eq(&names));
+    let mut last = vec![];
+    view.restore_stream(info.id, names.last().unwrap(), &mut last)?;
+    assert_eq!(last, payloads[0]);
+    let receipt = view.verify_all(1024, |_| Ok(()))?;
+    assert_eq!(receipt.versions(), names.len() as u64);
+    assert_eq!(receipt.blocks(), payloads.len() as u64);
+    Ok(())
+}
+
+#[test]
 #[ignore = "writes several GiB of private disposable objects"]
 fn million() -> Result<()> {
     scale(false, 1_000_000)

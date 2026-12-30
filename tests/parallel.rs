@@ -51,7 +51,7 @@ fn exclusive_commit() -> Result<()> {
     let copy = Memory::default();
     *copy.0.lock().unwrap() = store.0.lock().unwrap().clone();
     let key = || Owner::from_secret(&secret);
-    let view = Repository::open(copy.clone(), key()?.view_key()?, writer.snapshot())?;
+    let view = Repository::open_at(copy.clone(), key()?.view_key()?, writer.snapshot())?;
     assert!(view.restore(id, std::io::sink()).is_ok());
     assert!(RepositoryWriter::open(copy, key()?, anchor.clone()).is_err());
     assert!(RepositoryWriter::open(store.clone(), key()?, common::TestAnchor::default()).is_err());

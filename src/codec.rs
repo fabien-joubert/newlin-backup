@@ -21,6 +21,12 @@ impl Default for Compression {
     }
 }
 impl Compression {
+    pub(crate) fn validate(self) -> Result<()> {
+        match self {
+            Self::Raw | Self::Zstd(-5..=-1 | 1..=9) => Ok(()),
+            _ => Err(invalid("unsupported compression level")),
+        }
+    }
     pub(crate) fn level(self) -> i32 {
         match self {
             Self::Raw => 0,
@@ -28,10 +34,10 @@ impl Compression {
         }
     }
     pub(crate) fn compressor(self) -> Result<Option<Compressor>> {
+        self.validate()?;
         match self {
             Self::Raw => Ok(None),
-            Self::Zstd(level @ (-5..=-1 | 1..=9)) => Ok(Some(Compressor::new(level))),
-            _ => Err(invalid("unsupported compression level")),
+            Self::Zstd(level) => Ok(Some(Compressor::new(level))),
         }
     }
 }

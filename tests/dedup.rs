@@ -54,7 +54,7 @@ fn split_pages_and_reopen() -> Result<()> {
             Ok(())
         })?;
     }
-    let fresh = Repository::open(
+    let fresh = Repository::open_at(
         store,
         Owner::from_secret(&secret)?.view_key()?,
         r.snapshot(),

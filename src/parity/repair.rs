@@ -1,0 +1,144 @@
+use super::*;
+
+/// Recovery still prefers a verified object on *any* source. Only then
+/// reconstruct, and always check against the independent journal digest.
+pub(crate) struct Rescue<'a> {
+    sources: &'a [&'a dyn ReadStore],
+    catalogs: Vec<(usize, Catalog)>,
+    observer: Mutex<Observer<'static>>,
+}
+impl<'a> Rescue<'a> {
+    pub fn new(sources: &'a [&'a dyn ReadStore], owner: &ViewKey, head: Snapshot) -> Self {
+        let mut catalogs = Vec::new();
+        let mut observer = Observer::new(head, CheckScope::Repository, None);
+        for (i, s) in sources.iter().enumerate() {
+            match Catalog::find(*s, owner, head) {
+                Ok(Some(c)) => catalogs.push((i, c)),
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = observer.damage("q", Damage::Unreadable);
+                }
+            }
+        }
+        catalogs.sort_by_key(|(_, c)| std::cmp::Reverse((c.dir.head.sequence, c.dir.level)));
+        Self {
+            sources,
+            catalogs,
+            observer: Mutex::new(observer),
+        }
+    }
+    pub fn replica(&self, name: &str, damage: Damage) -> Result<()> {
+        let mut obs = self
+            .observer
+            .lock()
+            .map_err(|_| invalid("observer poisoned"))?;
+        obs.damage(name, damage)?;
+        obs.resolve(name, Resolution::Replica)
+    }
+    pub fn incidents(&self) -> Result<Vec<Incident>> {
+        Ok(self
+            .observer
+            .lock()
+            .map_err(|_| invalid("observer poisoned"))?
+            .report
+            .incidents
+            .clone())
+    }
+    pub fn find(&self, name: &str, digest: Id, damage: Damage) -> Result<Option<Vec<u8>>> {
+        let mut obs = self
+            .observer
+            .lock()
+            .map_err(|_| invalid("observer poisoned"))?;
+        obs.damage(name, damage)?;
+        if name == commit_name(1) {
+            for src in self.sources {
+                if let Ok(bytes) = read::genesis_bytes(*src)
+                    && hash(&bytes, None)? == digest
+                {
+                    obs.resolve(name, Resolution::Replica)?;
+                    return Ok(Some(bytes));
+                }
+            }
+        }
+        for (_, catalog) in &self.catalogs {
+            if let Some((g, o)) = catalog.member(name)
+                && o.digest == digest
+                && let Ok(raw) = read::reconstruct(self.sources, g, o, &mut obs)
+            {
+                return Ok(Some(raw));
+            }
+        }
+        Ok(None)
+    }
+    pub fn has_catalog(&self) -> bool {
+        !self.catalogs.is_empty()
+    }
+    /// Publish only after every member matches the destination. Regenerate
+    /// absent parity using the verified destination, even if a source lost it.
+    pub fn copy(&self, target: &impl WriteStore, owner: &ViewKey) -> Result<Option<Snapshot>> {
+        let Some((source, c)) = self.catalogs.first() else {
+            return Ok(None);
+        };
+        let pin = c.dir.head;
+        private_root(owner, pin, &required(target, &commit_name(pin.sequence))?)?;
+        for group in &c.groups {
+            for o in group.objects() {
+                o.read(target)?;
+            }
+            let mut rebuild = None;
+            for (i, parity) in group.check_shards().enumerate() {
+                if let Some(bytes) = target.get(&parity.name)? {
+                    if !parity.valid(&bytes)? {
+                        return Err(invalid("conflicting destination parity"));
+                    }
+                    target.confirm_existing(&parity.name)?;
+                    continue;
+                }
+                let mut obs = self
+                    .observer
+                    .lock()
+                    .map_err(|_| invalid("observer poisoned"))?;
+                let raw = match read::available(self.sources, &parity, &mut obs)? {
+                    Some(raw) => raw,
+                    None => {
+                        if rebuild.is_none() {
+                            rebuild = Some(group.generate(group.parity.len(), |o| o.read(target))?);
+                        }
+                        let raw = std::mem::take(&mut rebuild.as_mut().expect("generated")[i]);
+                        if !parity.valid(&raw)? {
+                            return Err(invalid("regenerated parity mismatch"));
+                        }
+                        obs.resolve(&parity.name, Resolution::Reconstructed)?;
+                        raw
+                    }
+                };
+                repository::publish(target, &parity.name, &raw)?;
+            }
+        }
+        for (id, _) in &c.pages {
+            let (raw, _) = read_page(self.sources[*source], owner, id)?;
+            for i in 0..COPIES {
+                let name = page_name(id, i)?;
+                if let Some(prior) = target.get(&name)? {
+                    decrypt(owner, id, &prior)?;
+                    target.confirm_existing(&name)?;
+                } else {
+                    repository::publish(target, &name, &raw)?;
+                }
+            }
+        }
+        let genesis = required(target, &commit_name(1))?;
+        for i in 0..COPIES {
+            repository::ensure(target, &bootstrap(i), &genesis)?;
+        }
+        for i in 0..COPIES {
+            repository::ensure(target, &root_name(pin.sequence, c.dir.level, i), &c.dir.raw)?;
+        }
+        let copied = Catalog::find(target, owner, pin)?
+            .ok_or_else(|| invalid("missing destination protection"))?;
+        if copied.dir.level < c.dir.level {
+            return Err(invalid("incomplete destination protection"));
+        }
+        Ok(Some(pin))
+    }
+}

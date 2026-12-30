@@ -139,6 +139,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         mode: Compression,
         limits: Parallelism,
     ) -> Result<Vec<Id>> {
+        mode.validate()?;
         let slots = limits.slots()?;
         let seed = self.owner.chunk_seed()?;
         let dedup = self.owner.derive(b"DEDUP001")?;
@@ -196,7 +197,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                     if size != total || state.finalize().as_slice() != digest.0 {
                         return Err(invalid("source changed during backup"));
                     }
-                    let version = batch.manifest(parts, size, &digest.0, metadata)?;
+                    let version = batch.manifest(parts, size, &digest.0, metadata, &[])?;
                     self.commit_operation(batch.finish()?, &op, version, vec![])?;
                     versions.push(version);
                 }
@@ -298,8 +299,18 @@ pub(super) fn decode_stripe(
         bytes: bytes[idx].clone(),
         start,
     });
+    // Nothing from this stripe has reached the output yet. Retry only the
+    // failing extent and authenticate its replacement in the same position.
+    let recover = |reference: &[u8], error: io::Error| {
+        let part = pack::Reference::parse(reference)?;
+        let bytes = store.repair_range(&pack::name(&part.id), part.offset, part.len, error)?;
+        codec::decompress(&part.unseal(repo, BLOCK, &bytes)?)
+    };
     if workers.is_empty() {
-        return ordered(tasks, |job| job.decode(repo, &mut None));
+        return ordered(tasks.zip(jobs), |(job, (reference, _))| {
+            job.decode(repo, &mut None)
+                .or_else(|e| recover(reference, e))
+        });
     }
     let active = &workers[..jobs.len()];
     for (worker, job) in active.iter().zip(tasks) {
@@ -307,6 +318,11 @@ pub(super) fn decode_stripe(
     }
     active
         .iter()
-        .map(|w| w.1.recv().map_err(|_| invalid("decoder stopped"))?)
+        .zip(jobs)
+        .map(|(w, (reference, _))| {
+            w.1.recv()
+                .map_err(|_| invalid("decoder stopped"))?
+                .or_else(|e| recover(reference, e))
+        })
         .collect()
 }

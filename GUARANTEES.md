@@ -1,18 +1,18 @@
-# Steady Backup v2 guarantees and limits
+# Steady Backup V3 guarantees and limits
 
-**Experimental format.** This is an implementation contract and local test record. It has had no independent security review or production durability qualification. See the [API guide](README.md), [wire format](FORMAT.md), [latest qualification results](QUALIFICATION-v2.md) and [historical v1 record](GUARANTEES-v1.md).
+**Experimental format.** This is an implementation contract and local test record. It has had no independent security review or production durability qualification. See the [API guide](README.md), [wire format](FORMAT.md), [V3 qualification](QUALIFICATION-v3.md) and [historical v1 record](GUARANTEES-v1.md).
 
 ## What has to be trusted?
 
-The storage service may return arbitrary object bytes, omit data or replay old objects. The library authenticates data against independently trusted keys and pins. An attacker controlling every copy can prevent restoration. A successful readback cannot establish future retention, geographical placement, physical independence or the absence of other copies.
+The storage service may return arbitrary object bytes, omit data or replay old objects. The library checks the supplied owner secret, the signed publication chain and each authenticated reference. Opening with an explicit position also checks that position. An attacker controlling every copy can prevent restoration. A successful readback cannot establish future retention, geographical placement, physical independence or the absence of other copies.
 
 | Boundary | Caller obligation | Failure or residual exposure |
 | --- | --- | --- |
-| Publisher | Protect the process, owner seed, exclusive anchor and their backups. Use a unique owner per repository. | Anyone holding the owner seed can read everything and sign history. Cloning the secret and trusted state can create forks. |
+| Publisher | Protect the process and the chosen password or key. Use a unique secret for each repository. | Anyone holding the owner seed can read everything and sign history. Writing to independent copies can create forks. A password permits offline guessing against the stored envelope. Use a strong password. |
 | Reader | Authenticate the repository identity and recipient public keys out of band. Protect each private reader seed. | Swapped public keys can authorize the wrong party. Recipients can save plaintext or share capabilities. |
-| Freshness | Keep a trusted snapshot outside the object store. Restricted readers can independently retain a minimum mailbox ordinal. | A valid older copy remains authentic. Without an external lower bound a hidden suffix is undetectable. |
+| Freshness | Ordinary operation requires no external reference. An application can independently retain a journal position or minimum mailbox ordinal if it needs to detect rollback. | A valid older copy remains authentic. Without an external lower bound a hidden suffix is undetectable. |
 | Local host | Trust the OS, process memory, private directories and their ancestors, storage adapter code and location identity. | A compromised endpoint can disclose data. Best-effort zeroization cannot cover every copy, swap, dumps or kernel caches. |
-| Persistence | Require durable exclusive creates, stable reads, atomic anchor replacement and an independent retention policy. | A provider may acknowledge and subsequently lose a write. File locks and sync calls depend on the underlying OS, filesystem and hardware. |
+| Persistence | Require durable exclusive creates, stable reads, complete discovery and an independent retention policy. | A provider may acknowledge and subsequently lose a write. File locks and sync calls depend on the underlying OS, filesystem and hardware. |
 
 The storage observer learns object names, sizes, counts, publication order, timing and access patterns. Reused ciphertext and chosen-input measurements can reveal equality. Repository-wide deduplication shares the availability risk of a block across every referring version. A recipient can read shared bytes already present in an authorized version. Separate repositories are appropriate for unrelated trust domains.
 
@@ -27,12 +27,23 @@ The storage observer learns object names, sizes, counts, publication order, timi
 ## Durability and recovery
 
 1. Preserve an independent copy of the input until acceptance. Where truncation matters, supply a trusted length and digest. A plain stream ending early at EOF may be a valid shorter input.
-2. Keep exactly one active publishing location. Local `FileAnchor` takes an exclusive writer lock and stores encrypted state in a separate private directory. The caller protects that directory against rollback. A backup of the object namespace never receives this authority.
-3. Data and metadata precede the signed root. The publisher durably reserves the exact signed successor, conditionally creates it, checks the bytes, then advances the anchor with readback. An uncertain publisher requires reopening. A missing anchor, wrong location or conflicting successor blocks normal writable reopening. Interruption can leave unreferenced objects or an incomplete namespace. Preserve it for diagnosis and use a fresh destination for reconstruction.
-4. Save stable operation IDs before issuing retryable requests. Identical retries reconcile one outcome. Changing the intent under a bound ID fails. Concurrent producers have ordered, individually committed outputs. A single batch is atomic at its root. The format only appends objects, including immutable search checkpoints. It never reclaims superseded or abandoned objects.
-5. The local adapter checks directory and file identities, rejects unsafe links and uses exclusive publication. The optional HTTPS S3 adapter requires a dedicated prefix, conditional creation and readback. Enforce retention with provider policy. An honest backend must expose the existing genesis before any compatibility decision. V1 and unknown records are rejected. There is no migration in place.
-6. Rebuild derived search indexes from intact authenticated deltas. For damaged objects, reconstruct from independent sources and the same trusted pin. See [recovery modes](#recovery-modes). `copy_since` advances an existing copy along one authenticated history. Its result is a copied pin. The caller must verify the destination separately. No copy operation merges branches or transfers the writer lease.
-7. For key replacement, reimport readable verified versions with fresh keys into a separate repository. Recreate permissions explicitly. This cannot revoke knowledge of the old data. Missing keys or a block absent from all copies can mean irreversible loss.
+2. Keep one active publishing location. Writers on the same store compete to create an immutable sequence. A conflict requires reopening. A completed copy with the original secret can be used independently. Divergent copies have no automatic merge.
+3. Data, manifests and catalog pages precede the signed root. An interrupted writer may leave unreachable ciphertext. The prior snapshot stays visible. If the root was durably created but its acknowledgement was lost, rediscovery finds it. Only an identified retry can distinguish a repeat from a new request.
+4. The optional low-level anchored workflow also reserves the signed successor externally. An anchored writer checks the location and reconciles the exact pending bytes. Its lease coordinates only callers using the same anchor. It is never required by `Repository::open`.
+5. Save stable operation IDs before issuing retryable requests. Identical retries reconcile one outcome. Changing the intent under a bound ID fails. Concurrent producers have ordered, individually committed outputs. A single batch is atomic at its root. The format only appends objects, including immutable search checkpoints. It never reclaims superseded or abandoned objects.
+6. The local adapter checks directory and file identities, rejects unsafe links and uses exclusive publication. The optional HTTPS S3 adapter requires a dedicated prefix, conditional creation and readback. Enforce retention with provider policy. An honest backend must expose the existing genesis before any compatibility decision. V1, V2 and unknown records are rejected. There is no migration in place.
+7. Rebuild derived search indexes from intact authenticated deltas. For damaged objects, reconstruct from independent sources and the same trusted pin. See [recovery modes](#recovery-modes). `copy_since` advances an existing copy along one authenticated history. Its result is a copied pin. The caller must verify the destination separately. No copy operation merges branches or transfers the writer lease.
+8. For key replacement, reimport readable verified versions with fresh keys into a separate repository. Recreate permissions explicitly. This cannot revoke knowledge of the old data. Missing keys or a block absent from all copies can mean irreversible loss.
+
+## Optional protection
+
+The [parity guide](PARITY.md) describes the space tradeoff and API. Protection is opt-in per writer. A signed user snapshot can exist before its protection completes. A protection error identifies that committed snapshot and carries an authenticated retry request. A successful receipt covers the requested pin at finalization. An incremental operation inherits previously confirmed groups. It does not scrub all earlier packs or guarantee continued availability.
+
+Loss tolerance is per group of stored bytes. Losing a parity position consumes one position of that group's budget. All objects bundled into one metadata unit share its recovery position. Substituted data, indexes, directories, pages and parity must pass their independent expected digest or authentication checks before use. The signed directory binds the exact repository and pin. Losing every required copy of the bootstrap, directory or a catalog page can prevent recovery. No parity scheme here tolerates total loss of the namespace.
+
+Owner restores can recover in memory without modifying their source. A writer opened through journal recovery must recover to a new store before publishing. Scoped grants contain no owner-wide parity catalog key. Ordinary read sessions, virtual file operations and strict verification do not silently substitute repaired content. A full integrity report can describe successfully reconstructed data while still marking the source unhealthy. A failed or cancelled check gives an incomplete report. A successful diagnostic is distinct from a strict verification receipt.
+
+Catalog descriptions and the map of covered objects occupy memory proportional to the protected physical object count. Pages are bounded, but the complete descriptor map is loaded on demand for repair, diagnostics and generation. A group can require four full 16 MiB check buffers plus input, readback and codec buffers. Recovery validates the contributing objects, then rereads the required inputs in order to keep only one reconstructed unit and bounded input buffers. S3 request count and latency can therefore be significant. There is no background repair or storage reclamation.
 
 ## Recovery modes
 
@@ -45,22 +56,23 @@ The storage observer learns object names, sizes, counts, publication order, timi
 
 ## Reading and acceptance
 
-A virtual read authenticates the manifest, traversed reference pages and each intersecting full block. Direct reads retain no block cache. An explicit session can reuse previously authenticated data even if storage later fails. Set the session budget to zero to disable caching. In-flight data, open handles and codec workspaces are outside the budget. A partial read says nothing about unread blocks. Only full-file verification or a successful full restore checks the final ordered digest and length. Discard streamed output on any error. The optional explicit disk export may leave a temporary plaintext file after interruption. The name adapter must scope directory names itself.
+A virtual read authenticates the manifest, traversed reference pages and each intersecting full block. Direct reads retain no block cache. An explicit session can reuse previously authenticated data even if storage later fails. Set the session budget to zero to disable caching. In-flight data, open handles and codec workspaces are outside the budget. A partial read says nothing about unread blocks. Only full-file verification or a successful full restore checks the final ordered digest and length. Discard streamed output on any error. The optional explicit disk export may leave a temporary plaintext file after interruption. Native snapshot entries carry their own names. Applications implementing the optional virtual name adapter must scope directory names themselves.
 
-For each required location, open the exact accepted snapshot and run `verify_all` separately. The verifier starts with an empty private cache, follows the signed chain to genesis, checks delivered envelopes, journal delta trees and complete recorded packs, walks current indexes, validates block identities and references, and recomputes every logical version's size and digest. It checks the location again before returning. It excludes abandoned objects and obsolete derived search checkpoints outside the current view.
+For each required location, open the exact accepted snapshot and run `verify_all` separately. The verifier starts with an empty private cache, follows the signed chain to genesis, checks delivered envelopes, journal delta trees and complete recorded packs, walks current indexes, resolves each snapshot catalog against its manifests, validates block identities and references, and recomputes every logical version's size and digest. It checks the location again before returning. It excludes abandoned objects and obsolete derived search checkpoints outside the current view.
 
-Each scan keeps up to four full ciphertext packs. Shared content outside these packs initially uses bounded range reads. Repeated misses on one pack can bring it into the cache. A sorted table holds at most 1,048,576 keyed block IDs and reference digests, with one coverage bit per row. A bit is set only after checking the plaintext identity and the exact reference digest while restoring a version. The verifier checks remaining rows independently, including blocks outside the table. Larger indexes require paged lookups. The table uses up to 64 MiB plus 128 KiB for the bits. Worker buffers and index pages add to this cost.
+Each scan keeps up to four full ciphertext packs. Shared content outside these packs initially uses bounded range reads. Repeated misses on one pack can bring it into the cache. A sorted table holds at most 1,048,576 keyed block IDs and reference digests, with one coverage bit per row. A bit is set only after checking the plaintext identity and the exact reference digest while restoring a version. The verifier checks remaining rows independently, including blocks outside the table. Larger indexes require paged lookups. The table uses up to 64 MiB plus 128 KiB for the bits. Worker buffers and index pages add to this cost. The catalog check also holds the snapshot list and one snapshot’s entry names and metadata in memory.
 
 `verify_all` reports completed versions. `verify_with_progress` also reports history, index and remaining block work. A progress callback can cancel a scan. Only a successful return yields a `VerificationReceipt` covering the snapshot, location and counts. This is a process-local result. It carries no portable signature or promise of continued availability. A malicious backend can serve valid bytes during verification and withhold them later. Callers must decide how many independent locations to require and when to recheck them.
 
 ## Dependencies and review scope
 
-The locked package declares five common production dependencies, one platform dependency on each supported target, two optional transport dependencies and one test dependency. There are ten distinct direct package names across configurations, including both platform alternatives.
+The locked package declares six common production dependencies, one platform dependency on each supported target, two optional transport dependencies and one test dependency. There are eleven distinct direct package names across configurations, including both platform alternatives.
 
 | Direct package | Purpose |
 | --- | --- |
 | `libsodium-rs` 0.3.3 | One native provider for random generation, KDF, BLAKE2b, AEAD, X-Wing, signatures and transport checksums |
 | `fastcdc` 5.0.0 | Streaming content-defined boundaries without a custom rolling hash |
+| `reed-solomon-erasure` 6.0.0 | GF(256) erasure coding with default features disabled |
 | `minicbor` 2.3.1 | Explicit deterministic records and bounded parsing |
 | `zeroize` 1.9.2 | Best-effort clearing of owned key and plaintext buffers |
 | `zstd-native` 0.5.1 | Rust codec and frame inspection with bounded decode |
@@ -68,18 +80,20 @@ The locked package declares five common production dependencies, one platform de
 | `rusty-s3` 0.12.0 and `ureq` 3.6.1 | Optional request signing and XML, synchronous HTTPS with system trust |
 | `zstd` 0.14.6 | Test-only differential checks against the vendored C reference |
 
-Cargo.lock contains 153 external package versions across all targets and features. Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
+Cargo.lock contains 162 external package versions across all targets and features. Counts below deduplicate package name and version from `cargo tree --locked --target TARGET --prefix none --format '{p}'` with the indicated edge sets. They exclude this library. Native libraries and operating system APIs have separate provenance requirements.
 
 | Target and options | Normal | Normal plus build | Including development |
 | --- | ---: | ---: | ---: |
-| macOS ARM64 | 19 | 68 | 72 |
-| macOS ARM64 with S3 | 91 | 125 | 129 |
-| Windows x64 MSVC | 21 | 70 | 74 |
-| Windows x64 MSVC with S3 | 83 | 121 | 125 |
+| macOS ARM64 | 29 | 78 | 82 |
+| macOS ARM64 with S3 | 98 | 133 | 137 |
+| Windows x64 MSVC | 31 | 80 | 84 |
+| Windows x64 MSVC with S3 | 91 | 130 | 134 |
 
-No direct dependency or lockfile change was needed for format 2. Verify dependency advisories, native artifacts and redistribution notices again before shipping. The minimum compiler remains to be tested.
+Format 3 enables the existing libc dependency on Linux for exclusive rename. Verify dependency advisories, native artifacts and redistribution notices again before shipping. The minimum compiler remains to be tested.
 
 ## Qualification record
+
+**Historical V2 measurements only.** See the [V3 results](QUALIFICATION-v3.md) for the current format.
 
 The measurements below use code revision `632fe4f219c607e28ffd5e81ddef7f782f6c9dc2`, Rust 1.95.0 release mode, Apple M1 Pro, 16 GiB RAM and macOS 27.3 ARM64. All input was synthetic. See the [reproduction commands](README.md#reproduce).
 

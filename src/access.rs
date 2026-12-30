@@ -140,7 +140,8 @@ impl<S: WriteStore> RepositoryWriter<S> {
     }
     /// Remember only authenticated starting pins of affected journal windows.
     /// Replay each window oldest first, including decisions since revoked.
-    pub fn deliver_pending(&self) -> Result<()> {
+    pub fn deliver_pending(&mut self) -> Result<()> {
+        self.ready()?;
         const WINDOW: u64 = 128;
         let window = |head: Snapshot| (head.sequence - 1) / WINDOW;
         let mut jobs = Vec::new();
@@ -375,6 +376,15 @@ impl<S: ReadStore> Reader<S> {
             Parallelism::default(),
             |_, _| Ok(()),
         )
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::NotFound => {
+                io::Error::new(
+                    error.kind(),
+                    "damaged granted data, ask the owner to recover the repository",
+                )
+            }
+            _ => error,
+        })
     }
     pub fn restore_file(
         &self,

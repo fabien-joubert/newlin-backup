@@ -21,6 +21,15 @@ impl WriteStore for Memory {
     }
 }
 impl ReadStore for Memory {
+    fn last_publication(&self) -> Result<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|s| s.strip_prefix('c'))
+            .map(|s| u64::from_str_radix(s, 16).map_err(std::io::Error::other))
+            .try_fold(0, |n, r| r.map(|v| n.max(v)))
+    }
     fn location(&self) -> Result<Id> {
         Ok(Digest::of(&(Arc::as_ptr(&self.0) as usize).to_le_bytes())?.0)
     }

@@ -217,7 +217,29 @@ fn exclusive(src: &Path, dst: &Path) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn exclusive(src: &Path, dst: &Path) -> Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let src = CString::new(src.as_os_str().as_bytes())?;
+    let dst = CString::new(dst.as_os_str().as_bytes())?;
+    // SAFETY: both C strings live until the syscall returns. No link/unlink
+    // fallback: a crash between those operations leaves an unreadable inode.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            src.as_ptr(),
+            libc::AT_FDCWD,
+            dst.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn exclusive(src: &Path, dst: &Path) -> Result<()> {
     fs::hard_link(src, dst)?;
     fs::remove_file(src)
@@ -336,7 +358,41 @@ impl WriteStore for Disk {
         atomic(&self.path(name, true)?, |file| file.write_all(bytes))
     }
 }
+impl Disk {
+    fn last_key(&self, prefix: char, parse: fn(&str) -> Result<u64>) -> Result<u64> {
+        let _root = self.root()?;
+        let mut last = 0;
+        for shard in fs::read_dir(&self.0)? {
+            let shard = shard?;
+            let name = shard.file_name();
+            let Some(name) = name.to_str().filter(|s| s.len() == 2) else {
+                continue;
+            };
+            dir(&shard.path())?;
+            for entry in fs::read_dir(shard.path())? {
+                let entry = entry?;
+                let key = entry.file_name();
+                if let Some(key) = key.to_str().filter(|s| s.starts_with(prefix)) {
+                    if !key.ends_with(name) {
+                        return Err(invalid("misplaced publication"));
+                    }
+                    last = last.max(parse(key)?);
+                }
+            }
+        }
+        Ok(last)
+    }
+}
 impl ReadStore for Disk {
+    fn local_root(&self) -> Option<&Path> {
+        Some(&self.0)
+    }
+    fn last_publication(&self) -> Result<u64> {
+        self.last_key('c', crate::repository::sequence)
+    }
+    fn last_protection(&self) -> Result<u64> {
+        self.last_key('q', crate::parity::root_sequence)
+    }
     fn location(&self) -> Result<Id> {
         self.root()?;
         Ok(self.1)
@@ -368,5 +424,52 @@ impl ReadStore for Disk {
         let mut bytes = vec![0; length];
         f.read_exact(&mut bytes)?;
         Ok(bytes)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn exclusive_publication_never_leaves_two_names() -> Result<()> {
+        if let Some(dir) = std::env::var_os("STEADY_LEGACY_LINK_EXIT") {
+            let dir = Path::new(&dir);
+            fs::hard_link(dir.join("staged"), dir.join("published"))?;
+            std::process::exit(64);
+        }
+        crypto::init()?;
+        let root = std::env::temp_dir().join(format!(
+            "steady-exclusive-{}",
+            libsodium_rs::utils::bin2hex(&crypto::random_id())
+        ));
+        fs::create_dir(&root)?;
+        let staged = root.join("staged");
+        let published = root.join("published");
+        fs::write(&staged, b"complete")?;
+        // Reproduce the old link/unlink window in a separate process.
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "disk::tests::exclusive_publication_never_leaves_two_names",
+            ])
+            .env("STEADY_LEGACY_LINK_EXIT", &root)
+            .output()?;
+        assert_eq!(child.status.code(), Some(64));
+        assert_eq!(fs::metadata(&published)?.nlink(), 2);
+        assert!(checked_file(&published).is_err());
+        fs::remove_file(&published)?;
+        exclusive(&staged, &published)?;
+        assert!(!staged.exists());
+        assert_eq!(checked_file(&published)?.metadata()?.nlink(), 1);
+        fs::write(&staged, b"other")?;
+        assert_eq!(
+            exclusive(&staged, &published).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&published)?, b"complete");
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 }

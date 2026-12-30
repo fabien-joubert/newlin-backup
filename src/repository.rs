@@ -1,15 +1,22 @@
 use crate::{
-    AnchorStore, Id, Owner, ReadStore, Snapshot, WriteStore,
+    AnchorStore, Credentials, Id, Owner, ReadStore, Snapshot, WriteStore,
     anchor::Anchor,
     crypto::*,
     invalid,
     record::{array, decode, encode},
+    unlock,
 };
 use std::io::Result;
 use zeroize::Zeroizing;
 
 pub(crate) fn commit_name(n: u64) -> String {
     format!("c{n:016x}")
+}
+pub(crate) fn sequence(key: &str) -> Result<u64> {
+    key.strip_prefix('c')
+        .and_then(|s| u64::from_str_radix(s, 16).ok())
+        .filter(|&n| n != 0 && commit_name(n) == key)
+        .ok_or_else(|| invalid("invalid publication key"))
 }
 pub(crate) fn required(store: &impl ReadStore, name: &str) -> Result<Vec<u8>> {
     store
@@ -48,6 +55,7 @@ pub(crate) struct SignedRoot<'a> {
     cipher: &'a [u8],
     previous: Id,
     pub decision: Id,
+    unlock: &'a [u8],
 }
 pub(crate) fn signed_root(head: Snapshot, bytes: &[u8]) -> Result<SignedRoot<'_>> {
     if hash(bytes, None)? != head.digest {
@@ -56,15 +64,21 @@ pub(crate) fn signed_root(head: Snapshot, bytes: &[u8]) -> Result<SignedRoot<'_>
     let [body, signature] = decode(bytes, 2)?;
     verify(&head.repository, body, signature)?;
     let [aad, cipher] = decode(body, 3)?;
-    let [pk, seq, previous, decision] = decode(aad, 4)?;
+    let [pk, seq, previous, decision, unlock] = decode(aad, 4)?;
     if pk != head.repository || seq != head.sequence.to_be_bytes() {
         return Err(invalid("wrong root"));
+    }
+    if head.sequence == 1 {
+        unlock::validate(unlock)?;
+    } else if !unlock.is_empty() {
+        return Err(invalid("unexpected unlock record"));
     }
     Ok(SignedRoot {
         aad,
         cipher,
         previous: array(previous)?,
         decision: array(decision)?,
+        unlock,
     })
 }
 pub(crate) struct Root {
@@ -91,6 +105,7 @@ pub(crate) fn private_root(owner: &ViewKey, head: Snapshot, raw: &[u8]) -> Resul
 }
 /// An authenticated, immutable owner view. No signing material is retained.
 pub struct Repository<S> {
+    pub(crate) opening: Vec<crate::Incident>,
     pub(crate) store: S,
     pub(crate) owner: ViewKey,
     pub(crate) head: Snapshot,
@@ -99,9 +114,12 @@ pub struct Repository<S> {
 }
 pub struct RepositoryWriter<S> {
     pub(crate) view: Repository<S>,
-    authority: Owner,
-    anchor: Anchor,
+    pub(crate) authority: Owner,
+    pub(crate) parity: crate::Parity,
+    pub(crate) protection: Option<crate::ProtectionReceipt>,
+    anchor: Option<Anchor>,
     uncertain: bool,
+    prepared: bool,
 }
 impl<S> std::ops::Deref for RepositoryWriter<S> {
     type Target = Repository<S>;
@@ -113,28 +131,101 @@ pub(crate) fn probe(store: &impl ReadStore) -> Result<Option<Id>> {
     let Some(raw) = store.get(&commit_name(1))? else {
         return Ok(None);
     };
-    let [body, _] = decode(&raw, 2)?;
+    Ok(Some(genesis(&raw)?.0.repository))
+}
+pub(crate) fn genesis(raw: &[u8]) -> Result<(Snapshot, &[u8])> {
+    let [body, _] = decode(raw, 2)?;
     let [aad, _] = decode(body, 3)?;
-    let [key, _, _, _] = decode(aad, 4)?;
+    let [key, _, _, _, _] = decode(aad, 4)?;
     let repository = array(key)?;
-    let signed = signed_root(Snapshot::for_root(repository, 1, &raw)?, &raw)?;
+    let head = Snapshot::for_root(repository, 1, raw)?;
+    let signed = signed_root(head, raw)?;
     if signed.previous != [0; 32] {
         return Err(invalid("invalid genesis"));
     }
-    Ok(Some(repository))
+    Ok((head, signed.unlock))
+}
+
+fn unlock_owner(store: &impl ReadStore, credentials: Credentials<'_>) -> Result<(Owner, Snapshot)> {
+    init()?;
+    let raw = crate::parity::genesis_bytes(store)?;
+    let (head, record) = genesis(&raw)?;
+    Ok((credentials.unlock(head.repository, record)?, head))
 }
 impl<S: ReadStore> Repository<S> {
-    pub fn open(store: S, owner: ViewKey, head: Snapshot) -> Result<Self> {
-        if owner.repository != head.repository || probe(&store)? != Some(head.repository) {
+    /// Open an exact journal position supplied by a trusted caller.
+    pub fn open_at(store: S, owner: ViewKey, head: Snapshot) -> Result<Self> {
+        if owner.repository != head.repository
+            || genesis(&crate::parity::genesis_bytes(&store)?)?
+                .0
+                .repository
+                != head.repository
+        {
             return Err(invalid("foreign repository"));
         }
-        let (state, delivery) = load(&store, &owner, head)?;
+        let mut opening = Vec::new();
+        let (_, root) = crate::parity::open_root(
+            &store,
+            &owner,
+            head.sequence,
+            head.sequence,
+            Some(head),
+            &mut opening,
+        )?;
         Ok(Self {
+            opening,
             store,
             owner,
             head,
-            state,
-            delivery,
+            state: root.indexes.search_state(),
+            delivery: root.delivery,
+        })
+    }
+    /// Discover a repository with an owner secret, without preparing writes.
+    pub fn open_read_only(store: S, credentials: Credentials<'_>) -> Result<Self> {
+        let (owner, first) = unlock_owner(&store, credentials)?;
+        Self::discover(store, owner.view_key()?, first)
+    }
+    /// Discover using an owner-wide read-only key.
+    pub fn open_view(store: S, owner: ViewKey) -> Result<Self> {
+        let raw = crate::parity::genesis_bytes(&store)?;
+        Self::discover(store, owner, genesis(&raw)?.0)
+    }
+    fn discover(store: S, owner: ViewKey, first: Snapshot) -> Result<Self> {
+        if first.repository != owner.repository {
+            return Err(invalid("foreign repository"));
+        }
+        let last = crate::parity::last_hint(&store, &owner, store.last_publication()?)?;
+        if last == 0 {
+            return Err(invalid("missing publication listing"));
+        }
+        let mut previous = [0; 32];
+        let mut head = first;
+        let mut opening = Vec::new();
+        let mut current = None;
+        for n in 1..=last {
+            let (pin, root) =
+                crate::parity::open_root(&store, &owner, n, last, None, &mut opening)?;
+            head = pin;
+            if (n == 1 && head != first) || root.previous != previous {
+                return Err(invalid("discontinuous publication history"));
+            }
+            previous = head.digest;
+            current = Some(root);
+        }
+        if store.get(&commit_name(head.next_sequence()?))?.is_some() {
+            return Err(invalid(
+                "incomplete or stale publication listing, reopen repository",
+            ));
+        }
+        let root = current.ok_or_else(|| invalid("empty journal"))?;
+        Ok(Self {
+            opening,
+            store,
+            owner,
+            head,
+            state: root.indexes.search_state(),
+            delivery: root.delivery,
         })
     }
     pub fn snapshot(&self) -> Snapshot {
@@ -144,12 +235,66 @@ impl<S: ReadStore> Repository<S> {
         &self.store
     }
 }
+impl<S: WriteStore> Repository<S> {
+    /// Create an independent V3 repository. Never initializes over existing data.
+    pub fn init(mut store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
+        if probe(&store)?.is_some() || !store.is_empty()? || store.last_publication()? != 0 {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        let (authority, record) = credentials.create()?;
+        let owner = authority.view_key()?;
+        let head = Snapshot {
+            repository: owner.repository,
+            sequence: 0,
+            digest: [0; 32],
+        };
+        store.prepare()?;
+        let mut writer = RepositoryWriter {
+            parity: Default::default(),
+            protection: None,
+            view: Self {
+                opening: Vec::new(),
+                store,
+                owner,
+                head,
+                state: Plain::default(),
+                delivery: Plain::default(),
+            },
+            authority,
+            anchor: None,
+            uncertain: false,
+            prepared: true,
+        };
+        writer.publish_root(Vec::new(), Vec::new(), &record)?;
+        Ok(writer)
+    }
+
+    /// Discover all visible publications without a local checkpoint or anchor.
+    /// The first mutation enables write probes, never this read-only discovery.
+    pub fn open(store: S, credentials: Credentials<'_>) -> Result<RepositoryWriter<S>> {
+        let (authority, first) = unlock_owner(&store, credentials)?;
+        let view = Self::discover(store, authority.view_key()?, first)?;
+        Ok(RepositoryWriter {
+            parity: Default::default(),
+            protection: None,
+            view,
+            authority,
+            anchor: None,
+            uncertain: false,
+            prepared: false,
+        })
+    }
+}
 fn load(store: &impl ReadStore, owner: &ViewKey, head: Snapshot) -> Result<(Plain, Plain)> {
     let raw = required(store, &commit_name(head.sequence))?;
     let root = private_root(owner, head, &raw)?;
     Ok((root.indexes.search_state(), root.delivery))
 }
 impl<S: WriteStore> RepositoryWriter<S> {
+    pub fn view_key(&self) -> Result<ViewKey> {
+        self.authority.view_key()
+    }
+    /// Low-level opt-in anchored publisher. Prefer Repository::init.
     pub fn create(store: S, authority: Owner, anchor: impl AnchorStore + 'static) -> Result<Self> {
         Self::start(store, authority, anchor, true)
     }
@@ -206,7 +351,10 @@ impl<S: WriteStore> RepositoryWriter<S> {
         }
         store.prepare()?;
         let mut writer = Self {
+            parity: Default::default(),
+            protection: None,
             view: Repository {
+                opening: Vec::new(),
                 store,
                 owner,
                 head,
@@ -214,8 +362,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 delivery,
             },
             authority,
-            anchor,
+            anchor: Some(anchor),
             uncertain: false,
+            prepared: true,
         };
         if !pending.is_empty() {
             writer.finish(&pending)?;
@@ -226,17 +375,39 @@ impl<S: WriteStore> RepositoryWriter<S> {
         Ok(writer)
     }
     pub(crate) fn ready(&mut self) -> Result<()> {
+        if !self.view.opening.is_empty() {
+            return Err(invalid(
+                "recover the damaged journal to a fresh store before writing",
+            ));
+        }
         if self.uncertain {
             return Err(invalid("reopen to reconcile uncertain publication"));
         }
         if self.head.sequence != 0 {
-            let Some((head, pending)) = self.anchor.load()? else {
-                return Err(invalid("missing anchor"));
-            };
-            if head != self.head || !pending.is_empty() {
-                return Err(invalid("stale publisher"));
+            if let Some(anchor) = &mut self.anchor {
+                let Some((head, pending)) = anchor.load()? else {
+                    return Err(invalid("missing anchor"));
+                };
+                if head != self.view.head || !pending.is_empty() {
+                    return Err(invalid("stale publisher"));
+                }
+            } else if self
+                .store
+                .get(&commit_name(self.head.next_sequence()?))?
+                .is_some()
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "publication conflict, reopen repository",
+                ));
             }
-            load(&self.store, &self.owner, head)?;
+            load(&self.store, &self.owner, self.head)?;
+            if !self.prepared {
+                self.store
+                    .confirm_existing(&commit_name(self.head.sequence))?;
+                self.view.store.prepare()?;
+                self.prepared = true;
+            }
         }
         Ok(())
     }
@@ -244,6 +415,22 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.commit_with(bytes, vec![])
     }
     pub(crate) fn commit_with(&mut self, bytes: Vec<u8>, delivery: Vec<u8>) -> Result<Snapshot> {
+        self.publish_root(
+            bytes,
+            delivery,
+            if self.head.sequence == 0 {
+                unlock::KEY
+            } else {
+                &[]
+            },
+        )
+    }
+    fn publish_root(
+        &mut self,
+        bytes: Vec<u8>,
+        delivery: Vec<u8>,
+        record: &[u8],
+    ) -> Result<Snapshot> {
         self.ready()?;
 
         let state = Zeroizing::new(bytes);
@@ -256,6 +443,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 &seq.to_be_bytes(),
                 &self.head.digest,
                 &hash(&delivery, None)?,
+                record,
             ],
         );
         let payload = seal(
@@ -265,7 +453,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
         )?;
         let raw = self.authority.sign(&encode(3, &[&aad, &payload]))?;
         self.uncertain = true;
-        self.anchor.save(self.view.head, &raw)?;
+        if let Some(anchor) = &mut self.anchor {
+            anchor.save(self.view.head, &raw)?;
+        }
         self.finish(&raw)?;
 
         Ok(self.head)
@@ -278,8 +468,12 @@ impl<S: WriteStore> RepositoryWriter<S> {
             return Err(invalid("divergent publication"));
         }
         let name = commit_name(sequence);
-        ensure(&self.store, &name, raw)?;
-        self.anchor.save(head, &[])?;
+        if let Some(anchor) = &mut self.anchor {
+            ensure(&self.view.store, &name, raw)?;
+            anchor.save(head, &[])?;
+        } else {
+            publish(&self.store, &name, raw)?;
+        }
         self.view.head = head;
         self.view.state = root.indexes.search_state();
         self.view.delivery = root.delivery;
@@ -327,7 +521,13 @@ mod tests {
             &[
                 &encode(
                     4,
-                    &[&owner.identity()?, &1u64.to_be_bytes(), &[0; 32], &[0; 32]],
+                    &[
+                        &owner.identity()?,
+                        &1u64.to_be_bytes(),
+                        &[0; 32],
+                        &[0; 32],
+                        unlock::KEY,
+                    ],
                 ),
                 b"test",
             ],
