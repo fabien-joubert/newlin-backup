@@ -113,6 +113,12 @@ Every eight runs of one generation merge into a new immutable run. With F flushe
 
 Tree traversal also sorts children within each directory. A directory with a children takes O(a log(a + 1)) name comparisons. Lists of unvisited siblings on the active path remain in memory. An input stream set requires checking names for uniqueness. Peak memory for a full backup also includes pending index maps, caches, filters, directory changes and metadata. A bound on block buffers alone cannot bound the entire process.
 
+## Source diagnostics
+
+For n observed entries, L total path bytes and B bytes read, standalone [source diagnosis](ARCHITECTURE.md#diagnosing-a-source) takes O(n + L + B) work excluding filesystem latency and the callback. It opens each reachable regular file once and checks for EOF. Directory entries stream without sorting. The scanner keeps a 128 KiB read buffer, the active path and one directory iterator per active level. A descriptor limit can make a deep subtree unreadable. The library stores counters instead of a list of all problems.
+
+Checked backup consumes the same reads for chunking and publication. Add the normal per-directory sort and backup costs for the processed prefix. After the first issue the remaining source is inspected locally. A rejected operation can have incurred storage and transfer costs for objects staged earlier. A separate diagnostic followed by backup costs two walks. The diagnostic alone issues zero S3 object requests.
+
 ## Restore and verify
 
 For a known version, add one version lookup, the manifest, reference pages and C block visits. Traversal costs O(C + P + B) for valid reference rows, pages and decoded content at fixed codec limits, plus the actual encoded bytes fetched. A nonempty output requires Ω(B) work. Adjacent segments in one pack may share a range request. Stores implementing range reads via full fetches can transfer an entire pack each time.

@@ -174,8 +174,10 @@ pub(crate) fn descriptor(
     Ok(encode(41, &[&[kind as u8], name.as_bytes(), &timestamp]))
 }
 
+pub(crate) const MAX_NAME_BYTES: usize = 4096;
+
 fn validate_name(kind: EntryKind, name: &str) -> Result<()> {
-    if name.is_empty() || name.len() > 4096 || name.contains('\0') {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.contains('\0') {
         return Err(invalid("invalid snapshot entry name"));
     }
     if kind != EntryKind::Stream {

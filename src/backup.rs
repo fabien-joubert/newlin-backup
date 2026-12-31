@@ -231,16 +231,46 @@ impl<S: WriteStore> RepositoryWriter<S> {
         &mut self,
         source: impl Into<BackupSource<'a, 'b>>,
         options: BackupOptions,
+        callback: IntegrityCallback<'_>,
+    ) -> std::result::Result<BackupReceipt, BackupError> {
+        self.backup_impl(source.into(), options, callback, None)
+    }
+
+    /// Check and ingest a directory in one sorted pass. Stream every reachable
+    /// source problem and fail before publication on any issue. Earlier staged
+    /// objects can remain unreachable. Observer or backend errors stop the pass.
+    /// O(bytes + sum of sibling sorting costs) plus indexing and protection.
+    /// Keeps pending names and bounded content buffers. Use diagnose_tree for
+    /// a read-only check.
+    pub fn backup_tree_checked(
+        &mut self,
+        path: impl AsRef<Path>,
+        mut on_issue: impl FnMut(BackupIssue) -> Result<()>,
+    ) -> std::result::Result<BackupReceipt, BackupError> {
+        self.backup_impl(
+            BackupSource::Directory(path.as_ref()),
+            BackupOptions::default(),
+            None,
+            Some(&mut on_issue),
+        )
+    }
+
+    fn backup_impl(
+        &mut self,
+        source: BackupSource<'_, '_>,
+        options: BackupOptions,
         mut callback: IntegrityCallback<'_>,
+        issues: Option<&mut filesystem::IssueCallback<'_>>,
     ) -> std::result::Result<BackupReceipt, BackupError> {
         self.index_attempt = None;
         let previous = self.previous_coverage().map_err(|e| e.kind());
         let (snapshot, capture) = self
             .transaction(
-                source.into(),
+                source,
                 options.compression,
                 options.operation,
                 &mut callback,
+                issues,
             )
             .map_err(|cause| {
                 if self.uncertain {
@@ -317,11 +347,14 @@ impl<S: WriteStore> RepositoryWriter<S> {
         compression: Compression,
         operation: Option<OperationId>,
         callback: &mut IntegrityCallback<'_>,
+        issues: Option<&mut filesystem::IssueCallback<'_>>,
     ) -> Result<(SnapshotInfo, Option<browse::Capture>)> {
         compression.validate()?;
         let kind = match &source {
             BackupSource::Directory(root) => {
-                filesystem::check_source(root, self.storage().local_root())?;
+                if issues.is_none() {
+                    filesystem::check_source(root, self.storage().local_root())?;
+                }
                 SnapshotKind::Tree
             }
             BackupSource::Streams(sources) => {
@@ -338,6 +371,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 SnapshotKind::Streams
             }
         };
+        let store = self.storage().local_root().map(Path::to_owned);
         self.publish_snapshot(
             kind,
             None,
@@ -348,7 +382,9 @@ impl<S: WriteStore> RepositoryWriter<S> {
             callback,
             |tx| {
                 match source {
-                    BackupSource::Directory(root) => filesystem::walk(root, "", tx)?,
+                    BackupSource::Directory(root) => {
+                        filesystem::walk(root, store.as_deref(), tx, issues)?
+                    }
                     BackupSource::Streams(streams) => {
                         for s in streams {
                             tx.add(

@@ -4,6 +4,8 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- [Diagnose a source folder](scripts/manual/guide/backup.md#check-a-folder-first) without repository I/O or collect issues during a single checked backup. A rejected source cannot publish a snapshot.
+
 - [Resume an interrupted tree restore](RESTORE.md#resume-an-interrupted-tree) by checking existing files against the chosen snapshot. Preserve conflicts and avoid downloading content already verified locally.
 
 - [Preview a restore](PREVIEW.md) before writing. Inspect paths, space by volume and conflicts. Limit remote reads, resume a session and choose adaptive or strict installation. Existing V3 repositories need no changes.

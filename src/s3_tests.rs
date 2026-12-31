@@ -1311,3 +1311,24 @@ fn preview_s3_budget_and_reads() -> Result<()> {
     assert!(!dest.exists());
     Ok(())
 }
+
+#[test]
+fn diagnose_tree_is_local_even_on_s3() -> Result<()> {
+    let server = Server::new(true)?;
+    let mut repo = Repository::init(server.store()?, crate::Credentials::Key(&[97; 32]))?;
+    let dir = preview::PrivateDir::new(&std::env::temp_dir())?;
+    std::fs::write(dir.0.join("file"), b"checked")?;
+    server.traffic();
+    let result = repo.diagnose_tree(&dir.0, |_| unreachable!())?;
+    assert!(result.is_clean());
+    assert_eq!(result.bytes_read, 7);
+    let t = server.traffic();
+    assert_eq!(
+        (t.lists, t.heads, t.writes, t.errors, t.bytes),
+        (0, 0, 0, 0, 0)
+    );
+    assert!(t.ranges.is_empty() && t.full.is_empty());
+    let saved = repo.backup_tree_checked(&dir.0, |_| unreachable!())?;
+    assert_eq!(saved.snapshot.entries, 1);
+    Ok(())
+}

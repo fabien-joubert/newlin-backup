@@ -14,29 +14,56 @@ use std::{
     time::SystemTime,
 };
 
+mod diagnostic;
+pub use diagnostic::{
+    BackupDiagnostics, BackupIssue, BackupIssueKind, NameProblem, SourceOperation, diagnose_tree,
+};
+pub(crate) use diagnostic::{IssueCallback, walk};
+
+// The descriptor encoder, decoder and source diagnostics share the same
+// component rules. Directory separators always count as one V3 byte.
+fn component_problem(part: &str) -> Option<NameProblem> {
+    if part.is_empty()
+        || part.ends_with(['.', ' '])
+        || part.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+        || part.chars().any(char::is_control)
+    {
+        return Some(NameProblem::InvalidComponent);
+    }
+    if part.len() > 255 {
+        return Some(NameProblem::ComponentTooLong);
+    }
+    let base = part
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        base.strip_prefix(prefix)
+            .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
+    });
+    device.then_some(NameProblem::ReservedDevice)
+}
+
+const MAX_DEPTH: usize = 256;
+
+fn path_problem(depth: usize, bytes: usize) -> Option<NameProblem> {
+    if depth > MAX_DEPTH {
+        Some(NameProblem::TooDeep)
+    } else if bytes > catalog::MAX_NAME_BYTES {
+        Some(NameProblem::PathTooLong)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn validate_path(name: &str) -> Result<()> {
     for (depth, part) in name.split('/').enumerate() {
-        let base = part
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .trim_end()
-            .to_ascii_uppercase();
-        let device = matches!(
-            base.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || ["COM", "LPT"].iter().any(|prefix| {
-            base.strip_prefix(prefix)
-                .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
-        });
-        if depth >= 256
-            || part.is_empty()
-            || part.len() > 255
-            || part.ends_with(['.', ' '])
-            || part.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
-            || part.chars().any(char::is_control)
-            || device
-        {
+        if path_problem(depth + 1, name.len()).is_some() || component_problem(part).is_some() {
             return Err(invalid("unsupported or unsafe relative path"));
         }
     }
@@ -92,70 +119,6 @@ pub(crate) fn source_file(path: &Path, before: &fs::Metadata) -> Result<File> {
         return Err(invalid("source replaced while opening"));
     }
     Ok(file)
-}
-
-pub(crate) fn walk<S: WriteStore>(
-    dir: &Path,
-    prefix: &str,
-    tx: &mut Transaction<'_, '_, S>,
-) -> Result<()> {
-    disk::dir(dir)?;
-    let parent = fs::symlink_metadata(dir)?;
-    let mut children = fs::read_dir(dir)?.collect::<Result<Vec<_>>>()?;
-    children.sort_by_key(|e| e.file_name());
-    for child in children {
-        let path = child.path();
-        let part = child.file_name().into_string().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("non UTF-8 name under {}", dir.display()),
-            )
-        })?;
-        let name = if prefix.is_empty() {
-            part
-        } else {
-            format!("{prefix}/{part}")
-        };
-        visit(&path, &name, tx).map_err(|e| io::Error::new(e.kind(), format!("{name}: {e}")))?;
-    }
-    if !same(&parent, &fs::symlink_metadata(dir)?)? {
-        return Err(invalid("directory changed during backup"));
-    }
-    Ok(())
-}
-
-fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, '_, S>) -> Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    let modified = Some(meta.modified()?);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err(invalid("unsupported reparse point"));
-        }
-    }
-    if meta.is_dir() {
-        tx.add(
-            EntryKind::Directory,
-            modified,
-            Stream::new(name, &mut io::empty()),
-        )?;
-        walk(path, name, tx)?;
-    } else if meta.is_file() {
-        let mut file = source_file(path, &meta)?;
-        let mut input = Stream::new(name, &mut file);
-        input.size = Some(meta.len());
-        tx.add(EntryKind::File, modified, input)?;
-        if !same(&meta, &file.metadata()?)? {
-            return Err(invalid("file changed during backup"));
-        }
-    } else {
-        return Err(invalid("only ordinary files and directories are supported"));
-    }
-    if !same(&meta, &fs::symlink_metadata(path)?)? {
-        return Err(invalid("source changed during backup"));
-    }
-    Ok(())
 }
 
 pub(crate) fn make_dir(path: &Path) -> Result<()> {

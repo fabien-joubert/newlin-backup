@@ -4,6 +4,30 @@ This example saves a folder called `documents`. Create an empty, private folder 
 
 The snapshot keeps valid V3 names exactly as read, including differences in case or accents. A [tree restore](../../../NAMING.md) adapts names only when the destination needs it.
 
+## Check a folder first
+
+Run this before creating a repository. It reads reachable files once, reports problems as it goes and leaves the repository untouched.
+
+```rust,no_run
+use steady_backup::diagnose_tree;
+
+fn check_folder() -> std::io::Result<()> {
+    let report = diagnose_tree("documents", |issue| {
+        eprintln!("{:?}  {:?}", issue.path, issue.kind);
+        Ok(())
+    })?;
+    if !report.is_clean() {
+        return Err(std::io::Error::other("Fix the reported source problems first"));
+    }
+    println!("{} files, {} bytes read", report.files, report.bytes_read);
+    Ok(())
+}
+```
+
+With an open repository, `repo.diagnose_tree("documents", on_issue)` also checks for overlap with local storage. Both calls read file contents to catch errors partway through a file. A directory that cannot be opened can hide other problems.
+
+For **one pass including backup**, call `repo.backup_tree_checked("documents", on_issue)` on a writer. It publishes only if the whole source passes. The standalone check followed by a backup reads the source twice. Choose the [check that fits your workflow](../../../ARCHITECTURE.md#diagnosing-a-source).
+
 ## Save the first snapshot
 
 Pass your password as bytes from your application. Keep a separate copy of the password.

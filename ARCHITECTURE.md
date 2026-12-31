@@ -15,6 +15,26 @@ The architectural goal is to recover every accessible, authorized file version w
 
 A normal reader can use an older directory to reconstruct a shared block while preserving the metadata of the requested version. A salvage reader can verify a disconnected publication and its supporting protection separately. Neither can prove that a provider disclosed the latest backup.
 
+## Diagnosing a source
+
+All directory backups use the same path rules, source checks and publication boundary. Choose the operation according to whether the pass should save data.
+
+| Operation | Source walk | Repository effects |
+| --- | --- | --- |
+| `diagnose_tree(path, on_issue)` | Stream problems in filesystem enumeration order. No repository needed. | None |
+| `repo.diagnose_tree(path, on_issue)` | Also reject local repository overlap. | No object requests, including on S3 |
+| `repo.backup_tree_checked(path, on_issue)` | Ingest in ordinary V3 order until a source problem occurs. Continue inspecting accessible entries. | Publish only on a clean walk. Earlier staged objects can remain unreferenced. |
+| `repo.backup_tree(path)` | Stop at the first error. | Same publication boundary |
+
+Inspect `BackupDiagnostics::is_clean()` after a standalone check. A successful call can return a list of problems through the callback. Counters exclude the implicit root. `bytes_read` includes readable prefixes. `issues` counts observations, so a link with an invalid name can contribute twice. Retain the native `PathBuf` when two invalid names could have the same lossy display. Callbacks receive local plaintext paths.
+
+- Symbolic links, including cycles and dangling links, and Windows reparse points are reported without following them. Special files are never opened as ordinary files.
+- The scanner reports non-UTF-8 names, reserved devices, invalid components and V3 length or depth violations. Accessible children of an incompatible directory are still inspected. Case and Unicode distinctions remain valid.
+- Read errors include the affected path, operation and I/O error kind. An enumeration error can identify only its parent. Inaccessible descendants cannot be listed. A size change or a failed stability check blocks publication.
+- A callback error stops the scan. A storage error during ingestion also stops it. A source issue makes checked backup return `BackupError::Failed` before signing a snapshot. Later publication uncertainty and protection failures retain the ordinary backup semantics.
+
+Keep the source and its ancestors stable. A scan can detect many changes during a read but cannot freeze concurrent writers or detect a directory entry silently omitted by the filesystem. Use a filesystem snapshot for a point-in-time view. A clean standalone check never exempts a later backup from checking the source again. See [the example](scripts/manual/guide/backup.md#check-a-folder-first) and [costs](ALGORITHMS.md#source-diagnostics).
+
 ## From input to publication
 
 The [atomic publication proof](PUBLICATION-PROOF.md) covers competing writers, lost replies and replay of identified backups in one retained namespace.

@@ -22,3 +22,4 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | 16 | [Distinct restored names](../../../NAMING.md) | A tree restore keeps colliding entries separate and reports changes. The destination must support exclusive creation. A crash can leave an unfinished batch. |
 | 17 | [Preview a restore](../../../PREVIEW.md) | See proposed paths and space before writing. The default preview leaves the destination untouched. Strict execution stops if a planned file needs a different path. |
 | 18 | [Resume a tree](../../../RESTORE.md#resume-an-interrupted-tree) | Recheck existing files against the chosen snapshot. Keep local edits and restore missing content under available names. |
+| 19 | [Check before backup](backup.md#check-a-folder-first) | List reachable source problems in one walk. Checked backup refuses to publish a partial snapshot. |
