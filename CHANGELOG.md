@@ -2,7 +2,13 @@
 
 Headings name package versions. The release workflow takes the matching section directly from the tested source package.
 
-## Unreleased
+## 0.7.0
+
+Protocol V4 is the first version we intend to stabilize through human review.
+
+V4 preserves read and write compatibility with library 0.6.0. Rust callers must update some imports and method calls. See the [migration table](https://github.com/fabien-joubert/steady-backup/blob/v0.7.0/CHANGELOG.md#rust-api-migration).
+
+## Development since 0.6.0
 
 - [Verify a restored folder](RESTORE.md#verify-a-restored-folder) against the selected snapshot or confirmed plan paths. Compare local bytes by authenticated digest or direct file diff.
 
@@ -28,10 +34,11 @@ Headings name package versions. The release workflow takes the matching section 
 
 ### Rust API migration
 
-This is a source-breaking reorganization. The V3 wire format, repository keys and stored snapshots are unchanged. Keep the core imports and add the [modules](README.md#public-api) used by your application. For example, import `steady_backup::backup::Stream` and `steady_backup::store::ReadStore`.
+This is a source-breaking reorganization. Protocol V4 retains the existing wire format, repository keys and stored snapshots. Keep the core imports and add the [modules](README.md#public-api) used by your application. For example, import `steady_backup::backup::Stream` and `steady_backup::store::ReadStore`.
 
 | Previous call | Current call |
 | --- | --- |
+| `FORMAT` | `PROTOCOL` identifies the specification (4). The fixed CBOR tag remains 3. Never serialize the protocol number. |
 | `source.restore_from(repo, dest)` | `repo.restore(source, dest)`. Custom targets implement `restore::Restore::restore_reported` only. |
 | `repo.restore_tree(id, dir)` | `repo.restore(id, dir)` |
 | `repo.restore_stream(id, name, out)` | `repo.restore((id, name), out)` |

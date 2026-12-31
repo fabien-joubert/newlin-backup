@@ -2,7 +2,7 @@
      aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
      fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
   <title id="title">Restoring photos/a.jpg from one signed snapshot</title>
-  <desc id="description">The signed navigation root selects one of three leaf pages. Only the leaf for photos leads to the V3 catalog row and file manifest. The decoder checks all blocks before installing a file. The two other leaves remain unread.</desc>
+  <desc id="description">The signed navigation root selects one of three leaf pages. Only the leaf for photos leads to the V4 catalog row and file manifest. The decoder checks all blocks before installing a file. The two other leaves remain unread.</desc>
   <rect width="640" height="374" fill="#f3f6f1"/>
   <g font-size="13" font-weight="bold" letter-spacing="1.5" fill="#477974">
     <text x="24" y="29">FIND THE NAME</text>
@@ -31,7 +31,7 @@
     <text x="112" y="148" fill="#667973">docs/</text>
     <text x="320" y="148">photos/a.jpg</text>
     <text x="528" y="148" fill="#667973">work/</text>
-    <text x="111" y="285">V3 catalog</text>
+    <text x="111" y="285">V4 catalog</text>
     <text x="320" y="285">One manifest</text>
     <text x="529" y="285">File bytes</text>
   </g>

@@ -20,7 +20,7 @@ The normal opener requires the journal link. Salvage authenticates publication 4
 
 ## Build the inventory
 
-Use a reader that includes the salvage API. The stored records remain compatible with V3 from 0.6.0. No previous machine state, writer, or cache is required.
+Use a reader that includes the salvage API. The stored records remain compatible with library 0.6.0. No previous machine state, writer, or cache is required.
 
 | Credentials | Entry point | Recovery scope |
 | --- | --- | --- |

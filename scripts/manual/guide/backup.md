@@ -2,7 +2,7 @@
 
 This example saves a folder called `documents`. Create an empty, private folder called `objects` beside it. Keep the two folders separate and pause edits while the backup runs.
 
-The snapshot keeps valid V3 names exactly as read, including differences in case or accents. A [tree restore](../../../NAMING.md) adapts names only when the destination needs it.
+The snapshot keeps valid V4 names exactly as read, including differences in case or accents. A [tree restore](../../../NAMING.md) adapts names only when the destination needs it.
 
 ## Check a folder first
 

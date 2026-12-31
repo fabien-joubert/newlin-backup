@@ -4,7 +4,7 @@ use super::*;
 use std::{ffi::OsString, io::Read};
 use zeroize::Zeroizing;
 
-/// Why a native path cannot be encoded as a portable V3 tree entry.
+/// Why a native path cannot be encoded as a portable V4 tree entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NameProblem {
     NonUtf8,

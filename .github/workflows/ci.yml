@@ -24,7 +24,7 @@ defaults:
 
 jobs:
   manual:
-    name: Verify the V3 manual and compatibility with 0.6.0
+    name: Verify the V4 manual and compatibility with 0.6.0
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -39,8 +39,8 @@ jobs:
           "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: steady-backup-v3
-          path: dist/steady-backup-v3/
+          name: steady-backup-v4
+          path: dist/steady-backup-v4/
           if-no-files-found: error
       - name: Check both reader and writer directions
         run: |
@@ -55,7 +55,7 @@ jobs:
             --extern steady_backup=target/release/libsteady_backup.rlib
 
   proofs:
-    name: Verify the V3 proofs and mutation tests
+    name: Verify the V4 proofs and mutation tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

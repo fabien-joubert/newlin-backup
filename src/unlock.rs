@@ -20,7 +20,7 @@ fn password_key(password: &[u8], salt: &[u8]) -> Result<Key> {
     if password.is_empty() || salt.len() != pwhash::SALTBYTES {
         return Err(invalid("invalid password or salt length"));
     }
-    // V3 fixes the profile. Never allocate according to untrusted header fields.
+    // V4 fixes the profile. Never allocate according to untrusted header fields.
     let bytes = Zeroizing::new(
         pwhash::pwhash(
             32,

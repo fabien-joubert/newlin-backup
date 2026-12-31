@@ -306,7 +306,7 @@ impl<S: ReadStore> Repository<S> {
     }
 }
 impl<S: WriteStore> Repository<S> {
-    /// Create an independent V3 repository. Never initializes over existing data.
+    /// Create an independent V4 repository. Never initializes over existing data.
     /// Checks the namespace and publishes signed genesis. O(listed names) checks, one listing
     /// page at a time plus S3 token history. Password mode adds a fixed 64 MiB Argon2id
     /// workspace.

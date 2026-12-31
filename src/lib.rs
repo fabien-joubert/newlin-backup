@@ -8,8 +8,20 @@ pub use record::Snapshot;
 pub use repository::{Repository, RepositoryWriter};
 pub use unlock::Credentials;
 
-/// Storage format. Unknown versions must be rejected before writing.
-pub const FORMAT: u16 = 3;
+/// Protocol specification implemented by this library.
+/// The canonical CBOR record tag remains 3 for compatibility with 0.6.0.
+///
+/// ```
+/// use steady_backup::{PROTOCOL, Snapshot};
+/// assert_eq!(PROTOCOL, 4);
+/// let position = Snapshot { repository: [0; 32], sequence: 1, digest: [0; 32] };
+/// let mut bytes = position.to_bytes();
+/// assert_eq!(&bytes[..3], &[0x85, 3, 1]);
+/// assert_eq!(Snapshot::from_bytes(&bytes).unwrap(), position);
+/// bytes[1] = PROTOCOL as u8;
+/// assert!(Snapshot::from_bytes(&bytes).is_err());
+/// ```
+pub const PROTOCOL: u16 = 4;
 /// A fixed-width opaque identifier.
 pub type Id = [u8; 32];
 

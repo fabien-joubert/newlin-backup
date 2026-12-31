@@ -1,20 +1,24 @@
-# Compatibility policy
+# Protocol V4 compatibility
 
-**Format 3 uses v0.6.0 as its compatibility baseline.** The reference revision is `ca5246c76d0ba52f13f8c73ee9067db9c251460f`. This policy concerns the interpretation of stored V3 data. The library remains experimental. It has no independent security audit or production durability qualification.
+**V4 is the first protocol proposed for stabilization through human review.** Library 0.7.0 implements this specification. Independent security review and production durability qualification remain outstanding.
+
+## One encoding
+
+The library exposes `PROTOCOL = 4`. No version selector or migration is needed. V4 adopts the exact [record grammar](FORMAT.md) of the experimental V3 writer in library 0.6.0 at `ca5246c76d0ba52f13f8c73ee9067db9c251460f`. Keep the CBOR tag `03`, the authenticated strings `steady-anchor-v3` and `steady-recovery-v3`, and the S3 probe prefix `v3t` exactly as specified. These are byte constants. Substituting the protocol number would break interoperability. The [reference vectors](VECTORS.md) use the original bytes.
 
 ## Two directions
 
-For every pair of releases supporting V3 from v0.6.0 onward, either reader must restore valid V3 repositories written by the other. Either writer must also be able to continue a healthy repository after the other writer closes. There is one active publisher at a time. Neither handoff requires migration, a cache or the previous process's private state. An incompatible change requires a new storage format number. This applies to every data path, including a repository that uses an optional feature.
+For every pair of supported releases from v0.6.0 onward, either reader must restore valid repositories written by the other. Either writer must also be able to continue a healthy repository after the other writer closes. There is one active publisher at a time. Neither handoff requires migration, a cache or the previous process's private state. An incompatible change requires a new protocol and an unambiguous wire discriminator. This applies to every data path, including a repository that uses an optional feature.
 
 | Writer | Reader | Expected behavior |
 | --- | --- | --- |
-| v0.6.0 | Current V3 | Restore the contents and supported metadata, honor grants and decode existing parity |
-| Current V3 | v0.6.0 | Same results with the unmodified reference reader |
-| v0.2.0 | Current V3 | Keep the historical Windows example readable and extensible |
-| Current V3 with explicit parity configuration | Pre-0.3.0 V3 | Upgrade the reader first. Those readers cannot interpret kind 50 |
-| V1, V2 or unknown | Current V3 | Refuse before preparing writes. No in-place upgrade |
+| v0.6.0 | V4 | Restore the contents and supported metadata, honor grants and decode existing parity |
+| V4 | v0.6.0 | Same results with the unmodified reference reader |
+| v0.2.0 | V4 | Keep the historical Windows example readable and extensible |
+| V4 with explicit parity configuration | Pre-0.3.0 V3 | Upgrade the reader first. Those readers cannot interpret kind 50 |
+| V1, V2 or unknown | V4 | Refuse before preparing writes. No in-place upgrade |
 
-[Navigation](NAVIGATION.md) adds only independent `i` and `j` objects. Old readers ignore them and old writers can append unindexed snapshots. An authorized new publisher can add missing indexes later. The compatibility suite alternates writes on disk and on a loopback S3 server, then exercises the new view and a separate disk copy containing only original V3 objects. The frozen S3 driver runs in the release's unit-test module to use its existing loopback exception. Production HTTPS checks are unchanged.
+[Navigation](NAVIGATION.md) adds only independent `i` and `j` objects. Old readers ignore them and old writers can append unindexed snapshots. An authorized new publisher can add missing indexes later. The compatibility suite alternates writes on disk and on a loopback S3 server, then exercises the new view and a separate disk copy containing only original objects. The frozen S3 driver runs in the release's unit-test module to use its existing loopback exception. Production HTTPS checks are unchanged.
 
 The compatibility guarantee covers the stored representation. The 0.6.0 reader can restore the valid bytes written here. It does not acquire the new salvage, inspection or historical search APIs. In this revision `IntegrityReport::healthy()` requires repository scope. Use `scope_clean()` for an individual file or tree. Consumers matching public events or constructing reports should review the added variants and fields.
 

@@ -1,4 +1,4 @@
-"""Build the portable V3 manual. Only the files below enter the archive."""
+"""Build the portable V4 manual. Only the files below enter the archive."""
 import html
 from hashlib import sha256
 import posixpath
@@ -15,7 +15,7 @@ import reference
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-NAME = "steady-backup-v3"
+NAME = "steady-backup-v4"
 OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
     "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
@@ -286,7 +286,7 @@ def render(source, markdown, api_types):
 </svg>Steady Backup</a>
 <nav class="chapters" aria-label="Chapters">{nav}</nav>
 <details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}</nav></details>
-<div class="edition"><b>Offline manual</b><br>Format 3 · 0.6.0 baseline</div>
+<div class="edition"><b>Offline manual</b><br>Protocol V4 · Review candidate</div>
 </header>
 <main id="main">
 <div class="overline"><span>{index + 1:02} / {len(sections):02}</span> {group}</div>

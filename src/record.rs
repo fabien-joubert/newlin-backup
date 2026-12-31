@@ -1,6 +1,10 @@
-use crate::{FORMAT, Id, invalid};
+use crate::{Id, invalid};
 use minicbor::{Decoder, Encoder};
 use std::io::{self, Result};
+
+// Part of the authenticated bytes, including key derivation inputs.
+// Protocol V4 keeps the canonical encoding used since 0.6.0.
+const RECORD_TAG: u16 = 3;
 
 /// A journal position. User backups have a separate SnapshotId.
 /// The repository identity is its Ed25519 verification key.
@@ -15,7 +19,7 @@ impl Snapshot {
     pub(crate) fn next_sequence(&self) -> Result<u64> {
         crate::publication::next(self.sequence).ok_or_else(|| invalid("sequence exhausted"))
     }
-    /// Encode identity, position and digest as a fixed-size V3 CBOR record. O(1). Protect the
+    /// Encode identity, position and digest as a fixed-size V4 CBOR record. O(1). Protect the
     /// record’s provenance separately.
     pub fn to_bytes(self) -> Vec<u8> {
         encode(
@@ -46,7 +50,7 @@ pub(crate) fn encode(kind: u16, fields: &[&[u8]]) -> Vec<u8> {
     let mut enc = Encoder::new(Vec::new());
     enc.array(fields.len() as u64 + 2)
         .unwrap()
-        .u16(FORMAT)
+        .u16(RECORD_TAG)
         .unwrap()
         .u16(kind)
         .unwrap();
@@ -73,9 +77,9 @@ pub(crate) fn decode<const N: usize>(bytes: &[u8], kind: u16) -> Result<[&[u8]; 
     let err = |_: minicbor::decode::Error| invalid("invalid CBOR");
     let mut dec = Decoder::new(bytes);
     if dec.array().map_err(err)? != Some(N as u64 + 2)
-        || dec.u16().map_err(err)? != FORMAT
+        || dec.u16().map_err(err)? != RECORD_TAG
         || dec.u16().map_err(err)? != kind
-        || dec.position() != width(N + 2) + width(FORMAT as usize) + width(kind as usize)
+        || dec.position() != width(N + 2) + width(RECORD_TAG as usize) + width(kind as usize)
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

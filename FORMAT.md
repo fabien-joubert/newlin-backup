@@ -1,6 +1,6 @@
-# Steady Backup storage format 3
+# Protocol V4 storage specification
 
-This is the byte contract for [V3 starting at v0.6.0](COMPATIBILITY.md). For an ordered procedure use [Implementing a reader](READER.md). Compare intermediate results with the [reference vectors](VECTORS.md). The reference writer uses binary CBOR and encrypted manifests. Hex in this document is a display convention.
+V4 freezes the encoding used by [library 0.6.0](COMPATIBILITY.md). The first integer in every record is the fixed tag `03`. Writing `04` would change authenticated data, including key derivation inputs. Reject it. For an ordered procedure use [Implementing a reader](READER.md). Compare intermediate results with the [reference vectors](VECTORS.md). The reference writer uses binary CBOR and encrypted manifests. Hex in this document is a display convention.
 
 A repository is one object namespace. The journal includes both the unlock record and the encrypted snapshot catalog. No external pin, cache, index or publication state is needed for normal use. Reject V1, V2, unknown formats and occupied incomplete namespaces before preparing writes. There is no conversion path. Numbers below are decimal unless stated otherwise.
 
@@ -14,7 +14,7 @@ In each CBOR header the high three bits select the major type. Only types 4 (arr
 R(50, u64(2), u8(10)) = 84 03 18 32 48 0000000000000002 41 0a
 ```
 
-![The four array items are format 3, kind 50, publication 2 in eight bytes and parity 10 in one byte. The array and string headers are shown in dark green.](scripts/manual/figures/format.svg "A parity policy record with zero-based byte offsets.")
+![The four array items are tag 3, kind 50, publication 2 in eight bytes and parity 10 in one byte. The array and string headers are shown in dark green.](scripts/manual/figures/format.svg "A parity policy record with zero-based byte offsets.")
 
 `H(value)` is BLAKE2b-256. A keyed invocation uses a separate 32-byte key. IDs and digests occupy 32 bytes. Stored ciphertext consists of a fresh 24-byte nonce followed by libsodium XChaCha20-Poly1305-IETF combined output, including its 16-byte authentication tag. `Seal(key, aad, bytes)` denotes this layout. A signed container is `R(2, body, signature)`, with a detached 64-byte Ed25519 signature on the encoded body.
 
@@ -91,7 +91,7 @@ The private pack inventory covers this publication. It is empty or starts with a
 
 Every user backup publishes one ordered set of entries in the same root as its content, catalog and optional operation outcome. A rights decision, a low-level version and an index rebuild leave the set of user backups unchanged. A snapshot ID has the publication sequence in its first eight bytes and 24 random bytes. Always compare the complete ID.
 
-Starting with 0.3.0, an optional reserved catalog key of 32 zero bytes stores `R(50, sequence, rate)`. The sequence is the explicit configuration publication and the one-byte rate is 0, 5, 10, 15 or 20. This row contributes no user snapshot. The newest user header or explicit setting selects the policy. Without either, the setting is off. Old V3 repositories need no rewrite. Readers predating this extension cannot interpret the explicit configuration row, so upgrade all readers before using `configure_parity`.
+Starting with 0.3.0, an optional reserved catalog key of 32 zero bytes stores `R(50, sequence, rate)`. The sequence is the explicit configuration publication and the one-byte rate is 0, 5, 10, 15 or 20. This row contributes no user snapshot. The newest user header or explicit setting selects the policy. Without either, the setting is off. Existing repositories need no rewrite. Readers predating this extension cannot interpret the explicit configuration row, so upgrade all readers before using `configure_parity`.
 
 Catalog keys concatenate two unsigned 64-bit integers and 16 zero bytes. A header at `(0, sequence)` stores `R(43, snapshot_id, flags, created_unix_seconds, entry_count)`. The first byte of flags is 1 for a directory tree and 2 for streams. A protected backup appends exactly one byte containing 5, 10, 15 or 20. A single byte of flags requests no parity. This recorded intent lets a replay finish protection after losing the commit response. Only the signed protection directory confirms coverage.
 
@@ -105,16 +105,16 @@ Header and policy sequences are in `[2, journal_head]`. Stream backups require a
 
 ## Optional navigation index
 
-All original V3 records are unchanged. A reader can ignore every `i` and `j` object. These objects are outside the journal, the recovery inventory and the parity groups. Losing them costs performance. They cannot grant access, change a snapshot or establish freshness. Full verification of V3 data does not certify their availability.
+Navigation indexes never modify a signed publication. A reader can ignore every `i` and `j` object. These objects are outside the journal, the recovery inventory and the parity groups. Losing them costs performance. They cannot grant access, change a snapshot or establish freshness. Full verification of V4 data does not certify their availability.
 
 ### Binding and publication
 
-Obtain the exact publication `P` of the snapshot by following authenticated predecessors from the selected head. Use the canonical `R(1, repository, sequence, digest)` for P. Match the entire snapshot ID and read the header from the selected V3 catalog. Derive two subkeys from the wide view seed by the same KDF rule as `INDEX002`. The eight ASCII bytes `PATHIDX1` derive the encryption key E and `PATHLOC1` derive the locator key L.
+Obtain the exact publication `P` of the snapshot by following authenticated predecessors from the selected head. Use the canonical `R(1, repository, sequence, digest)` for P. Match the entire snapshot ID and read the header from the selected V4 catalog. Derive two subkeys from the wide view seed by the same KDF rule as `INDEX002`. The eight ASCII bytes `PATHIDX1` derive the encryption key E and `PATHLOC1` derive the locator key L.
 
 1. Form the private binding `A = R(1003, P, snapshot_id, u64(count), u8(kind))`. The kind is 1 for a tree and 2 for streams. Never publish A in clear.
-2. For each one-byte slot t from 0 through 31, the key is `i` followed by the lowercase hex of keyed BLAKE2b-256 over `R(1004, A, u8(t))` using L. Probe in order to the first missing key. Keep the highest verified root encountered. Invalid occupied slots can be skipped. An inconclusive read or no usable root permits fallback to V3.
+2. For each one-byte slot t from 0 through 31, the key is `i` followed by the lowercase hex of keyed BLAKE2b-256 over `R(1004, A, u8(t))` using L. Probe in order to the first missing key. Keep the highest verified root encountered. Invalid occupied slots can be skipped. An inconclusive read or no usable root permits fallback to V4.
 3. At this key check the repository signature in `R(2, body, signature)`. Require `body = R(1005, ASCII(storage_key), u8(t), ciphertext)`. Decrypt the ciphertext with E and A to get `R(1006, u8(level), link)`. The level is at most 23. An empty tree has count zero, level zero and a zero-length link. Every other root references a page.
-4. Sign only after complete membership, ordinal, descriptor, parent and uniqueness checks. Ingest can use the rows the publisher itself just committed. A rebuild resolves V3 catalog ordinals 1 through count and authenticates each manifest. Read back newly created objects, then publish the root last. A replacement takes the next free slot. If none remains, signal failure and retain V3 access. A lost create response is accepted only after exact readback and durability confirmation.
+4. Sign only after complete membership, ordinal, descriptor, parent and uniqueness checks. Ingest can use the rows the publisher itself just committed. A rebuild resolves V4 catalog ordinals 1 through count and authenticates each manifest. Read back newly created objects, then publish the root last. A replacement takes the next free slot. If none remains, signal failure and retain V4 access. A lost create response is accepted only after exact readback and durability confirmation.
 
 ### Navigation pages
 
@@ -122,11 +122,11 @@ A link is `R(1002, object_id, u32(offset), u32(length), digest)`. The object nam
 
 A page is `R(1007, u8(level), records)` of at most 65,536 plaintext bytes. Concatenate a two-byte big-endian length and that many bytes for each record. Require at least one record and no trailing data. The level must decrease by one on every edge.
 
-- Level zero holds `R(1001, u64(ordinal), version_id, u64(size), descriptor)`. Use the exact `R(41, kind, name, timestamp)` descriptor and all validation rules from the V3 manifest. Ordinals must be positive and within count. Derive the path key from the entry.
+- Level zero holds `R(1001, u64(ordinal), version_id, u64(size), descriptor)`. Use the exact `R(41, kind, name, timestamp)` descriptor and all validation rules from the V4 manifest. Ordinals must be positive and within count. Derive the path key from the entry.
 - An internal record is `R(1008, inclusive_upper_key, link)`. The last key of each child must match its upper key. Its lower boundary is exclusive and comes from the previous child or inherited lower boundary. A reader may skip subtrees whose certified intervals cannot intersect the query.
 - A tree key consists of parent path bytes, one zero byte and basename bytes. The implicit root has an empty parent path. A stream key consists of one zero byte and the complete stream name. Require strictly increasing unsigned byte order. No normalization or case folding occurs. For a directory seek its parent-prefix bytes including the separator, stopping before the prefix followed by `ff`. Validate the final count on a full walk.
 
-The signed projection proves names at publication time. For a restore, independently compare the V3 catalog row and version handle, open the authorized manifest, compare the snapshot, name, type, timestamp and size, then verify every content block, total length and final digest. An inaccessible neighboring manifest cannot change the signed path proof. Without a usable proof, authenticate the catalog or return uncertainty.
+The signed projection proves names at publication time. For a restore, independently compare the V4 catalog row and version handle, open the authorized manifest, compare the snapshot, name, type, timestamp and size, then verify every content block, total length and final digest. An inaccessible neighboring manifest cannot change the signed path proof. Without a usable proof, authenticate the catalog or return uncertainty.
 
 ### Resume tokens
 

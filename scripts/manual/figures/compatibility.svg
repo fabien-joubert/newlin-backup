@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 277"
      role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
      font-size="18" fill="#183c3a" stroke-linecap="round" stroke-linejoin="round">
-  <title id="title">Six alternating opens on the same V3 store</title>
+  <title id="title">Six alternating opens on the same V4 store</title>
   <desc id="description">A writes at five percent. B continues at twenty percent. A disables parity. B resumes at ten percent. A raises it to fifteen percent. B verifies recovery after a simulated pack loss. Repeat with the versions reversed.</desc>
   <rect width="520" height="277" fill="#f3f6f1"/>
   <text x="20" y="34" font-weight="bold">One repository</text>

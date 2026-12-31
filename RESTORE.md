@@ -16,7 +16,7 @@ Use a [dry run](PREVIEW.md) to review the paths, available space and possible co
 | A reader secret and authenticated repository identity | [Open a restricted grant](READER.md#read-a-restricted-grant) |
 | The objects and credentials, but no original program | [Implement a reader](READER.md) and check it against the [reference vectors](VECTORS.md) |
 
-Use a compatible V3 reader. The examples use the Rust library. Keep the source unchanged and choose a new private destination outside the repository. For remote storage you also need permission to fetch and list the objects.
+Use a compatible V4 reader. The examples use the Rust library. Keep the source unchanged and choose a new private destination outside the repository. For remote storage you also need permission to fetch and list the objects.
 
 ## Open read-only
 
@@ -65,7 +65,7 @@ fn resume<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result
 }
 ```
 
-The reader validates the complete tree catalog and the selected V3 manifests. It carries each authenticated 32-byte digest through the local sort. The repository needs no new object or checkpoint. You can resume an ordinary restore that began before this API existed.
+The reader validates the complete tree catalog and the selected V4 manifests. It carries each authenticated 32-byte digest through the local sort. The repository needs no new object or checkpoint. You can resume an ordinary restore that began before this API existed.
 
 | Destination state | Action |
 | --- | --- |

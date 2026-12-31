@@ -2,7 +2,7 @@
 
 Use `repo.browse(id, options)` to find a path, list one folder or walk a snapshot. The full snapshot ID selects one immutable backup. The same calls work on disk and S3. Opening the view is read-only.
 
-![The signed index points to the photos page. The reader checks rank 42, its version, the manifest and all file bytes. Other pages can be skipped.](scripts/manual/figures/navigation.svg "A folder listing ends at the green page. Restoring a file continues through V3.")
+![The signed index points to the photos page. The reader checks rank 42, its version, the manifest and all file bytes. Other pages can be skipped.](scripts/manual/figures/navigation.svg "A folder listing ends at the green page. Restoring a file continues through V4.")
 
 ## Restore one file
 
@@ -84,25 +84,25 @@ Tokens are encrypted and authenticated. A different repository, snapshot, reader
 | Request | Evidence on a healthy indexed owner view |
 | --- | --- |
 | `lookup` or a listing | A signed snapshot binding and authenticated pages establish names and declared metadata. Payload availability is unknown. |
-| `BrowseOptions { verify_manifests: true, ..Default::default() }` | Additionally check the selected V3 catalog rows, versions and manifests. The contents can still be damaged. |
+| `BrowseOptions { verify_manifests: true, ..Default::default() }` | Additionally check the selected V4 catalog rows, versions and manifests. The contents can still be damaged. |
 | `restore_path` or `restore_file` | Check the rank, version capability, snapshot, exact descriptor, length and final content digest. Use available owner parity. Only success certifies the complete bytes. |
 
-`indexed()` tells whether the signed root was available when the view opened. Individual pages are checked on use. A traversal report identifies the actual read path, manifest checks, sort work, index errors and V3 incidents. To inspect physical protection separately, use [the integrity checks](PARITY.md).
+`indexed()` tells whether the signed root was available when the view opened. Individual pages are checked on use. A traversal report identifies the actual read path, manifest checks, sort work, index errors and V4 incidents. To inspect physical protection separately, use [the integrity checks](PARITY.md).
 
 Use `reader.browse(id, &[1, 3], options)` for signed deliveries 1 and 3. This view never reads the owner index or the owner's recovery keys. It authenticates the selected grants and their manifests, filters by full snapshot ID and merges duplicate versions. A granted file can reveal its parent names. A listing shows only explicit grants, so an ungranted directory can be absent even when a descendant is readable. Use `stream` to discover all visible paths. An empty projection says nothing about hidden siblings.
 
 ## Missing or damaged evidence
 
-- If the required index proof is unavailable before the first result, reopen the relevant V3 manifests under the sort budget. A failure after emission stops traversal. Reopen or resume with a saved position. Do not treat partial output as complete.
+- If the required index proof is unavailable before the first result, reopen the relevant V4 manifests under the sort budget. A failure after emission stops traversal. Reopen or resume with a saved position. Do not treat partial output as complete.
 - `PathLookup::Absent` requires evidence for the selected scope. `Ambiguous` means more than one candidate. If gaps preclude uniqueness, `Indeterminate` can carry a manifest-authenticated entry, a delivery ordinal for restricted access and the error kind. The entry gives the original snapshot ID and version.
 - Never install a file by name on an uncertain match. To select a candidate explicitly use `repo.restore(entry.version, writer)` or `reader.restore(ordinal, entry.version, writer)`. Only a complete decode authenticates the bytes. For wider damage use [salvage](SALVAGE.md).
 
 ## Build or repair the index
 
-New backups collect rows during ingest. After publication and requested protection, the owner writes and reads back the new pages, then publishes a signed root. Call `writer.last_index_attempt()` immediately after backup. An index failure leaves the successful V3 receipt and parity outcome intact. An interrupted attempt can leave unreachable objects.
+New backups collect rows during ingest. After publication and requested protection, the owner writes and reads back the new pages, then publishes a signed root. Call `writer.last_index_attempt()` immediately after backup. An index failure leaves the successful V4 receipt and parity outcome intact. An interrupted attempt can leave unreachable objects.
 
-For a snapshot written by an older release, or after a failure, call `writer.build_path_index(id, options)?`. This checks an existing index or constructs a replacement without another journal commit. Reopen the view afterwards. Original V3 records stay unchanged. A repository copied without the optional objects remains usable. Each snapshot pays for its own metadata pages, including 32 bytes per version handle.
+For a snapshot written by an older release, or after a failure, call `writer.build_path_index(id, options)?`. This checks an existing index or constructs a replacement without another journal commit. Reopen the view afterwards. Original V4 records stay unchanged. A repository copied without the optional objects remains usable. Each snapshot pays for its own metadata pages, including 32 bytes per version handle.
 
-`sort_bytes` defaults to 16 MiB and accepts at least 16 KiB. It bounds accounted sort batches. The V3 page and payload caches, merge heads, I/O buffers, decrypted navigation pages, diagnostics and caller-owned results are separate. Temporary runs outside the repository contain only encrypted, authenticated metadata. An ephemeral key and position bind each record. Normal completion, cancellation and errors release these files. Abrupt termination can leave encrypted scratch data. Disable scratch with `temporary: false` to use repeated scans. This can be expensive on S3.
+`sort_bytes` defaults to 16 MiB and accepts at least 16 KiB. It bounds accounted sort batches. The V4 page and payload caches, merge heads, I/O buffers, decrypted navigation pages, diagnostics and caller-owned results are separate. Temporary runs outside the repository contain only encrypted, authenticated metadata. An ephemeral key and position bind each record. Normal completion, cancellation and errors release these files. Abrupt termination can leave encrypted scratch data. Disable scratch with `temporary: false` to use repeated scans. This can be expensive on S3.
 
 See [the wire layout](FORMAT.md#optional-navigation-index) and [the cost model and tests](ALGORITHMS.md#snapshot-navigation).

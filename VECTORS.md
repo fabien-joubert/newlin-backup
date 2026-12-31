@@ -4,13 +4,13 @@ These examples use **public, disposable credentials**. Never reuse them with rea
 
 ## Load the example
 
-Skip lines starting with `#`. Split each other line once at the space. The left side is an ASCII storage key and the right side is the complete value as hex, two digits per byte. Reject duplicate keys. The text container and its credentials are test conventions. Only the decoded objects belong to V3.
+Skip lines starting with `#`. Split each other line once at the space. The left side is an ASCII storage key and the right side is the complete value as hex, two digits per byte. Reject duplicate keys. The text container and its credentials are test conventions. Only the decoded objects belong to V4.
 
 The four publications are genesis, explicit parity policy, one streams backup and one grant. Protection was finalized at positions 3 and 4. A reader must report **one** user backup. No external state is required.
 
 1. Read `c0000000000000001`. Its size is 335 bytes. Check the signature. The repository identity and salt must match below.
 2. Use the exact ASCII password `v3-example-only` without a newline. Follow [unlock and key derivation](FORMAT.md#unlock-record-and-discovery). Compare the unwrapped owner seed and derived view seed.
-3. Decrypt the private root. `84 03 0e 40 40` is a four-item array with format 3, kind 14 and two empty byte strings.
+3. Decrypt the private root. `84 03 0e 40 40` is a four-item array with tag 3, kind 14 and two empty byte strings.
 4. Authenticate all four publications. The final [position](FORMAT.md#publication-and-replay) is 80 bytes. Its last 32 bytes are the digest of the complete fourth signed root.
 
 ```text
@@ -111,7 +111,7 @@ Fetch `g` followed by `mailbox`. [Check the signed decision](READER.md#read-a-re
 
 ## Reject malformed positions
 
-Each line changes the valid journal position above. Reject an unknown format, an indefinite array, a trailing byte and a kind encoded with an unnecessary extra byte, respectively. Also reject every truncated prefix of the 80-byte position. Parsing a position alone cannot establish trust.
+Each line changes the valid journal position above. Reject a protocol number used as the record tag (`04` instead of `03`), an indefinite array, a trailing byte and a kind encoded with an unnecessary extra byte, respectively. Also reject every truncated prefix of the 80-byte position. Parsing a position alone cannot establish trust.
 
 ```text
 wrong_format = 8504015820628f2e1517028047ecbfafc4eb0494e7116193d964ee5d5e10c9deeebeb4f6b84800000000000000045820255377f046a32e35c2d3cc34b8a3e54b672d0ac10ffbde08e21e4e599b38227f

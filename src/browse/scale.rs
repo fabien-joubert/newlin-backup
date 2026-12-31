@@ -1,4 +1,4 @@
-//! Generate real V3 tree manifests without two million host directory entries.
+//! Generate real V4 tree manifests without two million host directory entries.
 //! Keep writer buffers, reader allocations and the streaming oracle independent.
 use super::*;
 use std::{env, fs, path::PathBuf, process::Command, time::Instant};

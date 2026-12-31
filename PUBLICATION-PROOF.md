@@ -6,7 +6,7 @@
 
 ## Where the backup becomes visible
 
-A V3 writer prepares the data, manifests and index pages first. It signs a root containing the next sequence number, the previous root digest and the new index roots. For an identified backup, those indexes include the operation result. **Exclusive creation of that signed root publishes the decision.** The writer reads the root back before reporting success.
+A V4 writer prepares the data, manifests and index pages first. It signs a root containing the next sequence number, the previous root digest and the new index roots. For an identified backup, those indexes include the operation result. **Exclusive creation of that signed root publishes the decision.** The writer reads the root back before reporting success.
 
 A reader following the journal sees the old prefix or that prefix extended by one whole decision at this step. Several writers can prepare objects at once. Only one byte string can occupy a given journal key in one retained namespace. A losing writer can leave unused encrypted objects.
 
@@ -46,12 +46,12 @@ These are two connected arguments with an explicit boundary. Verus checks the ex
 
 - The disk or S3-compatible store must create atomically and exclusively, retain existing objects and return faithful reads. A reader must have access to the relevant history. A provider can hide a valid suffix. Two independent writable copies can diverge.
 - This result covers journal visibility. It does not freeze a changing input directory, ensure continued readability of old blocks, guarantee delivery of a reply or guarantee that any particular writer eventually wins.
-- The autonomous V3 path requires no external coordinator. The optional anchor has a separate pending-record protocol outside this proof. Parity, path indexes and mailbox delivery have their own completion conditions.
+- The autonomous V4 path requires no external coordinator. The optional anchor has a separate pending-record protocol outside this proof. Parity, path indexes and mailbox delivery have their own completion conditions.
 - An ID protects only the intent it identifies. Losing it, retrying with a fresh ID or repeating external side effects falls outside the at-most-once result.
 
 ## Cost and reproduction
 
-For a signed root of R bytes, the decision uses O(R) comparison time, one bounded O(R) readback buffer and O(1) control state. The journal layer requests one exclusive create and, on success, one readback. The S3 adapter can perform its own confirmation read. Opening, preparing data, checking the tip, indexing and replaying input add separate costs. No extra storage operations or V3 fields are introduced by the proofs. The history sequences exist only in Verus.
+For a signed root of R bytes, the decision uses O(R) comparison time, one bounded O(R) readback buffer and O(1) control state. The journal layer requests one exclusive create and, on success, one readback. The S3 adapter can perform its own confirmation read. Opening, preparing data, checking the tip, indexing and replaying input add separate costs. No extra storage operations or V4 fields are introduced by the proofs. The history sequences exist only in Verus.
 
 The [unit tests](src/publication_tests.rs) cover sequence exhaustion, divergent parents, replay identity and failed confirmation. The [two-writer tests](src/publication_races.rs) stop both clients just before creating the same root. They exercise an open race, a cut before creation, a lost reply, a denied read and a changed last byte on disk and through a local S3 HTTP server. The fault injection wraps the backend. The existing crash suite also terminates a real child process around writes. Neither test simulates a physical power failure.
 

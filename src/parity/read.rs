@@ -273,7 +273,7 @@ impl ReadStore for Healing<'_, '_> {
     }
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
         // Navigation probes optional slots. Their absence carries no claim
-        // about V3 data, and no V3 directory protects these projections.
+        // about V4 data, and no V4 directory protects these projections.
         if name.starts_with(['i', 'j']) {
             return self.store.get(name);
         }

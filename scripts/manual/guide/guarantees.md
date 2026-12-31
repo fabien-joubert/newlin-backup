@@ -1,6 +1,6 @@
 # Guarantees
 
-These guarantees assume a trusted computer, a protected secret and a storage service that honors its write contract. They apply to the data the library actually reads and checks. V3 is experimental. The [guarantee matrix](../../../GUARANTEES.md#guarantee-matrix) shows which claims are proved, tested or outside the proof model.
+These guarantees assume a trusted computer, a protected secret and a storage service that honors its write contract. They apply to the data the library actually reads and checks. V4 awaits human review before stabilization. The [guarantee matrix](../../../GUARANTEES.md#guarantee-matrix) shows which claims are proved, tested or outside the proof model.
 
 | No. | Guarantee | What it means |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | 07 | [Optional parity](../../../PARITY-PROOF.md) | A protected group with two check units can lose up to two units in total, including checks, if the necessary metadata survives. Parity is off by default. |
 | 08 | Limited access | A restricted reader can restore versions granted to it. Revocation stops future grants and cannot erase past access. |
 | 09 | File recovery | Salvage can recover complete, verifiable files across gaps. A recovered file proves neither the completeness nor the date of the backup. |
-| 10 | V3 compatibility | Starting at 0.6.0, V3 releases must read and append to each other’s repositories. This commitment covers stored data. |
+| 10 | V4 compatibility | V4 and library 0.6.0 must read and append to each other’s repositories. This commitment covers stored data. |
 | 11 | [Streaming backup and restore](../../../ARCHITECTURE.md#streaming-backup-and-restore) | Back up a stream directly to S3 and restore a file to a stream without downloading the whole repository or staging the entire file locally. |
 | 12 | [Read-only comparison](../../../DIFF.md) | Compare files in one logical pass. A fast inventory compares recorded content. Full verification checks whether the selected bytes can still be read. |
 | 13 | [Path lookup](../../../NAVIGATION.md) | A signed index can locate a file without opening its neighbors. Restore verifies the selected version and all its bytes. A gap cannot prove that a path is absent. |

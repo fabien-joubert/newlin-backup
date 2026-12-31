@@ -1,6 +1,6 @@
 # Restoring names across filesystems
 
-A V3 snapshot can contain both `Photo.jpg` and `photo.jpg`. On a volume that treats these as one name, Steady Backup gives each file a separate destination. The snapshot keeps the exact UTF-8 bytes accepted at backup. This also applies when two different sequences of Unicode characters identify the same local name.
+A V4 snapshot can contain both `Photo.jpg` and `photo.jpg`. On a volume that treats these as one name, Steady Backup gives each file a separate destination. The snapshot keeps the exact UTF-8 bytes accepted at backup. This also applies when two different sequences of Unicode characters identify the same local name.
 
 ![The volume accepts Photo.jpg and photo (2).jpg. It defers photo.jpg, which gets photo (3).jpg.](scripts/manual/figures/naming.svg "Original names get first choice. A suffix cannot take a name that another entry kept.")
 
@@ -94,6 +94,6 @@ cargo test --locked --release --features s3 --lib tree_restore_name_retry -- --n
 sh scripts/check-navigation-scale.sh
 ```
 
-On the macOS test volume, both case and Unicode aliases occurred. Tests built the V3 names directly so the host could not collapse them before backup. The same test measures both behaviors independently on each CI volume. A separate path over 1,300 bytes exercised the local length rules.
+On the macOS test volume, both case and Unicode aliases occurred. Tests built the V4 names directly so the host could not collapse them before backup. The same test measures both behaviors independently on each CI volume. A separate path over 1,300 bytes exercised the local length rules.
 
 The [cost model](ALGORITHMS.md#tree-restore-and-name-resolution) distinguishes the catalog from file contents, and memory from cumulative temporary writes.

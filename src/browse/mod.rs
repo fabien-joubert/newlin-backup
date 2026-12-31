@@ -1,5 +1,5 @@
-//! Optional navigation over immutable V3 snapshots. Only the publisher can
-//! certify a complete ordered projection. Restore still uses the V3 authorities.
+//! Optional navigation over immutable V4 snapshots. Only the publisher can
+//! certify a complete ordered projection. Restore still uses the V4 authorities.
 //!
 //! `ReadSession` pins one owner snapshot or one reader grant. Its default 64 MiB cache budget covers reusable page and content payloads. Allocator overhead, pinned capabilities, open handles, codec state and in-flight work are additional. Set `cache_bytes` to zero to disable optional caching. Concurrent requests for the same segment in a caching session can share the load. Errors are retried on the next independent request. Sessions are independent and do not write plaintext to disk.
 //!
@@ -26,13 +26,13 @@ pub use view::{BrowsePage, BrowsePosition, BrowseReport, PathLookup, SnapshotVie
 #[derive(Clone, Copy, Debug)]
 pub struct BrowseOptions {
     /// Budget for buffered sort records. At least 16 KiB. I/O buffers, pages
-    /// and the independent V3 session cache have separate fixed limits.
+    /// and the independent V4 session cache have separate fixed limits.
     pub sort_bytes: usize,
     /// Allow encrypted temporary runs outside the repository. Disable to rescan.
     pub temporary: bool,
-    /// Check V3 membership and the manifest of every listed entry.
+    /// Check V4 membership and the manifest of every listed entry.
     pub verify_manifests: bool,
-    /// V3 lookup and payload cache used during a scan.
+    /// V4 lookup and payload cache used during a scan.
     pub read: ReadOptions,
 }
 impl Default for BrowseOptions {
@@ -265,7 +265,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                 Ok(sorter) => sorter,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(e),
                 Err(_) => {
-                    // Reread only committed V3 data if scratch space ran out.
+                    // Reread only committed V4 data if scratch space ran out.
                     options.temporary = false;
                     None
                 }
@@ -277,7 +277,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
             result: result.map_err(|e: io::Error| e.kind()),
         });
     }
-    /// Build or repair an optional signed index without a new V3 publication.
+    /// Build or repair an optional signed index without a new V4 publication.
     /// Validate existing pages first. A rebuild sorts n manifests in O(n log(n+1))
     /// comparisons with bounded batches. Without scratch, expect repeated scans.
     pub fn build_path_index(

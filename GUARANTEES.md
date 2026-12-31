@@ -1,6 +1,6 @@
-# Steady Backup V3 guarantees and limits
+# Steady Backup V4 guarantees and limits
 
-The [V3 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
+The [V4 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
 
 [Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. The [audit proofs](AUDIT-PROOF.md) cover the rules for verdicts, resumption and sampling. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
 
@@ -22,7 +22,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 07 · [Parity](PARITY-PROOF.md) | Conditional | The reconstruction theorem requires enough distinct surviving positions, authentic inputs and the specified layout. |
 | 08 · [Limited access](READER.md) | Tested | Grant and denial cases exercise reader restrictions. Revocation cannot recall copies already obtained. |
 | 09 · [File recovery](SALVAGE.md) | Tested | Recovery across gaps is exercised. There is no proof that every possible recovery route is found. |
-| 10 · [V3 compatibility](COMPATIBILITY.md) | Tested | Cross-version reads and alternating writes start at 0.6.0. Future releases must repeat the checks. |
+| 10 · [V4 compatibility](COMPATIBILITY.md) | Tested | Cross-version reads and alternating writes start at 0.6.0. Future releases must repeat the checks. |
 | 11 · [Streaming](ARCHITECTURE.md#streaming-backup-and-restore) | Tested | Stream tests cover bounded block processing. The complete process memory bound remains unproved. |
 | 12 · [Read-only comparison](DIFF.md) | Tested | Tests cover byte edits, interruptions and restricted comparisons. Fast inventory can miss damage to stored payloads. |
 | 13 · [Path lookup](NAVIGATION.md) | Tested | Indexed lookup and fallback are exercised. Completeness across missing pages cannot be assumed. |
@@ -48,7 +48,7 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | Scenario | What the reader can establish | What can still go wrong |
 | --- | --- | --- |
 | Storage operator reads the objects | File data, paths and private index values require the appropriate keys | Sizes, names of storage objects, history length, reuse, timing and access patterns can leak information |
-| A navigation page is missing, altered or swapped | A signed root binds its encrypted ranges to one repository, publication and full snapshot ID. A separate branch can still be searched. | Gaps can force a V3 scan or an uncertain result. Index pages have no separate parity. |
+| A navigation page is missing, altered or swapped | A signed root binds its encrypted ranges to one repository, publication and full snapshot ID. A separate branch can still be searched. | Gaps can force a V4 scan or an uncertain result. Index pages have no separate parity. |
 | A navigation cursor is stolen or edited | The encrypted position is verified against the selected rights and scan parameters. The reader must still authenticate. | A valid older cursor can repeat work. A token cannot commit application side effects. |
 | A range is altered or truncated | The expected extent, digest and authenticated decryption must all pass | Recovery requires enough surviving authenticated information |
 | One shared block is lost | Every referencing version checks it when read | Deduplication can concentrate loss across many logical files |
@@ -123,7 +123,7 @@ Full inspection retains catalog descriptions and a map of covered objects. A tar
 
 ## Reading and acceptance
 
-[Snapshot navigation](NAVIGATION.md) separates authenticated metadata from current data availability. A signed index is a publisher assertion covering every entry. A global reader holding the view key can decrypt the index but cannot sign a replacement. Restore checks membership and the complete V3 file independently. If a surviving manifest alone proves a name, the reader may offer its version for explicit recovery without claiming the name is unique. Neither a read-only traversal nor an index rebuild changes the signed history.
+[Snapshot navigation](NAVIGATION.md) separates authenticated metadata from current data availability. A signed index is a publisher assertion covering every entry. A global reader holding the view key can decrypt the index but cannot sign a replacement. Restore checks membership and the complete V4 file independently. If a surviving manifest alone proves a name, the reader may offer its version for explicit recovery without claiming the name is unique. Neither a read-only traversal nor an index rebuild changes the signed history.
 
 A virtual read authenticates the manifest, traversed reference pages and each intersecting full block. Direct reads retain no block cache. An explicit session can reuse previously authenticated data even if storage later fails. Set the session budget to zero to disable caching. In-flight data, open handles and codec workspaces are outside the budget. A partial read says nothing about unread blocks. Only full-file verification or a successful full restore checks the final ordered digest and length. Discard streamed output on any error. The optional explicit disk export may leave a temporary plaintext file after interruption. Native snapshot entries carry their own names. Applications implementing the optional virtual name adapter must scope directory names themselves.
 
@@ -153,6 +153,6 @@ The optional low-level anchored workflow also reserves the signed successor exte
 
 <!-- end of offline chapter -->
 
-For current measurements see the [0.6 qualification record](QUALIFICATION-0.6.md). The [offline manual](README.md#offline-v3-manual) lists the locked dependencies and their purposes.
+For historical measurements see the [0.6 qualification record](QUALIFICATION-0.6.md). The [offline manual](README.md#offline-v4-manual) lists the locked dependencies and their purposes.
 
 Historical records for unsupported formats remain in Git. See [V1 guarantees](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/GUARANTEES-v1.md), [V2 qualification](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/QUALIFICATION-v2.md) and [earlier measurements](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/GUARANTEES.md#qualification-record).

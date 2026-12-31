@@ -21,7 +21,7 @@ pub use diagnostic::{
 pub(crate) use diagnostic::{IssueCallback, walk};
 
 // The descriptor encoder, decoder and source diagnostics share the same
-// component rules. Directory separators always count as one V3 byte.
+// component rules. Directory separators always count as one V4 byte.
 fn component_problem(part: &str) -> Option<NameProblem> {
     if part.is_empty()
         || part.ends_with(['.', ' '])
@@ -216,7 +216,7 @@ impl<S: ReadStore> Repository<S> {
                 Ok(())
             })?;
             if digest != names.digest {
-                return Err(invalid("plan and V3 catalog differ"));
+                return Err(invalid("plan and V4 catalog differ"));
             }
         }
         let dest = std::path::absolute(destination)?;
