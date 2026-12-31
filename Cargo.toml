@@ -1,4 +1,6 @@
 [package]
+autobins = false
+autoexamples = false
 name = "steady-backup"
 version = "0.6.0"
 edition = "2024"
@@ -8,7 +10,7 @@ repository = "https://github.com/fabien-joubert/steady-backup"
 readme = "README.md"
 keywords = ["backup", "deduplication", "encryption", "storage", "snapshots"]
 categories = ["filesystem", "compression", "cryptography"]
-include = ["/src/**", "/examples/**", "/tests/**", "/scripts/**", "!/scripts/**/__pycache__/**", "/*.md", "/LICENSE", "/Cargo.lock"]
+include = ["/src/**", "/tests/**", "/scripts/**", "!/scripts/**/__pycache__/**", "/*.md", "/LICENSE", "/Cargo.lock"]
 # Releases use GitHub Packages and Git tags. Prevent an accidental crates.io upload.
 publish = false
 description = "Append-only encrypted snapshots with scoped reader keys"

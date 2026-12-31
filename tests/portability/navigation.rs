@@ -1,17 +1,14 @@
 //! Companion to alternate.rs. Only the current build needs the navigation API.
-//! The caller supplies a disposable mixed-version fixture and a new copy path.
-use std::{env, fs, io::Result, path::PathBuf};
+//! The index-free copy lives inside the disposable mixed-version fixture.
+use std::{fs, io::Result};
 use steady_backup::*;
 
-fn main() -> Result<()> {
-    let mut args = env::args().skip(1);
-    let path = PathBuf::from(args.next().unwrap());
-    let creds = if args.next().unwrap() == "password" {
-        Credentials::Password(b"synthetic-only")
-    } else {
-        Credentials::Key(&[47; 32])
-    };
-    let copy = PathBuf::from(args.next().unwrap());
+#[test]
+#[ignore = "requires a completed alternating release fixture"]
+fn check_indexes() -> Result<()> {
+    let path = super::exchange::fixture();
+    let creds = super::alternate::credentials();
+    let copy = path.join("without-index");
     let objects = path.join("objects");
     let mut repo = Repository::open(Disk::new(&objects)?, creds)?;
     let position = repo.snapshot();

@@ -18,17 +18,17 @@ for base in $releases; do
     mkdir -p "$root/base"
     git archive --output="$root/base.tar" "$base"
     tar -xf "$root/base.tar" -C "$root/base"
-    cp examples/alternate.rs "$root/base/examples/"
+    # Compile only the shared test cases against the frozen public API.
+    mkdir -p "$root/base/tests/portability"
+    cp tests/portability/exchange.rs tests/portability/alternate.rs "$root/base/tests/portability/"
+    printf '%s\n' 'mod alternate;' 'mod exchange;' > "$root/base/tests/portability/main.rs"
     run() (
         # Keep the reference binary isolated even with a shared Cargo target.
         if [ "$1" = "$root/base" ]; then
             export CARGO_TARGET_DIR="$root/base/target"
         fi
         cd "$1"
-        shift
-        example=$1
-        shift
-        cargo run --locked --quiet --release --example "$example" -- "$@"
+        STEADY_FIXTURE_V3="$3" cargo test --locked --quiet --release --test portability -- --ignored --exact "$2"
     )
     # Add a test driver only. The frozen production code stays byte-identical.
     cat scripts/navigation_s3.rs >> "$root/base/src/s3_tests.rs"
@@ -47,11 +47,10 @@ print(binary)' < "$root/build.json")
             from=.
             to="$root/base"
         fi
-        run "$from" roundtrip write "$root/$direction"
-        run "$to" roundtrip read "$root/$direction"
-        run "$to" roundtrip reader "$root/$direction"
+        run "$from" exchange::write "$root/$direction"
+        run "$to" exchange::read "$root/$direction"
         echo "V3: compare $direction"
-        run . roundtrip compare "$root/$direction"
+        run . compare "$root/$direction"
         for secret in key password; do
             for step in 0 1 2 3 4 5; do
                 case "$step" in
@@ -59,9 +58,10 @@ print(binary)' < "$root/build.json")
                     *) side=$to ;;
                 esac
                 echo "$base $direction $secret step=$step writer/reader=$side"
-                run "$side" alternate "$root/$direction-$secret" "$step" "$secret"
+                STEADY_FIXTURE_STEP="$step" STEADY_FIXTURE_SECRET="$secret" \
+                    run "$side" alternate::append_and_check "$root/$direction-$secret"
             done
-            run . navigation_check "$root/$direction-$secret" "$secret" "$root/without-index-$direction-$secret"
+            STEADY_FIXTURE_SECRET="$secret" run . navigation::check_indexes "$root/$direction-$secret"
         done
     done
 done
@@ -86,17 +86,20 @@ for action in backup restore; do
         "scripts/manual/guide/$action.md" > "$guide/$action.rs"
 done
 sed 's/Repository::init(/Repository::open(/' "$guide/backup.rs" > "$guide/again.rs"
-cat > "$guide/main.rs" <<'RS'
+cat > "$guide/guide.rs" <<'RS'
 mod backup;
 mod again;
 mod restore;
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[test]
+fn documented_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let password = b"disposable test password";
     let path = "documents/example";
     let bytes = [0, 255, 13, 10, 128];
     std::fs::write(path, bytes)?;
+    backup::check_folder()?;
     let first = backup::backup(password)?;
     std::fs::write(path, b"changed")?;
+    again::check_folder()?;
     let second = again::backup(password)?;
     assert_ne!(first, second);
     restore::restore(password, first)?;
@@ -105,7 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 RS
-rustc --edition 2024 "$guide/main.rs" -L "dependency=$release_dir/deps" \
+rustc --edition 2024 --test "$guide/guide.rs" -L "dependency=$release_dir/deps" \
     --extern "steady_backup=$release_dir/libsteady_backup.rlib" -o "$guide/roundtrip"
 (cd "$guide" && ./roundtrip)
 echo "Offline guide round trip passed"
@@ -115,8 +118,8 @@ if grep -F '/__pycache__/' "$work/package-files"; then
     echo "Generated Python bytecode in package" >&2
     exit 1
 fi
-for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
-    NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
+for source in SALVAGE.md tests/portability/*.rs src/salvage.rs tests/salvage.rs \
+    NAVIGATION.md scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
     PUBLICATION-PROOF.md scripts/manual/publication-run.txt src/publication*.rs \
     AUDIT-PROOF.md scripts/manual/audit-run.txt INTEGRITY.md src/audit/*.rs src/parity/scrub.rs tests/integrity.rs \
     PROOFS.md scripts/check-entries.py scripts/manual/proof-run.txt src/assembly.rs src/assembly_tests.rs src/pack/*.rs \

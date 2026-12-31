@@ -132,7 +132,9 @@ jobs:
       - name: Build a separate consumer
         run: sh scripts/consumer.sh
       - name: Write a synthetic repository
-        run: cargo run --release --locked --example roundtrip -- write fixture
+        env:
+          STEADY_FIXTURE_V3: fixture
+        run: cargo test --release --locked --test portability -- --ignored --exact exchange::write
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: synthetic-${{ runner.os }}
@@ -191,7 +193,7 @@ jobs:
           fi
           for origin in Linux macOS Windows; do
             if [[ "$origin" == "$RUNNER_OS" ]]; then continue; fi
-            cargo run --release --locked --example roundtrip -- read "foreign/synthetic-$origin"
-            cargo run --release --locked --example roundtrip -- reader "foreign/synthetic-$origin"
-            cargo run --release --locked --example roundtrip -- compare "foreign/synthetic-$origin"
+            export STEADY_FIXTURE_V3="foreign/synthetic-$origin"
+            cargo test --release --locked --test portability -- --ignored --exact exchange::read
+            cargo test --release --locked --test portability -- --ignored --exact compare
           done

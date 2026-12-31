@@ -61,7 +61,7 @@ The [process test](src/qualification.rs) runs five child processes for each comb
 | S3 HTTP simulator with pagination | Pass | Pass | macOS ARM64 and emulated Linux x86-64 |
 | MinIO S3 service | Pass | Pass | Independent local server on macOS ARM64 |
 
-The [portability example](examples/roundtrip.rs) also passed in both directions between macOS and Linux. It exchanged only the object directory and disposable owner and reader credentials. The receiving system restored both snapshot types, added a third, reopened the repository and checked the restricted reader's view. The example uses a generated key and a 5,000,123-byte payload.
+The [portability test](tests/portability/exchange.rs) also passed in both directions between macOS and Linux. It exchanged only the object directory and disposable owner and reader credentials. The receiving system restored both snapshot types, added a third, reopened the repository and checked the restricted reader's view. The test uses a generated key and a 5,000,123-byte payload.
 
 ## Faults and integrity
 

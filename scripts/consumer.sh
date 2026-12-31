@@ -4,9 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'cd / && rm -rf -- "$work"' EXIT
-mkdir -p "$work/lib" "$work/src"
-cp -R Cargo.toml Cargo.lock README.md PARITY.md GUARANTEES.md src "$work/lib"
-cp examples/roundtrip.rs "$work/src/main.rs"
+mkdir -p "$work/lib" "$work/tests"
+cp -R Cargo.toml Cargo.lock README.md PREVIEW.md PARITY.md GUARANTEES.md src "$work/lib"
+cp -R tests/portability "$work/tests/"
 cd "$work"
 cat > Cargo.toml <<'TOML'
 [package]
@@ -18,7 +18,7 @@ steady-backup = { path = "lib" }
 [workspace]
 exclude = ["lib"]
 TOML
-cargo run --quiet --release -- write fixture
-cargo run --quiet --release -- read fixture
-cargo run --quiet --release -- reader fixture
-cargo run --quiet --release -- compare fixture
+export STEADY_FIXTURE_V3=fixture
+for test in exchange::write exchange::read compare; do
+    cargo test --quiet --release --test portability -- --ignored --exact "$test"
+done

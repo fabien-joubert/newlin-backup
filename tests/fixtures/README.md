@@ -18,7 +18,7 @@ For each group size n from 1 through 20, use data rows i from 0 through n−1. S
 
 ## Windows, steady-backup 0.2.0
 
-The [Windows build](https://github.com/fabien-joubert/steady-backup/actions/runs/52749617300) ran `examples/roundtrip.rs write` at revision `6cb5e9e2cb1a60be5dd8aab1b101c812600b733f`. It generated the synthetic artifact `synthetic-Windows` (18241317436). Its ZIP SHA-256 was `081575d051f65d0209eef1082621f8dfa8396433ac48e896f69ef550f2b33b99`.
+The [Windows build](https://github.com/fabien-joubert/steady-backup/actions/runs/52749617300) wrote the portability fixture at revision `6cb5e9e2cb1a60be5dd8aab1b101c812600b733f`. It generated the synthetic artifact `synthetic-Windows` (18241317436). Its ZIP SHA-256 was `081575d051f65d0209eef1082621f8dfa8396433ac48e896f69ef550f2b33b99`.
 
 The SHA-256 of `v3-windows-0.2.0.bin` is `62ea4519fd7fa9ef19da398b578ca9564b961ed673847fe56b938fdb47edde22`. The test container stores these bytes in order.
 

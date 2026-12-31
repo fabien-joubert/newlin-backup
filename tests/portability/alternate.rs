@@ -1,6 +1,6 @@
 //! Run one step of the disposable cross-release fixture in scripts/check-v3.sh.
 //! The library under test is always unmodified. All secrets are synthetic.
-use std::{env, fs, io::Result, path::PathBuf};
+use std::{env, fs, io::Result};
 use steady_backup::*;
 
 // Hide exactly one pack in a read-only view. No fixture gets modified.
@@ -24,11 +24,19 @@ impl ReadStore for Missing {
     }
 }
 
-fn main() -> Result<()> {
-    let mut args = env::args().skip(1);
-    let path = PathBuf::from(args.next().unwrap());
-    let step: usize = args.next().unwrap().parse().unwrap();
-    let password = args.next().unwrap() == "password";
+pub(super) fn credentials() -> Credentials<'static> {
+    match env::var("STEADY_FIXTURE_SECRET").as_deref() {
+        Ok("key") => Credentials::Key(&[47; 32]),
+        Ok("password") => Credentials::Password(b"synthetic-only"),
+        _ => panic!("missing fixture credential mode"),
+    }
+}
+
+#[test]
+#[ignore = "one step of the alternating release check"]
+fn append_and_check() -> Result<()> {
+    let path = super::exchange::fixture();
+    let step: usize = env::var("STEADY_FIXTURE_STEP").unwrap().parse().unwrap();
     let levels = [
         Parity::Five,
         Parity::Twenty,
@@ -36,11 +44,7 @@ fn main() -> Result<()> {
         Parity::Ten,
         Parity::Fifteen,
     ];
-    let creds = if password {
-        Credentials::Password(b"synthetic-only")
-    } else {
-        Credentials::Key(&[47; 32])
-    };
+    let creds = credentials();
     let objects = path.join("objects");
     if step == 0 {
         fs::create_dir_all(&objects)?;
