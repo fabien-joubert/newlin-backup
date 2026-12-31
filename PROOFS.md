@@ -1,5 +1,7 @@
 # Mathematical proofs
 
+Two proofs cover different stages of recovery. The [parity proof](PARITY-PROOF.md) explains how surviving units reconstruct a missing stored object. This chapter covers assembling the decoded blocks into a file.
+
 **What does a successful full restore give you?** The same bytes in the same order as the saved version, including every zero byte and every repeated block. The proof concerns the bytes accepted by the destination during this restore. It assumes that each authenticated decode returns the saved bytes for its assigned interval and the destination honors its write contract.
 
 ![Eight bytes span two pages. The first and third blocks refer to the same stored content at different offsets.](scripts/manual/figures/proofs.svg "A is stored once and appears twice. Offset 5 starts the second page and the second occurrence of A.")
@@ -43,7 +45,7 @@ Verus checks executable Rust functions and mathematical lemmas. The lemmas use s
 | --- | --- |
 | Saved version | The selected manifest and child pages belong to the intended version. The writer captured the intended input. Files modified during backup can yield a different view from the live filesystem. |
 | Rust adapters | Slice splitting, the tree walker, worker routing and the caller must supply the actual rows, intervals, decoded blocks, digest and successful results to the checked functions. The tree proof models the validated hierarchy. It does not verify the storage calls or thread scheduler. |
-| Authentication and decoding | Each block, including one recovered by [parity](PARITY.md), must yield the correct bytes for its interval. The proofs rely on the cryptographic and compression implementations and their bindings. |
+| Authentication and decoding | Each block, including one recovered by [parity](PARITY-PROOF.md), must yield the correct bytes for its interval. The proofs rely on the cryptographic and compression implementations and their bindings. |
 | Output | A successful write appends exactly the supplied bytes. A successful flush preserves them. The proof models each error returned by the observer, writer or flush as a failed output call. A writer that silently drops data violates the contract. A failed operation may leave a prefix or even all the bytes at a streaming destination. |
 | Tools and platform | The specifications, Verus, its solver and library models, the compiler and the host must behave as intended. A proof of restore order provides no guarantee about storage durability, freshness or availability. |
 
@@ -80,7 +82,7 @@ cargo test --locked --release --lib pack::
 python3 scripts/check-entries.py --mutations
 ```
 
-The campaign checks for the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. The proof runner is separate from the cross-platform Rust test suite.
+The campaign checks all three modules, including [parity coefficients](PARITY-PROOF.md). It requires the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. A dedicated Linux CI job runs Verus and the mutations separately from the cross-platform Rust tests.
 
 ## Cost
 

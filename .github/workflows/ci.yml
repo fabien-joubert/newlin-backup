@@ -52,6 +52,26 @@ jobs:
           rustdoc --edition 2024 --test RESTORE.md -L dependency=target/release/deps \
             --extern steady_backup=target/release/libsteady_backup.rlib
 
+  proofs:
+    name: Verify the V3 proofs and mutation tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned verifier and Rust
+        working-directory: ${{ runner.temp }}
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          version=0.2026.06.07.cd03505
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            "https://github.com/verus-lang/verus/releases/download/release/$version/verus-$version-x86-linux.zip" -o verus.zip
+          echo '854e0fcf6b4020abbaaddded897ce0abd99cfaceef265986cf65ccea6cf0a57f  verus.zip' | sha256sum --check
+          unzip -q verus.zip
+      - name: Check all proof obligations and expected mutation outcomes
+        run: python3 scripts/check-entries.py --verus "$RUNNER_TEMP/verus-x86-linux/verus" --mutations
+
   dependencies:
     name: Check minimum Rust and locked dependencies
     runs-on: ubuntu-24.04
@@ -97,6 +117,7 @@ jobs:
       - name: Check parity, request counts and catalog flush boundaries
         if: runner.os == 'Linux'
         run: |
+          cargo test --release --locked --lib parity::codec::erasure_tests::every_v3_erasure_pattern -- --ignored --exact --nocapture
           cargo test --release --locked --test parity -- --ignored --nocapture --test-threads=1
           cargo test --release --locked --features s3 --lib parity_request_costs -- --ignored --nocapture
           cargo test --release --locked --test scale large_stream_snapshot -- --ignored --exact

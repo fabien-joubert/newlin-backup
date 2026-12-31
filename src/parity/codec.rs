@@ -1,5 +1,5 @@
 use super::*;
-use tape_reed_solomon::{ReedSolomon, gf::mul_slice_xor};
+use tape_reed_solomon::gf::mul_slice_xor;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Object {
@@ -56,17 +56,15 @@ impl Group {
     ) -> Result<Vec<Vec<u8>>> {
         let n = self.units.len();
         let width = self.width();
-        let rs = ReedSolomon::new(n, m).map_err(codec_error)?;
-        // Encode small basis vectors to obtain the exact systematic rows.
-        // Apply them to one stored object at a time. The zero-filled output
-        // already accounts for all padding at the end of each shorter unit.
-        let mut basis = vec![vec![0; n]; n];
-        for (i, row) in basis.iter_mut().enumerate() {
-            row[i] = 1;
+        if n == 0 || n > 20 || m == 0 || m > 4 {
+            return Err(codec_error());
         }
-        let mut coefficients = vec![vec![0; n]; m];
-        rs.encode_sep(&basis, &mut coefficients)
-            .map_err(codec_error)?;
+        // Interpolate at the check positions from the identity rows 0..n.
+        // Unwritten suffixes of short units contribute zero to every output.
+        let positions: Vec<_> = (0..n as u8).collect();
+        let coefficients = (0..m)
+            .map(|i| weights::row(n, m, n + i, &positions).ok_or_else(codec_error))
+            .collect::<Result<Vec<_>>>()?;
         let mut output = vec![vec![0; width]; m];
         for (i, unit) in self.units.iter().enumerate() {
             let mut start = 0;
@@ -85,9 +83,8 @@ impl Group {
         Ok(output)
     }
 
-    /// Obtain the decoding coefficients from the codec using one basis
-    /// vector per surviving input. Stream their bytes into the requested
-    /// output, rather than holding up to 24 whole 16 MiB objects in RAM.
+    /// Interpolate the requested data position from the first n complete
+    /// survivors. Stream one stored object at a time into the output unit.
     pub fn recover(
         &self,
         wanted: &Object,
@@ -101,7 +98,7 @@ impl Group {
             .ok_or_else(|| invalid("unknown parity member"))?;
         let checks: Vec<_> = self.check_shards().map(|o| vec![o]).collect();
         let units: Vec<_> = self.units.iter().chain(&checks).collect();
-        let mut basis = Vec::new();
+        let mut positions = Vec::with_capacity(n);
         for (i, u) in units.iter().enumerate() {
             let mut good = i != row;
             if good {
@@ -111,24 +108,16 @@ impl Group {
                     }
                 }
             }
-            basis.push(good.then(|| {
-                let mut v = vec![0; units.len()];
-                v[i] = 1;
-                v
-            }));
-        }
-        ReedSolomon::new(n, checks.len())
-            .map_err(codec_error)?
-            .reconstruct_data(&mut basis)
-            .map_err(codec_error)?;
-        let coefficients = basis[row]
-            .as_ref()
-            .ok_or_else(|| invalid("missing decoding row"))?;
-        let mut bytes = vec![0; self.width()];
-        for (unit, &coefficient) in units.iter().zip(coefficients) {
-            if coefficient == 0 {
-                continue;
+            // Still inspect all positions so damage reporting is unchanged.
+            if good && positions.len() < n {
+                positions.push(i as u8);
             }
+        }
+        let coefficients =
+            weights::row(n, checks.len(), row, &positions).ok_or_else(codec_error)?;
+        let mut bytes = vec![0; self.width()];
+        for (&position, coefficient) in positions.iter().zip(coefficients) {
+            let unit = units[position as usize];
             let mut start = 0;
             for object in unit.iter() {
                 let input = load(object)?.ok_or_else(|| invalid("parity source changed"))?;
@@ -152,7 +141,7 @@ impl Group {
         Ok(result)
     }
 }
-fn codec_error(_: tape_reed_solomon::Error) -> io::Error {
+fn codec_error() -> io::Error {
     invalid("insufficient or inconsistent parity shards")
 }
 pub(super) fn parity_name(digest: &Id) -> String {
@@ -197,11 +186,16 @@ pub(super) fn group(objects: Vec<Object>) -> Vec<Group> {
 }
 
 #[cfg(test)]
+#[path = "erasure_tests.rs"]
+mod erasure_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn original_format_3_vectors_encode_and_recover() -> Result<()> {
         crypto::init()?;
+        let oracle = weights::tests::Reference::new();
         let mut reference = include_bytes!("../../tests/fixtures/rs8-v1.bin").as_slice();
         for n in 1usize..=20 {
             let width = n + 256;
@@ -223,6 +217,16 @@ mod tests {
             }
             let (rows, rest) = reference.split_at(width * Parity::Twenty.shards(n)?);
             reference = rest;
+            let xs: Vec<_> = (0..n as u8).collect();
+            for (i, expected) in rows.chunks_exact(width).enumerate() {
+                let mut actual = vec![0; width];
+                for (unit, c) in group.units.iter().zip(oracle.weights(&xs, (n + i) as u8)) {
+                    for (dst, &x) in actual.iter_mut().zip(&data[&unit[0].name]) {
+                        *dst ^= weights::tests::product(c, x);
+                    }
+                }
+                assert_eq!(actual, expected, "independent V3 check n={n} row={i}");
+            }
             for rate in LEVELS {
                 let m = rate.shards(n)?;
                 let encoded = group.generate(m, |o| Ok(data[&o.name].clone()))?;

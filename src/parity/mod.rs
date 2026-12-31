@@ -23,6 +23,7 @@ mod read;
 mod repair;
 mod scrub;
 mod search;
+mod weights;
 pub(crate) use catalog::signed_hint;
 use catalog::*;
 pub(crate) use catalog::{bootstrap, last_hint, root_sequence};

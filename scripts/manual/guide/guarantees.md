@@ -10,7 +10,7 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | 04 | Integrity | Readers check signatures and authenticated data. A complete older copy can still look valid. |
 | 05 | Append-only history | Publishing adds a signed record and leaves previous snapshots intact. An interrupted write can leave unused objects. |
 | 06 | Write checks | New objects are read back. A successful backup does not prove that older objects still exist. |
-| 07 | Optional parity | A protected group with two check units can lose up to two units in total, including checks, if the necessary metadata survives. Parity is off by default. |
+| 07 | [Optional parity](../../../PARITY-PROOF.md) | A protected group with two check units can lose up to two units in total, including checks, if the necessary metadata survives. Parity is off by default. |
 | 08 | Limited access | A restricted reader can restore versions granted to it. Revocation stops future grants and cannot erase past access. |
 | 09 | File recovery | Salvage can recover complete, verifiable files across gaps. A recovered file proves neither the completeness nor the date of the backup. |
 | 10 | V3 compatibility | Starting at 0.6.0, V3 releases must read and append to each other’s repositories. This commitment covers stored data. |

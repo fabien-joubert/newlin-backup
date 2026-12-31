@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the production V3 reference-page validator and restore assembly.
+"""Check V3 reference pages, restore assembly and parity coefficients.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -15,10 +15,16 @@ import tempfile
 import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-MODULES = {"layout": SRC / "pack" / "layout.rs", "assembly": SRC / "assembly.rs"}
+MODULES = {
+    "layout": SRC / "pack" / "layout.rs",
+    "assembly": SRC / "assembly.rs",
+    "weights": SRC / "parity" / "weights.rs",
+}
 REQUIRED = {
     "layout": {"check", "end", "tree_partition", "subtree_prefix"},
     "assembly": {"consume", "matches_file", "finish", "stripe_prefix", "stream_prefix", "exact_restore"},
+    "weights": {"multiply", "cancel", "vandermonde", "reconstruct", "systematic",
+                "exact_recovery", "exact_object", "one_short", "valid_positions", "row"},
 }
 VERSION = "0.2026.06.07.cd03505"
 
@@ -51,15 +57,30 @@ ASSEMBLY = [
     ("ignore final byte", "while i < expected.len()", "while i < expected.len() - 1"),
     ("skip flush", "out.flush()", "Ok(())"),
 ]
+WEIGHTS = [
+    ("wrong reduction", "if y >= 128 { 0x1d }", "if y >= 128 { 0x1b }"),
+    ("wrong low bit", "if x & 1 != 0 {", "if x & 1 == 0 {"),
+    ("bad inverse lookup", "INVERSE[d]);", "INVERSE[1]);"),
+    ("refuse full group", "n > 20", "n >= 20"),
+    ("extra check", "5 * m > n + 4", "5 * m > n + 5"),
+    ("accept duplicate", "if xs[j] == xs[i] {", "if false {"),
+    ("accept target", "if x >= n + m || x == t {", "if x >= n + m {"),
+    ("out of range", "if x >= n + m ||", "if x > n + m ||"),
+    ("omit last position", "while k < n {", "while k + 1 < n {"),
+    ("wrong numerator", "t as u8 ^ a), INVERSE[d]", "t as u8), INVERSE[d]"),
+    ("wrong divisor", "(xs[j] ^ a) as usize", "(xs[j] ^ 1) as usize"),
+    ("lose coefficient sum", "out[k] = sum_so_far ^ 1;", "out[k] = 1;"),
+]
+FAULTS = {"layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
     "layout": [("drop tail in adapter", "check(rows, tail.len(),", "check(rows, 0,")],
-    "assembly": [],
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
     "layout": ("equivalent depth", "depth > 8", "depth >= 9"),
     "assembly": ("equivalent start", "span.start != pos", "pos != span.start"),
+    "weights": ("equivalent maximum", "n > 20", "n >= 21"),
 }
 
 
@@ -133,8 +154,8 @@ def main():
 def campaign(verus, module, mutations):
     path = MODULES[module]
     original = path.read_text()
-    faults = LAYOUT if module == "layout" else ASSEMBLY
-    outside = TEST_ONLY[module]
+    faults = FAULTS[module]
+    outside = TEST_ONLY.get(module, [])
     control = CONTROL[module]
     with tempfile.TemporaryDirectory(prefix="steady-entries-") as tmp:
         work = Path(tmp)

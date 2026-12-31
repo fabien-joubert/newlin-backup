@@ -119,6 +119,7 @@ for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
     NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
     INTEGRITY.md src/audit/*.rs src/parity/scrub.rs tests/integrity.rs \
     PROOFS.md scripts/check-entries.py scripts/manual/proof-run.txt src/assembly.rs src/assembly_tests.rs src/pack/*.rs \
+    PARITY-PROOF.md scripts/manual/parity-run.txt src/parity/weights.rs src/parity/weights_tests.rs src/parity/erasure_tests.rs \
     DIFF.md src/diff/*.rs src/diff/bytes/*.rs tests/diff.rs \
     scripts/manual/reference.py scripts/manual/dependencies.json \
     scripts/manual/guide/*.md scripts/manual/figures/*.svg; do

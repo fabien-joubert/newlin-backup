@@ -40,13 +40,15 @@ TECHNICAL = {
     "READER.md": ("Specification", "Implementing a reader"),
     "ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
     "PROOFS.md": ("Reference", "Mathematical proofs"),
+    "PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
     "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",
-    "scripts/manual/proof-run.txt",
+    "src/parity/weights.rs", "src/parity/weights_tests.rs", "src/parity/codec.rs",
+    "src/parity/erasure_tests.rs", "scripts/manual/proof-run.txt", "scripts/manual/parity-run.txt",
 )
 FIXTURES = {
     "tests/fixtures/v3-0.6.0.txt": "89878b29b277edf5ca71ebe55602025a56c758b894dba20db6e49166ef7c7fce",

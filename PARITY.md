@@ -60,6 +60,8 @@ For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil
 
 ![Of 20 data units and two checks, one unit and one check are missing. The remaining check can recover that unit with zero margin left.](scripts/manual/figures/parity.svg "A 10% group after two losses.")
 
+See [how reconstruction works](PARITY-PROOF.md) for a three-byte example, the Verus proof and exhaustive tests of loss positions at every V3 rate.
+
 | Equal-size units at 10% | Parity now | Raw extra bytes as a percentage of data |
 | ---: | ---: | ---: |
 | 0 | 0 | 0% |
