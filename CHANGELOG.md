@@ -4,6 +4,8 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- Keep conflicting snapshot names distinct on restore. Emit path changes and a local JSON Lines report, verify the naming and batch rules with Verus, and [bound the catalog sort](NAMING.md) without changing V3.
+
 - Check V3 blocks, files, snapshots, metadata, indexes, journal entries, parity or all signed history with `audit`. Separate original damage from verified recovery. Inspect visible storage names independently with `audit_inventory`.
 - Resume a check inside a file with encrypted local progress, sample distinct blocks or whole file versions, and exercise the parity decoder without changing the source.
 - Group manifest reads by pack and match catalog entries with bounded encrypted sorts. See the [integrity guide](INTEGRITY.md) for S3 request counts and the two-million-version qualification.

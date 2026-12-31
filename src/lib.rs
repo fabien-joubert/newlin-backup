@@ -206,6 +206,7 @@ mod catalog;
 mod filesystem;
 pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};
 pub use catalog::{EntryKind, SnapshotEntry, SnapshotId, SnapshotInfo, SnapshotKind};
+pub use filesystem::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
 mod codec;
 pub use codec::Compression;
 mod index;

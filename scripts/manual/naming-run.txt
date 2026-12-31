@@ -1,0 +1,12 @@
+naming                  Unit + build   Verus
+unchanged               pass  0.45s   pass  0.70s
+seal partial report     FAIL  0.46s   FAIL  0.54s
+retry uncertain         FAIL  0.46s   FAIL  0.65s
+early suffix            FAIL  0.40s   FAIL  0.70s
+oversize batch          FAIL  0.35s   FAIL  0.34s
+skip intentions         FAIL  0.31s   FAIL  0.36s
+wrong candidate         FAIL  0.30s   FAIL  0.33s
+invert confirmation     FAIL  0.33s   FAIL  0.43s
+omit sync               FAIL  0.31s   FAIL  0.33s
+equivalent bound        pass  0.31s   pass  0.36s
+Expected results for 8 core faults, 0 outside the proof and one equivalent edit.

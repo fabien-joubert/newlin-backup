@@ -2,6 +2,8 @@
 
 Start with the [guarantee matrix](GUARANTEES.md#guarantee-matrix) to see the evidence for each guarantee. The [publication proof](PUBLICATION-PROOF.md) explains what survives a crash or a race between writers.
 
+The [tree naming proof](NAMING.md#what-verus-verifies) covers name conflicts and confirmations after a batch of changes.
+
 This chapter covers assembling decoded blocks into a file. The [parity proof](PARITY-PROOF.md) explains how surviving units reconstruct a missing stored object. The [integrity and resume proofs](AUDIT-PROOF.md) explain what an audit can conclude after a pause, a reconstruction or a sample.
 
 **What does a successful full restore give you?** The same bytes in the same order as the saved version, including every zero byte and every repeated block. The proof concerns the bytes accepted by the destination during this restore. It assumes that each authenticated decode returns the saved bytes for its assigned interval and the destination honors its write contract.
@@ -84,7 +86,7 @@ cargo test --locked --release --lib pack::
 python3 scripts/check-entries.py --mutations
 ```
 
-The campaign checks all six modules, including [parity coefficients](PARITY-PROOF.md), [audit decisions and sampling](AUDIT-PROOF.md) and [atomic publication](PUBLICATION-PROOF.md). It requires the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. A dedicated Linux CI job runs Verus and the mutations separately from the cross-platform Rust tests.
+The campaign checks all seven modules, including [parity coefficients](PARITY-PROOF.md), [audit decisions and sampling](AUDIT-PROOF.md) and [atomic publication](PUBLICATION-PROOF.md). It requires the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. A dedicated Linux CI job runs Verus and the mutations separately from the cross-platform Rust tests.
 
 ## Cost
 

@@ -1,6 +1,11 @@
 //! Portable regular-file snapshots. As for Disk, the caller owns the source,
 //! the destination and their ancestors for the duration of the operation.
 use crate::{backup::Transaction, *};
+mod naming;
+mod queue;
+mod report;
+mod tree;
+pub use report::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
 use std::{
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
@@ -152,6 +157,11 @@ fn visit<S: WriteStore>(path: &Path, name: &str, tx: &mut Transaction<'_, '_, S>
 }
 
 pub(crate) fn make_dir(path: &Path) -> Result<()> {
+    create_dir(path)?;
+    disk::sync_dir(path.parent().ok_or_else(|| invalid("missing parent"))?)
+}
+
+fn create_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -159,7 +169,7 @@ pub(crate) fn make_dir(path: &Path) -> Result<()> {
     }
     #[cfg(not(unix))]
     fs::create_dir(path)?;
-    disk::sync_dir(path.parent().ok_or_else(|| invalid("missing parent"))?)
+    Ok(())
 }
 
 fn set_directory_time(path: &Path, time: SystemTime) -> Result<()> {
@@ -183,21 +193,51 @@ impl<S: ReadStore> Repository<S> {
     /// Restore into a new or empty private directory. An interrupted restore can
     /// leave complete files. Retry into a fresh destination, never overwrite.
     /// Resolves n entries with n lookups and O(n log(n+1)) name comparisons, then verifies each
-    /// file in O(bytes) decoding time. Keeps names and bounded block buffers.
+    /// file in O(bytes) decoding time. Uses bounded metadata batches and encrypted spill.
+    /// Colliding names are adapted and recorded in a local JSON Lines report.
     pub fn restore_tree(&self, id: SnapshotId, destination: impl AsRef<Path>) -> Result<()> {
         self.restore_tree_with_report(id, destination, None)
             .map(|r| r.0)
             .map_err(|e| e.cause)
     }
-    pub(crate) fn restore_tree_raw(
+    /// Restore a tree with explicit memory and report policy. Calls the observer
+    /// after a batch is confirmed. Errors can leave files and a partial report.
+    /// Uses O(n log(n+1)) name comparisons, O(bytes) decoding and O(n + path bytes)
+    /// encrypted scratch at fixed format limits. Opt-in rescans can cost a full
+    /// catalog scan per batch. Read caches and integrity incidents are separate.
+    pub fn restore_tree_with_options(
         &self,
         id: SnapshotId,
         destination: impl AsRef<Path>,
-    ) -> Result<()> {
-        if self.snapshot_info_raw(id)?.kind != SnapshotKind::Tree {
-            return Err(invalid("expected a directory snapshot"));
+        options: TreeRestoreOptions,
+        mut on_rename: impl FnMut(&RenameEvent) -> Result<()>,
+        integrity: IntegrityCallback<'_>,
+    ) -> IntegrityResult<TreeRestoreReport> {
+        self.with_recovery(CheckScope::Tree, integrity, |repo| {
+            repo.restore_tree_raw(id, destination.as_ref(), options, &mut on_rename)
+        })
+    }
+
+    pub(crate) fn restore_tree_raw(
+        &self,
+        id: SnapshotId,
+        destination: &Path,
+        options: TreeRestoreOptions,
+        on_rename: &mut dyn FnMut(&RenameEvent) -> Result<()>,
+    ) -> Result<TreeRestoreReport> {
+        if options.batch_size == 0 {
+            return Err(invalid("empty rename batch"));
         }
-        let entries = self.entries_raw(id)?;
+        let mut catalog = browse::RestoreCatalog::prepare(
+            self,
+            id,
+            BrowseOptions {
+                sort_bytes: options.metadata_bytes,
+                temporary: options.temporary,
+                ..Default::default()
+            },
+            options.allow_rescans,
+        )?;
         let dest = std::path::absolute(destination)?;
         let parent = dest
             .parent()
@@ -227,25 +267,20 @@ impl<S: ReadStore> Repository<S> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => make_dir(&root)?,
             Err(e) => return Err(e),
         }
-        let mut dirs: Vec<(PathBuf, SystemTime)> = Vec::new();
-        for entry in entries {
-            let path = root.join(&entry.name);
-            let modified = entry.modified.ok_or_else(|| invalid("missing timestamp"))?;
-            match entry.kind {
-                EntryKind::Directory => {
-                    make_dir(&path)?;
-                    dirs.push((path, modified));
-                }
-                EntryKind::File => disk::atomic(&path, |file| {
-                    self.restore_raw(entry.version, &mut *file, Parallelism::default())?;
-                    file.set_modified(modified)
-                })?,
-                EntryKind::Stream => return Err(invalid("stream in directory snapshot")),
-            }
+        tree::restore(self, id, &root, options, on_rename, &mut catalog)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fault {
+    use std::cell::Cell;
+    thread_local! {
+        pub static CUT: Cell<&'static str> = const { Cell::new("") };
+        pub static SIMULATE: Cell<bool> = const { Cell::new(false) };
+    }
+    pub fn at(step: &str) {
+        if CUT.get() == step {
+            std::process::exit(83);
         }
-        for (dir, time) in dirs.into_iter().rev() {
-            set_directory_time(&dir, time)?;
-        }
-        disk::sync_dir(&root)
     }
 }

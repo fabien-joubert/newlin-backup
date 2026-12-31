@@ -16,12 +16,12 @@ pub(crate) fn dir(path: &Path) -> Result<()> {
     Ok(())
 }
 #[cfg(windows)]
-fn linked(m: &fs::Metadata) -> bool {
+pub(crate) fn linked(m: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes() & 0x400 != 0
 }
 #[cfg(unix)]
-fn linked(m: &fs::Metadata) -> bool {
+pub(crate) fn linked(m: &fs::Metadata) -> bool {
     m.file_type().is_symlink()
 }
 pub(crate) fn sync_dir(path: &Path) -> Result<()> {
@@ -147,6 +147,7 @@ pub(crate) fn checked_file(path: &Path) -> Result<File> {
     reason = "Publish exclusively relative to a pinned directory and use F_FULLFSYNC"
 )]
 fn atomic_in<T>(
+    refused: &mut bool,
     parent: &File,
     path: &Path,
     write: impl FnOnce(&mut File) -> Result<T>,
@@ -193,6 +194,7 @@ fn atomic_in<T>(
         // SAFETY: both strings and the directory descriptor are live.
         if unsafe { libc::renameatx_np(fd, tmp.as_ptr(), fd, dst.as_ptr(), libc::RENAME_EXCL) } != 0
         {
+            *refused = true;
             return Err(io::Error::last_os_error());
         }
         Ok(value)
@@ -254,11 +256,21 @@ fn exclusive(src: &Path, dst: &Path) -> Result<()> {
 }
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn exclusive(src: &Path, dst: &Path) -> Result<()> {
-    fs::hard_link(src, dst)?;
-    fs::remove_file(src)
+    fs::hard_link(src, dst)
 }
 
 pub(crate) fn atomic<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>) -> Result<T> {
+    atomic_status(path, &mut false, write)
+}
+
+// Only the final exclusive create can report a name collision. An identical
+// error from the writer, staging, or a later sync must never trigger a retry.
+pub(crate) fn atomic_status<T>(
+    path: &Path,
+    refused: &mut bool,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    *refused = false;
     crypto::init()?;
     let parent = path
         .parent()
@@ -268,7 +280,7 @@ pub(crate) fn atomic<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>)
     let _pinned = directory(&parent.canonicalize()?)?;
     #[cfg(target_os = "macos")]
     {
-        atomic_in(&_pinned, path, write)
+        atomic_in(refused, &_pinned, path, write)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -290,7 +302,12 @@ pub(crate) fn atomic<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>)
             Ok(value)
         })();
         drop(file);
-        let result = stage.and_then(|v| exclusive(&tmp, path).map(|_| v));
+        let result = stage.and_then(|v| {
+            exclusive(&tmp, path).inspect_err(|_| *refused = true)?;
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+            fs::remove_file(&tmp)?;
+            Ok(v)
+        });
         if result.is_err() {
             let _ = fs::remove_file(&tmp);
         }

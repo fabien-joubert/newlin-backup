@@ -64,9 +64,9 @@ pub struct IndexAttempt {
     pub result: std::result::Result<SortStats, io::ErrorKind>,
 }
 
-struct Row {
-    rank: u64,
-    entry: SnapshotEntry,
+pub(crate) struct Row {
+    pub(crate) rank: u64,
+    pub(crate) entry: SnapshotEntry,
 }
 fn key(parent: &str, child: &str) -> Vec<u8> {
     [parent.as_bytes(), b"\0", child.as_bytes()].concat()
@@ -82,7 +82,7 @@ fn entry_key(e: &SnapshotEntry) -> Vec<u8> {
         tree_key(&e.name)
     }
 }
-fn encode_entry(rank: u64, e: &SnapshotEntry) -> Result<Vec<u8>> {
+pub(crate) fn encode_entry(rank: u64, e: &SnapshotEntry) -> Result<Vec<u8>> {
     Ok(encode(
         1001,
         &[
@@ -93,7 +93,7 @@ fn encode_entry(rank: u64, e: &SnapshotEntry) -> Result<Vec<u8>> {
         ],
     ))
 }
-fn decode_entry(id: SnapshotId, raw: &[u8]) -> Result<Row> {
+pub(crate) fn decode_entry(id: SnapshotId, raw: &[u8]) -> Result<Row> {
     let [rank, version, size, descriptor] = decode(raw, 1001)?;
     let entry = SnapshotEntry::decode(
         &encode(40, &[&id.0, descriptor]),
@@ -289,3 +289,6 @@ impl<S: WriteStore> RepositoryWriter<S> {
         result
     }
 }
+
+pub(crate) use self::{decode_entry as restore_decode, encode_entry as restore_encode};
+pub(crate) use sort::restore::{Catalog as RestoreCatalog, TreeRow};

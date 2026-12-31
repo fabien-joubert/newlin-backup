@@ -954,6 +954,25 @@ fn navigation_request_bounds() -> Result<()> {
         let legacy = server.traffic();
         legacy.check_reads();
         assert_eq!(legacy.ranges('p') as u64, info.entries);
+        let mut tree = crate::browse::RestoreCatalog::prepare(
+            &fresh,
+            info.id,
+            BrowseOptions {
+                sort_bytes: 16384,
+                ..Default::default()
+            },
+            false,
+        )?;
+        let preparation = server.traffic();
+        preparation.check_reads();
+        assert_eq!(preparation.ranges('p') as u64, info.entries);
+        assert_eq!(tree.stats.scans, 1);
+        assert_eq!(tree.stats.spill_bytes > 0, extra != 0);
+        tree.walk(|_| Ok(()))?;
+        let replay = server.traffic();
+        replay.check_reads();
+        assert_eq!(replay.bytes, 0);
+        println!("restore catalog {preparation:?}, local replay {replay:?}");
         let view = fresh.browse(info.id, Default::default())?;
         let selection = server.traffic();
         assert!(view.indexed());
@@ -1170,4 +1189,44 @@ fn scoped_audit_tracks_denials_corruption_and_recovery() -> Result<()> {
     assert!(inventory.matched > 0 && inventory.auxiliary > 0);
     assert_eq!(server.traffic().writes, 0);
     Ok(())
+}
+
+#[test]
+fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
+    let server = Server::new(true)?;
+    let creds = crate::Credentials::Key(&[49; 32]);
+    let mut repo = Repository::init(server.store()?, creds)?;
+    let dir = std::env::temp_dir().join(format!(
+        "steady-tree-http-{}",
+        utils::bin2hex(&OperationId::generate()?.0)
+    ));
+    std::fs::create_dir(&dir)?;
+    let input = dir.join("input");
+    std::fs::create_dir(&input)?;
+    for name in ["conflict", "conflict (2)", "other"] {
+        std::fs::write(input.join(name), name)?;
+    }
+    let id = repo.backup_tree(&input)?.id;
+    let fresh = Repository::open_read_only(server.store()?, creds)?;
+    server.traffic();
+    fresh.restore_tree(id, dir.join("exact"))?;
+    let exact = server.traffic();
+    exact.check_reads();
+    crate::filesystem::fault::SIMULATE.set(true);
+    let renamed = dir.join("renamed");
+    let result = fresh.restore_tree(id, &renamed);
+    crate::filesystem::fault::SIMULATE.set(false);
+    result?;
+    let changed = server.traffic();
+    changed.check_reads();
+    assert_eq!(changed.bytes, exact.bytes);
+    assert_eq!(changed.ranges, exact.ranges);
+    assert_eq!(changed.full, exact.full);
+    assert_eq!(std::fs::read(renamed.join("conflict (3)"))?, b"conflict");
+    assert_eq!(
+        std::fs::read(renamed.join("conflict (2)"))?,
+        b"conflict (2)"
+    );
+    println!("original {exact:?}, suffix {changed:?}");
+    std::fs::remove_dir_all(dir)
 }

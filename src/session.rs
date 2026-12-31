@@ -179,6 +179,26 @@ impl<S: ReadStore> ReadSession<'_, S> {
             .ok_or_else(|| invalid("version unavailable"))?;
         VirtualFile::open(self.store, self.repo, version, cap, Some(&self.cache))
     }
+    // A tree has one pinned version index. Reuse its pages between files
+    // without retaining the contents of prior manifests in the session.
+    pub(crate) fn restore_entry(&self, entry: &SnapshotEntry, out: impl io::Write) -> Result<()> {
+        let cap = self
+            .capability(entry.version)?
+            .ok_or_else(|| invalid("missing tree version"))?;
+        let m = file::Manifest::load(self.store, &self.repo, entry.version, &cap, None)?;
+        if m.info.entry.as_ref() != Some(entry) {
+            return Err(invalid("changed tree entry"));
+        }
+        file::restore_manifest(
+            self.store,
+            &self.repo,
+            m,
+            out,
+            Parallelism::default(),
+            |_, _| Ok(()),
+        )?;
+        Ok(())
+    }
     /// Visit authorized IDs after the cursor. Merge owner runs in O(rows + runs × emitted IDs)
     /// with one cursor per run, or filter g ordered grant IDs in O(g) time.
     pub fn versions(

@@ -80,7 +80,7 @@ Start at `[0, total_length)`. Ends are absolute, even inside child pages. A mani
 
 **Path checks.** A stream name is an opaque identifier. Never treat it as a path. Tree entries use relative slash-separated UTF-8 paths, at most 256 components of 1–255 bytes each, with at most 4,096 bytes overall. Reject empty components, control characters, trailing dots or spaces, and `\ : * ? " < > |`. This also rejects `.` and `..`. Before the first dot, trim trailing whitespace and compare without ASCII case. Reject CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM or LPT followed by one digit 0–9 or ¹, ², ³.
 
-Use an empty, private destination outside the repository. Refuse links, reparse points, collisions after local case or Unicode normalization, and overwrites. Preserve modification times to the precision the destination permits. Apply directory times after children. The source root is implicit.
+Use an empty, private destination outside the repository. Refuse links, reparse points and overwrites. Never merge directories. Try original components first, then [resolve collisions](NAMING.md) with exclusive alternatives and report changed paths. An independent reader without this policy must fail safely on a collision. Preserve modification times to the precision the destination permits. Apply directory times after children. The source root is implicit.
 
 ## Verify the repository
 

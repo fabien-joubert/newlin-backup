@@ -42,12 +42,14 @@ TECHNICAL = {
     "PROOFS.md": ("Reference", "Mathematical proofs"),
     "PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
     "AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
+    "NAMING.md": ("Reference", "Restored names & proof"),
     "PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
+    "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "scripts/manual/naming-run.txt",
     "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",
     "scripts/manual/publication-run.txt",
     "src/audit/decision.rs", "src/audit/decision_tests.rs", "src/audit/resume_tests.rs",

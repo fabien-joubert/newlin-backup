@@ -18,6 +18,12 @@ fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
 }
 ```
 
+## When two names collide
+
+If your disk treats `Photo.jpg` and `photo.jpg` as one name, Steady Backup keeps both files. One receives a free name such as `photo (2).jpg`. Look for `.steady-renames.jsonl` or a numbered variant in the restored folder. It lists changed paths in cleartext. Protect it like the files. If nothing changes, no report is created.
+
+For exact names, restore the snapshot on a compatible disk. See [the report and examples](../../../NAMING.md).
+
 ## Restore just one file
 
 For one file, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`. Choose a new destination. You can also [list a folder or resume a long search](../../../NAVIGATION.md).

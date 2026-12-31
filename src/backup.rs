@@ -499,3 +499,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
 #[cfg(test)]
 #[path = "browse/scale.rs"]
 mod scale;
+
+#[cfg(test)]
+#[path = "filesystem/tree_tests.rs"]
+mod tree_tests;

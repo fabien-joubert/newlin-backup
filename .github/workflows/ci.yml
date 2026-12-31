@@ -46,9 +46,11 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
           sh scripts/check-v3.sh
-      - name: Compile the offline restore example
+      - name: Compile the offline restore examples
         run: |
           cargo build --release --locked --lib
+          rustdoc --edition 2024 --test NAMING.md -L dependency=target/release/deps \
+            --extern steady_backup=target/release/libsteady_backup.rlib
           rustdoc --edition 2024 --test RESTORE.md -L dependency=target/release/deps \
             --extern steady_backup=target/release/libsteady_backup.rlib
 
@@ -148,7 +150,7 @@ jobs:
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
-              RESTORE.md DIFF.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
+              RESTORE.md NAMING.md DIFF.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
               scripts/check-v3.sh scripts/manual/{build.py,requirements.txt,style.css} \
               QUALIFICATION-v3.md QUALIFICATION-0.6.md scripts/release-notes.sh scripts/check-minio.sh \
               tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,v3-0.6.0.txt,rs8-v1.bin,README.md}; do

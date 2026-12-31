@@ -82,6 +82,29 @@ fn read(path: &Path, n: u64, root: u64) -> Result<()> {
     let info = repo.latest()?.unwrap();
     assert_eq!(info.entries, n);
     let now = Instant::now();
+    // Match the tree API's production page cache. Keep the 4 MiB sort limit.
+    let mut catalog = browse::RestoreCatalog::prepare(
+        &repo,
+        info.id,
+        BrowseOptions {
+            sort_bytes: BUDGET,
+            ..Default::default()
+        },
+        false,
+    )?;
+    let mut children = 0;
+    catalog.walk(|row| {
+        if let browse::TreeRow::Child(entry) = row {
+            assert_eq!(entry.name, name(children, root));
+            children += 1;
+        }
+        Ok(())
+    })?;
+    assert_eq!(children, n);
+    assert_eq!(catalog.stats.scans, 1);
+    assert!(catalog.stats.peak_batch_bytes <= BUDGET);
+    println!("{children} restore entries, {:?}", catalog.stats);
+    drop(catalog);
     let view = repo.browse(info.id, options())?;
     assert!(view.indexed());
     for i in [1, n / 2, n - 1] {
@@ -180,14 +203,19 @@ fn run(test: &str, n: u64, children: u64) -> Result<()> {
     fs::create_dir(&dir.0)?;
     generate(&dir.0, n, n - children)?;
     for integrity in [false, true] {
-        #[cfg(target_os = "macos")]
-        let mut child = {
-            let mut timed = Command::new("/usr/bin/time");
-            timed.arg("-l").arg(env::current_exe()?);
-            timed
-        };
-        #[cfg(not(target_os = "macos"))]
         let mut child = Command::new(env::current_exe()?);
+        // BSD time -l can exit unsuccessfully *after* a passing child when
+        // sysctl is sandboxed. Probe the optional counter independently.
+        // Never reinterpret or retry a failed test process.
+        #[cfg(target_os = "macos")]
+        if Command::new("/usr/bin/time")
+            .args(["-l", "/usr/bin/true"])
+            .output()
+            .is_ok_and(|probe| probe.status.success())
+        {
+            child = Command::new("/usr/bin/time");
+            child.arg("-l").arg(env::current_exe()?);
+        }
         if integrity {
             child.env("STEADY_AUDIT_CHILD", "1");
         } else {

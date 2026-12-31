@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions, sampling and publication.
+"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions, sampling, publication and tree naming.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -16,6 +16,7 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "naming": SRC / "filesystem" / "naming.rs",
     "publication": SRC / "publication.rs",
     "decision": SRC / "audit" / "decision.rs",
     "sampling": SRC / "audit" / "sampling.rs",
@@ -24,6 +25,7 @@ MODULES = {
     "weights": SRC / "parity" / "weights.rs",
 }
 REQUIRED = {
+    "naming": {"retry", "permitted", "publish", "retained", "distinct", "complete"},
     "publication": {"next", "exact", "classify", "publish", "install", "one_successor",
                     "crash_cut", "retained_prefix", "after_restart", "indexed", "replay_outcome", "at_most_once"},
     "decision": {"cursor", "resume_suffix", "split_pass", "full_file", "finish_scan",
@@ -116,7 +118,17 @@ PUBLICATION = [
     ("lose new head", "*head = candidate;", ""),
     ("block good writer", "*uncertain = false;", "*uncertain = true;"),
 ]
-FAULTS = {"publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+NAMING = [
+    ("seal partial report", "plans == outcomes && confirmed == changed && changed", "confirmed == changed && changed"),
+    ("retry uncertain", "    refused && name_error\n", "    name_error\n"),
+    ("early suffix", "    originals_done == changed\n", "    originals_done || changed\n"),
+    ("oversize batch", "n == 0 || n > limit", "n == 0"),
+    ("skip intentions", "batch.intentions()?;", ""),
+    ("wrong candidate", "batch.record(i, installed)", "batch.record(0, installed)"),
+    ("invert confirmation", "batch.record(i, installed)", "batch.record(i, !installed)"),
+    ("omit sync", "    batch.sync_results()", "    Ok(())"),
+]
+FAULTS = {"naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
           "decision": DECISION, "sampling": SAMPLING}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
@@ -124,6 +136,7 @@ TEST_ONLY = {
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "naming": ("equivalent bound", "n == 0 || n > limit", "n == 0 || limit < n"),
     "publication": ("equivalent equality", "if a[i] != b[i] {", "if b[i] != a[i] {"),
     "decision": ("equivalent pin", "|| publications != pinned ||", "|| pinned != publications ||"),
     "sampling": ("equivalent cut", "if x < cut {", "if cut > x {"),

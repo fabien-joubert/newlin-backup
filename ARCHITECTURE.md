@@ -69,6 +69,6 @@ A zero-byte file has no blocks. Its digest still has to match. Two fresh backups
 
 - A stream ending early can look complete. Supply a trusted length or digest when that matters. Correct restoration of the accepted prefix cannot recover bytes that never reached the writer.
 - A live directory walk cannot freeze concurrent changes across files. Use a stable source or filesystem snapshot for point-in-time consistency.
-- A portable tree preserves ordinary file bytes, relative names, empty subdirectories and modification times subject to destination precision. Permissions, ownership, extended attributes and hard-link relationships are outside V3. Symbolic links and special files abort capture.
+- A portable tree preserves ordinary file bytes, relative names, empty subdirectories and modification times subject to destination precision. Permissions, ownership, extended attributes and hard-link relationships are outside V3. Symbolic links and special files abort capture. A tree restore [adapts colliding names](NAMING.md) locally and records the mapping outside the repository.
 - A reader can deliver a valid prefix before discovering a later error. Reject the entire failed stream. A process crash can leave private temporary plaintext. Atomic publication of one output file does not make a whole tree restore atomic.
 - Content integrity, availability and freshness are separate properties. See the [threat scenarios](GUARANTEES.md#threat-scenarios) and the [algorithmic costs](ALGORITHMS.md).

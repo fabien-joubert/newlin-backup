@@ -487,7 +487,7 @@ impl<S: ReadStore> Repository<S> {
         })
     }
     /// Stage files individually and report damage. O(n log(n+1)) name comparisons and n lookups
-    /// for n entries plus O(bytes) decoding. Retain names and incidents. Earlier files may
+    /// for n entries plus O(bytes) decoding. Bound sort batches and retain incidents. Earlier files may
     /// survive an error.
     pub fn restore_tree_with_report(
         &self,
@@ -496,7 +496,8 @@ impl<S: ReadStore> Repository<S> {
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<()> {
         self.with_recovery(CheckScope::Tree, callback, |repo| {
-            repo.restore_tree_raw(id, path)
+            repo.restore_tree_raw(id, path.as_ref(), Default::default(), &mut |_| Ok(()))
+                .map(|_| ())
         })
     }
     /// Restore one version into a sink and report its integrity. O(bytes) decoding with bounded

@@ -29,6 +29,9 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 14 · [Verdict rules](AUDIT-PROOF.md) | Proved | The decision functions distinguish damage, pauses, recovery and strict receipt eligibility for the supplied evidence. |
 | 14 · [Resume and sampling](AUDIT-PROOF.md) | Conditional | Progress assumes a stable trace and authenticated records. Uniform sampling assumes independent uniform draws. |
 | 15 · [Retry an identified backup](PUBLICATION-PROOF.md#what-follows-for-concurrent-writers) | Conditional | The same ID and intent preserve the recorded result in a retained history with a faithful operation index. |
+| 16 · [Rename decisions](NAMING.md#what-verus-verifies) | Proved | The phase and retry gates, batch driver and completion check enforce their contracts for the supplied evidence. |
+| 16 · [Exclusive destinations](NAMING.md) | Conditional | The volume must retain occupied names, provide exclusive creation and honor synchronization. The adapter must bind the right paths to the checked decisions. |
+| 16 · [Rename report](NAMING.md#read-the-local-report) | Tested | Process exits test the JSON Lines sequence. The local report can be changed or deleted and does not prove which files are still present. |
 | Future availability and freshness | Outside | An isolated copy cannot reveal a completely hidden suffix or guarantee a future read. |
 
 ## Threat scenarios
