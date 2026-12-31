@@ -78,7 +78,7 @@ fn win_info(
     // SAFETY: the preceding call initialized the structure on success.
     Ok(unsafe { info.assume_init() })
 }
-fn identity(path: &Path, f: &File) -> Result<Id> {
+pub(crate) fn file_id(f: &File) -> Result<[u64; 2]> {
     #[cfg(unix)]
     let ids = {
         use std::os::unix::fs::MetadataExt;
@@ -93,6 +93,13 @@ fn identity(path: &Path, f: &File) -> Result<Id> {
             (u64::from(m.nFileIndexHigh) << 32) | u64::from(m.nFileIndexLow),
         ]
     };
+    Ok(ids)
+}
+pub(crate) fn directory_id(path: &Path) -> Result<[u64; 2]> {
+    file_id(&directory(path)?)
+}
+fn identity(path: &Path, f: &File) -> Result<Id> {
+    let ids = file_id(f)?;
     crypto::hash(
         &crate::record::encode(
             36,
@@ -106,6 +113,9 @@ fn identity(path: &Path, f: &File) -> Result<Id> {
     )
 }
 pub(crate) fn checked_file(path: &Path) -> Result<File> {
+    checked_regular(path, MAX_OBJECT as u64)
+}
+pub(crate) fn checked_regular(path: &Path, maximum: u64) -> Result<File> {
     let mut opt = OpenOptions::new();
     opt.read(true);
     #[cfg(target_os = "macos")]
@@ -124,7 +134,7 @@ pub(crate) fn checked_file(path: &Path) -> Result<File> {
     }
     let file = opt.open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || linked(&meta) || meta.len() > MAX_OBJECT as u64 {
+    if !meta.is_file() || linked(&meta) || meta.len() > maximum {
         return Err(invalid("invalid object handle"));
     }
     #[cfg(unix)]

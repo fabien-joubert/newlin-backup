@@ -44,6 +44,14 @@ Let n count entries, f files, L UTF-8 path bytes and B logical file bytes. The e
 
 On the real two-million-entry V3 fixture, validation and replay of the tree catalog took one source scan. The largest accounted sort batch used 4,194,302 bytes under a 4 MiB limit. Temporary writes totaled 923,130,837 bytes including merges. This run used the default read cache. It verified the restore order and the 300,000 children in the large subdirectory without installing two million files on the host. A separate complete audit verified all 2,000,000 versions.
 
+## Resuming a tree
+
+For [resume_tree](RESTORE.md#resume-an-interrupted-tree), let n count selected entries, w the largest sibling group, m the files still to install, H the local bytes hashed including attempted aliases and D the bytes decoded for installation. A fresh restore decodes every file. Resume keeps the O(n log(n + 1)) catalog sort and adds O(H + D) byte work and expected O(n + A) local name and identity checks for A additional attempts. Every pass rechecks the selection and destination. Changed names can add local reads even on a complete tree.
+
+With ordinary scratch storage and a healthy backend, preparation reads n manifests. Each private sort row and deferred entry carries an additional 32-byte digest. The writer normally reopens m manifests and fetches only their required content. Parity, explicit rescans and retries can add work. A repeated local S3 test with three files including a suffix collision needed three object reads and three manifest ranges (2,018 bytes) to reuse all files. The corresponding fresh restore used four object reads and nine ranges (3,550 bytes). Neither issued a LIST or a write. These are fixture observations, not billing bounds.
+
+The local hash buffer uses 128 KiB. Sets of filesystem identities for current siblings and top-level directories take O(w) additional memory outside the sort budget. A single flat directory can therefore require O(n) identities. Resume synchronizes new renames one at a time to establish distinct destinations before testing the next candidate. The existing tree API retains its batching policy.
+
 ## Snapshot navigation
 
 `snapshot_info` and the list of snapshot headers do not open entry manifests. The older `entries` API retains a vector and a separate ordered name map for one snapshot. It never needs all raw manifests in memory at once. For two million entries with 64-byte average names, two copies of the names and two 32-byte IDs already account for 384,000,000 bytes. Vector slots, timestamps, tree nodes, allocator overhead and caches add to that estimate. On a cold S3 view, the inventory alone needs two million manifest range reads, plus V3 index requests. A named stream restore opens the selected manifest again. Tree restore validates the full catalog using a bounded external sort. A previously known version has always bypassed the inventory.

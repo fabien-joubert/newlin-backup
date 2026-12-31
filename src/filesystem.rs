@@ -4,6 +4,8 @@ use crate::{backup::Transaction, *};
 mod naming;
 mod queue;
 mod report;
+mod resume;
+pub use resume::{ResumeAction, ResumeEvent, ResumeReport};
 pub(crate) mod tree;
 pub use report::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
 use std::{
@@ -191,7 +193,7 @@ fn set_directory_time(path: &Path, time: SystemTime) -> Result<()> {
 
 impl<S: ReadStore> Repository<S> {
     /// Restore into a new or empty private directory. An interrupted restore can
-    /// leave complete files. Retry into a fresh destination, never overwrite.
+    /// leave complete files. Use resume_tree to recheck them in place.
     /// Resolves n entries with n lookups and O(n log(n+1)) name comparisons, then verifies each
     /// file in O(bytes) decoding time. Uses bounded metadata batches and encrypted spill.
     /// Colliding names are adapted and recorded in a local JSON Lines report.
@@ -238,7 +240,13 @@ impl<S: ReadStore> Repository<S> {
         if options.batch_size == 0 {
             return Err(invalid("empty rename batch"));
         }
-        let mut catalog = browse::RestoreCatalog::prepare(
+        let resuming = matches!(&policy, tree::Policy::Resume(_));
+        let prepare = if resuming {
+            browse::RestoreCatalog::prepare_resume
+        } else {
+            browse::RestoreCatalog::prepare
+        };
+        let mut catalog = prepare(
             self,
             id,
             BrowseOptions {
@@ -273,14 +281,16 @@ impl<S: ReadStore> Repository<S> {
         if self
             .store
             .local_root()
-            .is_some_and(|repo| root.starts_with(repo))
+            .is_some_and(|repo| root.starts_with(repo) || (resuming && repo.starts_with(&root)))
         {
             return Err(invalid("cannot restore into the repository"));
         }
         match fs::symlink_metadata(&root) {
             Ok(_) => {
                 disk::dir(&root)?;
-                if fs::read_dir(&root)?.next().transpose()?.is_some() {
+                if resuming {
+                    check_source(&root, self.store.local_root())?;
+                } else if fs::read_dir(&root)?.next().transpose()?.is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
                         "restore destination not empty",

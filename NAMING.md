@@ -16,7 +16,7 @@ Use a new or empty private directory with an existing parent. Control it and its
 
 The algorithm tries readable numbers before the extension. It can shorten a stem at a UTF-8 boundary or use a short numbered name. If the parent cannot accommodate the path or staging file, look for a short path in a dedicated directory such as `.steady-recovered`. This directory also gets a distinct name if necessary. Two files with identical bytes still get separate names. The report records the requested destination spelling. A filesystem can present its own normalized spelling when listing a directory.
 
-A permission failure, full disk, invalid catalog, failed authentication or uncertain installation stops the operation. A failed tree restore can leave completed files, directories and temporary data. Keep them separate and retry in a fresh directory. Single-file output paths supplied by the caller must work exactly as given. Restricted reads, opaque streams and [salvage exports](SALVAGE.md) keep their existing rules.
+A permission failure, full disk, invalid catalog, failed authentication or uncertain installation stops the operation. A failed tree restore can leave completed files, directories and temporary data. Use [resume_tree](RESTORE.md#resume-an-interrupted-tree) to verify existing files in a private destination. Old reports are preserved. Resume regenerates candidate names and verifies their contents independently. Single-file output paths supplied by the caller must work exactly as given. Restricted reads, opaque streams and [salvage exports](SALVAGE.md) keep their existing rules.
 
 ## Use the Rust API
 

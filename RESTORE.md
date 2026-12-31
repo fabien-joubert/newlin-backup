@@ -41,11 +41,45 @@ The result is ordered by publication, oldest first. An empty list is valid for a
 Use the complete snapshot ID, including its random suffix. Check `snapshot_info(id)`. Use `entries(id)` when you need the full inventory and its global manifest checks. Names and version IDs belong to this particular backup. Choose the tree or streams path according to its kind.
 
 - **One tree file.** [Browse the snapshot](NAVIGATION.md) and call `view.restore_file("photos/a.jpg", "recovered.jpg")?`. Use an explicit new destination. If uniqueness is uncertain, inspect `view.lookup` and select a recoverable version explicitly.
-- **Directory tree.** Call `restore_reported(id, destination, None)` with a new or empty private directory under an existing parent. Inspect the returned integrity report. A separate [local name report](NAMING.md) records automatically changed paths. After interruption keep completed files separate and retry in a fresh destination.
+- **Directory tree.** Call `restore_reported(id, destination, None)` with a new or empty private directory under an existing parent. Inspect the returned integrity report. A separate [local name report](NAMING.md) records automatically changed paths. After interruption, [resume the same tree](#resume-an-interrupted-tree).
 - **Named stream.** Call `restore_reported((id, name), writer, None)`. Use a private temporary output. Accept the data and returned metadata only on success. A stream name is an application identifier, never a trusted filesystem path.
 - **Known version.** Call `restore_reported(version_id, writer, None)` for a single version. A version handle selects content but grants no access on its own.
 
 A successful full restore verifies the bytes captured for the selected version. A partial read checks only the data it touches. See [what bitwise equality means](ARCHITECTURE.md#bitwise-restoration).
+
+## Resume an interrupted tree
+
+Reopen the repository and supply the **same snapshot ID** and private destination. Stop other writers first. A normal tree restore still requires a new or empty folder. Only the explicit resume operation accepts existing contents.
+
+```rust,no_run
+use steady_backup::{ReadStore, Repository, SnapshotId};
+
+fn resume<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<()> {
+    let report = repo.resume_tree(id, "restored")?;
+    println!("{} files verified locally, {} restored",
+             report.reused_files, report.restored_files);
+    if let Some(path) = report.tree.report_path {
+        println!("New path changes in {path:?}");
+    }
+    Ok(())
+}
+```
+
+The reader validates the complete tree catalog and the selected V3 manifests. It carries each authenticated 32-byte digest through the local sort. The repository needs no new object or checkpoint. You can resume an ordinary restore that began before this API existed.
+
+| Destination state | Action |
+| --- | --- |
+| Missing file | Decode the full version, verify it and publish exclusively. An interrupted staging file is never accepted as a prefix. |
+| Existing file of the expected length | Read to EOF and compare BLAKE2b-256 with the authenticated digest. An equal timestamp or length alone cannot establish equality. Matching files keep their local metadata. |
+| Different length, digest or entry type | Keep the local entry. Try the normal [alternative names](NAMING.md), verifying an existing candidate before reusing it. If necessary, install a fresh copy under a free name. |
+| Existing directory | Check its type and descend. Directory modification times are applied on exit. Unrelated files and abandoned temporary files remain in place. |
+| Link, read error or failed authentication | A link on the selected path, a hard-linked file offered for reuse or an inconclusive read stops the pass. Keep completed files and resolve the problem before retrying. |
+
+For example, a local edit to `notes.txt` survives. The selected bytes may appear in `notes (2).txt`. A further pass checks that copy too. Aliases on case-insensitive or Unicode-normalizing filesystems cannot make one physical file count twice among siblings. The resolver follows its own candidate order. It never trusts a previous JSON Lines report to choose a path. If names, volume rules or occupants change, it may choose a new path. It does not search arbitrary locations for moved files.
+
+Use `resume_tree_with_options` for one `ResumeEvent` per completed entry, including previously renamed paths. Compare `event.entry.name` with `event.path` and inspect `event.action`. Callbacks run during the pass and can return an error to stop. Only a successful return covers the whole tree. Inspect the returned integrity report for repository damage and parity recoveries. A new rename report covers newly attempted name changes on this pass. Use a fresh custom report path each time.
+
+Keep the tree and its ancestors private and stable throughout, including during callbacks. File identities must be stable and distinct on the destination filesystem. A second interruption can leave additional completed entries. Resume repeats local checks each time. It does not guarantee that the repository still holds readable payloads for files verified locally. Use an [integrity audit](INTEGRITY.md) for that question. See [resume costs](ALGORITHMS.md#resuming-a-tree).
 
 ## If objects are damaged
 

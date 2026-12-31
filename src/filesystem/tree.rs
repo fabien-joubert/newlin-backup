@@ -71,6 +71,7 @@ fn check(path: &Path, kind: EntryKind) -> Result<Option<RenameReason>> {
 }
 pub(crate) enum Policy<'a> {
     Direct,
+    Resume(resume::Session<'a>),
     Trial(&'a mut preview::Names),
     Planned(
         &'a preview::Names,
@@ -92,9 +93,10 @@ impl Policy<'_> {
         }
         Ok(())
     }
-    fn installed(&mut self, e: &SnapshotEntry, to: &str) -> Result<()> {
+    fn installed(&mut self, root: &Path, e: &SnapshotEntry, to: &str) -> Result<()> {
         match self {
             Self::Direct => Ok(()),
+            Self::Resume(state) => state.installed(root, e, to),
             Self::Trial(names) => names.save(&e.name, to),
             Self::Planned(names, _, emit) => {
                 let expected = names.path(&e.name)?;
@@ -144,6 +146,7 @@ fn install<S: ReadStore>(
 }
 
 struct Change {
+    digest: Option<Digest>,
     entry: SnapshotEntry,
     to: String,
     reason: RenameReason,
@@ -270,7 +273,14 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                     let path = self.log.root.join(&dir);
                     match probe(&path)? {
                         Some(RenameReason::Shortened) => break,
-                        Some(_) => (),
+                        Some(_) => {
+                            if let Policy::Resume(state) = &self.policy
+                                && state.recovery_dir(&path)?
+                            {
+                                self.recovered = Some(dir);
+                                break;
+                            }
+                        }
                         None => match create_dir(&path) {
                             Ok(()) => {
                                 disk::sync_dir(self.log.root)?;
@@ -294,12 +304,35 @@ impl<S: ReadStore> Writer<'_, '_, S> {
             .clone()
             .ok_or_else(|| invalid("cannot create recovery directory"))
     }
+    // Only try names produced by the writer itself. The JSON Lines report
+    // may be incomplete or altered and never authorizes a path.
+    fn reuse(&mut self, entry: &SnapshotEntry, to: &str, digest: Option<Digest>) -> Result<bool> {
+        let Policy::Resume(state) = &mut self.policy else {
+            return Ok(false);
+        };
+        if !state.reuse(
+            self.log.root,
+            entry,
+            to,
+            digest.ok_or_else(|| invalid("missing authenticated digest"))?,
+        )? {
+            return Ok(false);
+        }
+        if self.originals_done && entry.kind == EntryKind::Directory {
+            self.stack.last_mut().unwrap().mapping.push(record::encode(
+                1010,
+                &[entry.name.as_bytes(), to.as_bytes()],
+            ))?;
+        }
+        Ok(true)
+    }
     fn alternative(
         &mut self,
         e: &SnapshotEntry,
         reason: RenameReason,
         again: bool,
-    ) -> Result<(String, RenameReason)> {
+        digest: Option<Digest>,
+    ) -> Result<Option<(String, RenameReason)>> {
         let name = split(&e.name).1;
         if reason == RenameReason::Collision {
             let (stem, ext) = match name.rfind('.') {
@@ -321,7 +354,10 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                 }
                 let to = join(&self.parent().to, &format!("{}{suffix}", &stem[..end]));
                 match check(&self.log.root.join(&to), e.kind)? {
-                    None => return Ok((to, reason)),
+                    None => return Ok(Some((to, reason))),
+                    Some(RenameReason::Collision) if self.reuse(e, &to, digest)? => {
+                        return Ok(None);
+                    }
                     Some(RenameReason::Shortened) => break,
                     _ => (),
                 }
@@ -333,14 +369,17 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                 let to = join(&self.parent().to, &format!("~{id}"));
                 match check(&self.log.root.join(&to), e.kind)? {
                     None => {
-                        return Ok((
+                        return Ok(Some((
                             to,
                             if reason == RenameReason::Collision {
                                 reason
                             } else {
                                 RenameReason::Shortened
                             },
-                        ));
+                        )));
+                    }
+                    Some(RenameReason::Collision) if self.reuse(e, &to, digest)? => {
+                        return Ok(None);
                     }
                     Some(RenameReason::Shortened) => break,
                     _ => (),
@@ -351,20 +390,33 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         loop {
             let to = join(&dir, &self.number()?.to_string());
             match check(&self.log.root.join(&to), e.kind)? {
-                None => return Ok((to, RenameReason::Recovered)),
+                None => return Ok(Some((to, RenameReason::Recovered))),
+                Some(RenameReason::Collision) if self.reuse(e, &to, digest)? => return Ok(None),
                 Some(RenameReason::Collision) => (),
                 _ => return Err(invalid("recovery path too long")),
             }
         }
     }
 
-    fn defer(&mut self, entry: &SnapshotEntry, reason: RenameReason) -> Result<()> {
-        self.deferred.push(browse::restore_encode(
-            u64::from(reason == RenameReason::Collision),
-            entry,
-        )?)
+    fn defer(
+        &mut self,
+        entry: &SnapshotEntry,
+        reason: RenameReason,
+        digest: Option<Digest>,
+    ) -> Result<()> {
+        let mut row = browse::restore_encode(u64::from(reason == RenameReason::Collision), entry)?;
+        if let Some(d) = digest {
+            row.extend_from_slice(&d.0);
+        }
+        self.deferred.push(row)
     }
-    fn submit(&mut self, entry: SnapshotEntry, to: String, reason: RenameReason) -> Result<()> {
+    fn submit(
+        &mut self,
+        entry: SnapshotEntry,
+        to: String,
+        reason: RenameReason,
+        digest: Option<Digest>,
+    ) -> Result<()> {
         let cost = entry.name.capacity() + to.capacity() + 2 * size_of::<Change>();
         if !self.batch.is_empty()
             && (self.batch.len() == self.log.options.batch_size
@@ -374,12 +426,18 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         }
         self.bytes += cost;
         self.batch.push(Change {
+            digest,
             entry,
             to,
             reason,
             serial: 0,
             refusal: None,
         });
+        // A later alias must see the identity of this installation before
+        // trying to reuse it. Ordinary restores keep the configured batching.
+        if matches!(self.policy, Policy::Resume(_)) {
+            self.flush()?;
+        }
         Ok(())
     }
     fn flush(&mut self) -> Result<()> {
@@ -401,13 +459,15 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         for mut c in changes {
             while let Some(reason) = c.refusal {
                 if !self.originals_done {
-                    self.defer(&c.entry, reason)?;
+                    self.defer(&c.entry, reason, c.digest)?;
                     break;
                 }
                 if c.reason == RenameReason::Recovered && reason != RenameReason::Collision {
                     return Err(invalid("unusable recovery path"));
                 }
-                let (next, why) = self.alternative(&c.entry, reason, true)?;
+                let Some((next, why)) = self.alternative(&c.entry, reason, true, c.digest)? else {
+                    break;
+                };
                 if next == c.to {
                     return Err(invalid("inconsistent name refusal"));
                 }
@@ -431,7 +491,7 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                     &[c.entry.name.as_bytes(), c.to.as_bytes()],
                 ))?;
             }
-            self.policy.installed(&c.entry, &c.to)?;
+            self.policy.installed(self.log.root, &c.entry, &c.to)?;
             self.log.changed += 1;
             (self.log.notify)(&RenameEvent {
                 original: c.entry.name,
@@ -443,7 +503,7 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         }
         Ok(())
     }
-    fn child(&mut self, e: SnapshotEntry) -> Result<()> {
+    fn child(&mut self, e: SnapshotEntry, digest: Option<Digest>) -> Result<()> {
         let (parent, part) = split(&e.name);
         if self.parent().from != parent || !naming::permitted(self.originals_done, false) {
             return Err(invalid("unexpected restore parent"));
@@ -452,10 +512,18 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         if let Policy::Planned(names, ExecutionMode::Strict, _) = &self.policy
             && names.path(&e.name)? != inherited
         {
-            return self.defer(&e, RenameReason::Collision);
+            return self.defer(&e, RenameReason::Collision, digest);
+        }
+        if matches!(self.policy, Policy::Resume(_))
+            && let Some(reason) = probe(&self.log.root.join(&inherited))?
+        {
+            if reason == RenameReason::Collision && self.reuse(&e, &inherited, digest)? {
+                return Ok(());
+            }
+            return self.defer(&e, reason, digest);
         }
         if self.parent().to != parent {
-            self.submit(e, inherited, RenameReason::Parent)?;
+            self.submit(e, inherited, RenameReason::Parent, digest)?;
         } else {
             self.policy.permitted(&e, &e.name)?;
             if let Some(reason) = install(
@@ -467,9 +535,9 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                 if matches!(self.policy, Policy::Planned(_, ExecutionMode::Strict, _)) {
                     return Err(io::Error::other("strict path refused"));
                 }
-                self.defer(&e, reason)?;
+                self.defer(&e, reason, digest)?;
             } else {
-                self.policy.installed(&e, &e.name)?;
+                self.policy.installed(self.log.root, &e, &e.name)?;
             }
         }
         Ok(())
@@ -478,7 +546,15 @@ impl<S: ReadStore> Writer<'_, '_, S> {
         self.flush()?;
         self.originals_done = true;
         while let Some(data) = self.deferred.next()? {
-            let row = browse::restore_decode(self.log.id, &data)?;
+            let (raw, digest) = if matches!(self.policy, Policy::Resume(_)) {
+                let (raw, tail) = data
+                    .split_last_chunk::<32>()
+                    .ok_or_else(|| invalid("missing deferred digest"))?;
+                (raw, Some(Digest(*tail)))
+            } else {
+                (data.as_slice(), None)
+            };
+            let row = browse::restore_decode(self.log.id, raw)?;
             let why = if row.rank == 1 {
                 RenameReason::Collision
             } else {
@@ -507,15 +583,21 @@ impl<S: ReadStore> Writer<'_, '_, S> {
                     };
                     (to, reason)
                 } else {
-                    self.alternative(&row.entry, why, false)?
+                    let Some(choice) = self.alternative(&row.entry, why, false, digest)? else {
+                        continue;
+                    };
+                    choice
                 };
             if !naming::permitted(self.originals_done, true) {
                 return Err(invalid("early rename"));
             }
-            self.submit(row.entry, to, reason)?;
+            self.submit(row.entry, to, reason, digest)?;
         }
         self.flush()?;
         self.deferred = self.budget.queue();
+        if let Policy::Resume(state) = &mut self.policy {
+            state.finish_group();
+        }
         Ok(())
     }
     fn leave(&mut self) -> Result<()> {
@@ -587,8 +669,8 @@ pub(crate) fn restore<'a, 'p, S: ReadStore>(
         unique: 0,
         originals_done: false,
     };
-    catalog.walk(|row| match row {
-        TreeRow::Child(e) => writer.child(e),
+    catalog.walk_restore(|row, digest| match row {
+        TreeRow::Child(e) => writer.child(e, digest),
         TreeRow::Enter(e) => writer.enter(e),
     })?;
     writer.finish_children()?;

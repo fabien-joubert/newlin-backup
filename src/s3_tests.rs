@@ -1246,7 +1246,16 @@ fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
         std::fs::read(renamed.join("conflict (2)"))?,
         b"conflict (2)"
     );
-    println!("original {exact:?}, suffix {changed:?}");
+    crate::filesystem::fault::SIMULATE.set(true);
+    let resumed = fresh.resume_tree(id, &renamed);
+    crate::filesystem::fault::SIMULATE.set(false);
+    let resumed = resumed?;
+    assert_eq!((resumed.reused_files, resumed.restored_files), (3, 0));
+    let reused = server.traffic();
+    reused.check_reads();
+    assert_eq!(reused.ranges('p'), 3);
+    assert!(reused.bytes < exact.bytes);
+    println!("original {exact:?}, suffix {changed:?}, resumed {reused:?}");
     std::fs::remove_dir_all(dir)
 }
 

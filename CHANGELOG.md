@@ -4,6 +4,8 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- [Resume an interrupted tree restore](RESTORE.md#resume-an-interrupted-tree) by checking existing files against the chosen snapshot. Preserve conflicts and avoid downloading content already verified locally.
+
 - [Preview a restore](PREVIEW.md) before writing. Inspect paths, space by volume and conflicts. Limit remote reads, resume a session and choose adaptive or strict installation. Existing V3 repositories need no changes.
 - Keep conflicting snapshot names distinct on restore. Emit path changes and a local JSON Lines report, verify the naming and batch rules with Verus, and [bound the catalog sort](NAMING.md) without changing V3.
 

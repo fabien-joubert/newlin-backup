@@ -69,6 +69,7 @@ pub(crate) struct Catalog<'a, S: ReadStore> {
     rows: Vec<Item>,
     runs: Vec<Run>,
     rescan: bool,
+    digests: bool,
     truncated: bool,
     pub(crate) stats: SortStats,
     pub(crate) peak: u64,
@@ -82,7 +83,16 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
         options: BrowseOptions,
         allow_rescan: bool,
     ) -> Result<Self> {
-        Self::scan(repo, id, options, allow_rescan, &mut |_| Ok(()))
+        Self::scan(repo, id, options, allow_rescan, false, &mut |_| Ok(()))
+    }
+
+    pub(crate) fn prepare_resume(
+        repo: &'a Repository<S>,
+        id: SnapshotId,
+        options: BrowseOptions,
+        allow_rescan: bool,
+    ) -> Result<Self> {
+        Self::scan(repo, id, options, allow_rescan, true, &mut |_| Ok(()))
     }
 
     pub(crate) fn preview(
@@ -141,6 +151,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
                     rows: sort.batch.into_sorted_vec(),
                     runs: sort.runs,
                     rescan: false,
+                    digests: false,
                     truncated: false,
                     stats: sort.stats,
                     peak: sort.peak,
@@ -150,7 +161,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
                 // A failed spill read is local. A bad parent, duplicate name
                 // or count is a catalog failure even after a spill.
                 local = false;
-                catalog.walk_checked(&mut local, |_| Ok(()))?;
+                catalog.walk_checked(&mut local, |_, _| Ok(()))?;
                 Ok(catalog)
             })();
             match attempt {
@@ -160,7 +171,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
             }
         }
         let mut scanned = 0u64;
-        Self::scan(repo, id, options, allow_rescan, &mut |_| {
+        Self::scan(repo, id, options, allow_rescan, false, &mut |_| {
             scanned += 1;
             if scanned == 1 || scanned.is_multiple_of(1024) {
                 progress(DryRunEvent::Progress(scanned))?;
@@ -174,6 +185,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
         id: SnapshotId,
         options: BrowseOptions,
         allow_rescan: bool,
+        digests: bool,
         progress: &mut dyn FnMut(u64) -> Result<()>,
     ) -> Result<Self> {
         options.check()?;
@@ -188,6 +200,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
             rows: Vec::new(),
             runs: Vec::new(),
             rescan: false,
+            digests,
             truncated: false,
             stats: SortStats::default(),
             peak: 0,
@@ -226,17 +239,29 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
         let mut sort = Sorter::new(self.options, self.repo.store.local_root());
         sort.after = after;
         self.stats.scans += 1;
-        scan_owner(self.repo, self.info, self.options, &mut |rank, e| {
-            progress(rank)?;
-            for marker in [false, true] {
-                if marker && e.kind != EntryKind::Directory {
-                    continue;
+        scan_manifests(
+            self.repo,
+            self.info,
+            self.options,
+            &mut |rank, e, digest| {
+                progress(rank)?;
+                for marker in [false, true] {
+                    if marker && e.kind != EntryKind::Directory {
+                        continue;
+                    }
+                    let mut row = item(rank, e, marker)?;
+                    // This suffix is private to the encrypted restore sort. V3
+                    // manifests already authenticate it. Never take it from an index.
+                    if self.digests {
+                        row.0.reserve_exact(32);
+                        row.0.extend_from_slice(&digest.0);
+                    }
+                    sort.push(row).inspect_err(|_| *scratch_failed = true)?;
                 }
-                let row = item(rank, e, marker)?;
-                sort.push(row).inspect_err(|_| *scratch_failed = true)?;
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+            |_| Ok(()),
+        )?;
         sort.prepare().inspect_err(|_| *scratch_failed = true)?;
         self.peak = self.peak.max(sort.peak);
         self.live = sort.live;
@@ -252,19 +277,38 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
     pub(crate) fn count(&self) -> u64 {
         self.info.entries
     }
-    pub(crate) fn walk(&mut self, visit: impl FnMut(TreeRow) -> Result<()>) -> Result<()> {
+    pub(crate) fn walk(&mut self, mut visit: impl FnMut(TreeRow) -> Result<()>) -> Result<()> {
+        self.walk_checked(&mut false, |row, _| visit(row))
+    }
+    pub(crate) fn walk_restore(
+        &mut self,
+        visit: impl FnMut(TreeRow, Option<Digest>) -> Result<()>,
+    ) -> Result<()> {
         self.walk_checked(&mut false, visit)
     }
     fn walk_checked(
         &mut self,
         local: &mut bool,
-        mut visit: impl FnMut(TreeRow) -> Result<()>,
+        mut visit: impl FnMut(TreeRow, Option<Digest>) -> Result<()>,
     ) -> Result<()> {
         let mut check = Check::default();
+        let id = self.info.id;
+        let digests = self.digests;
+        let mut accept = |raw: &[u8]| {
+            let (record, digest) = if digests {
+                let (record, digest) = raw
+                    .split_last_chunk::<32>()
+                    .ok_or_else(|| invalid("missing sort digest"))?;
+                (record, Some(Digest(*digest)))
+            } else {
+                (raw, None)
+            };
+            visit(check.row(id, record)?, digest)
+        };
         if !self.runs.is_empty() {
             for row in merge(&self.runs).inspect_err(|_| *local = true)? {
                 let row = row.inspect_err(|_| *local = true)?;
-                visit(check.row(self.info.id, &row.0)?)?;
+                accept(&row.0)?;
             }
         } else {
             if self.rescan && self.rows.is_empty() {
@@ -272,7 +316,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
             }
             loop {
                 for row in &self.rows {
-                    visit(check.row(self.info.id, &row.0)?)?;
+                    accept(&row.0)?;
                 }
                 if !self.rescan {
                     break;

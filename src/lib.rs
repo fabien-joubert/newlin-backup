@@ -208,7 +208,10 @@ mod filesystem;
 mod preview;
 pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};
 pub use catalog::{EntryKind, SnapshotEntry, SnapshotId, SnapshotInfo, SnapshotKind};
-pub use filesystem::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
+pub use filesystem::{
+    RenameEvent, RenameReason, ResumeAction, ResumeEvent, ResumeReport, TreeRestoreOptions,
+    TreeRestoreReport,
+};
 pub use preview::{
     DryRun, DryRunEvent, DryRunLevel, DryRunOptions, DryRunReport, DryRunStatus, ExecutionMode,
     PathRisk, PlanIssue, PlanResult, PlannedEntry, RestorePlan, VolumeEstimate,

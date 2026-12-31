@@ -24,6 +24,12 @@ Call `repo.dry_run_tree(id, "restored", Default::default())?` and then `advance`
 
 The [dry run example](../../../PREVIEW.md) shows how to list files, resume a pause and decide whether to restore.
 
+## Continue after a power cut
+
+Reopen the backup, choose the same snapshot and keep the restore folder private. Call `repo.resume_tree(id, "restored")?`. Steady Backup checks each existing file against the snapshot and restores missing files. If you edited a file, your edit stays in place. Look for the saved version under a free name.
+
+Check `reused_files`, `restored_files` and `tree.report_path` in the [resume report](../../../RESTORE.md#resume-an-interrupted-tree).
+
 ## When two names collide
 
 If your disk treats `Photo.jpg` and `photo.jpg` as one name, Steady Backup keeps both files. One receives a free name such as `photo (2).jpg`. Look for `.steady-renames.jsonl` or a numbered variant in the restored folder. It lists changed paths in cleartext. Protect it like the files. If nothing changes, no report is created.
@@ -40,4 +46,4 @@ On success, the files in `restored` match the bytes saved in that snapshot. Open
 
 Before restoring, you can [check a file or snapshot](../../../INTEGRITY.md) or [compare a saved file with a local file](../../../DIFF.md).
 
-On error, some files may already exist. Keep the original backup, fix the problem and retry in a fresh folder. If damage prevents a full restore, [inventory the files you can still recover](../../../SALVAGE.md).
+On error, some files may already exist. Keep the original backup, fix the problem and resume in the same private folder. If damage prevents a full restore, [inventory the files you can still recover](../../../SALVAGE.md).

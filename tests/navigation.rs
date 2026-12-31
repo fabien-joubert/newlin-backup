@@ -632,3 +632,182 @@ fn preview_fast_does_not_certify_lost_content() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn resume_after_stop_rechecks_local_bytes_and_skips_payloads() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let snap = tree(&mut repo, 0)?;
+    let out = Scratch::new()?;
+    let dest = out.0.join("restore");
+    let mut written = 0;
+    let interrupted = repo.resume_tree_with_options(
+        snap.id,
+        &dest,
+        Default::default(),
+        |ev| {
+            assert_eq!(ev.action, ResumeAction::Installed);
+            if ev.entry.kind == EntryKind::File {
+                written += 1;
+                if written == 9 {
+                    return Err(io::Error::other("stop"));
+                }
+            }
+            Ok(())
+        },
+        None,
+    );
+    assert!(interrupted.is_err());
+    assert_eq!(written, 9);
+    drop(repo);
+    let read = Repository::open_read_only(store.clone(), KEY)?;
+    assert!(read.restore_tree(snap.id, &dest).is_err());
+    let changed = dest.join("photos/photo-02");
+    let original_time = fs::metadata(&changed)?.modified()?;
+    fs::write(&changed, b"edit")?;
+    fs::File::options()
+        .write(true)
+        .open(&changed)?
+        .set_modified(original_time)?;
+    let truncated = dest.join("photos/photo-04");
+    fs::write(&truncated, b"")?;
+    fs::write(dest.join(".stage-leftover"), b"keep")?;
+    store.remove_index();
+    store.reset();
+    let mut changed_paths = Vec::new();
+    let (r, _) = read
+        .resume_tree_with_options(
+            snap.id,
+            &dest,
+            Default::default(),
+            |e| {
+                if e.entry.name != e.path {
+                    changed_paths.push(e.path.to_string());
+                }
+                Ok(())
+            },
+            None,
+        )
+        .map_err(|e| e.cause)?;
+    assert_eq!((r.reused_files, r.restored_files), (7, 24));
+    assert_eq!((r.reused_bytes, r.restored_bytes), (28, 99));
+    assert_eq!(r.tree.changed, 2);
+    assert_eq!(
+        changed_paths,
+        ["photos/photo-02 (2)", "photos/photo-04 (2)"]
+    );
+    assert_eq!(fs::read(changed)?, b"edit");
+    assert_eq!(fs::read(truncated)?, b"");
+    assert_eq!(fs::read(dest.join(&changed_paths[0]))?, [2, 255, 0, 13]);
+    assert_eq!(fs::read(dest.join(&changed_paths[1]))?, [4, 255, 0, 13]);
+    assert_eq!(fs::read(dest.join(".stage-leftover"))?, b"keep");
+    assert_eq!(fs::read(dest.join("photos/nested/private"))?, b"private");
+    let old_report = r.tree.report_path.unwrap();
+    fs::write(&old_report, b"untrusted, incomplete report")?;
+    store.reset();
+    let again = read.resume_tree(snap.id, &dest)?;
+    assert_eq!((again.reused_files, again.restored_files), (31, 0));
+    assert!(again.tree.report_path.is_none());
+    assert_eq!(fs::read(old_report)?, b"untrusted, incomplete report");
+    assert!(!dest.join("photos/photo-02 (3)").exists());
+    Ok(())
+}
+
+#[test]
+fn resume_reads_one_manifest_per_original_and_handles_encrypted_spill() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let snap = tree(&mut repo, 150)?;
+    let out = Scratch::new()?;
+    repo.restore_tree(snap.id, &out.0)?;
+    let original = store.data.0.lock().unwrap().clone();
+    store.reset();
+    let options = TreeRestoreOptions {
+        metadata_bytes: 16384,
+        ..Default::default()
+    };
+    let (report, _) = repo
+        .resume_tree_with_options(snap.id, &out.0, options, |_| Ok(()), None)
+        .map_err(|e| e.cause)?;
+    assert!(report.tree.catalog.spill_bytes > 0);
+    assert_eq!(report.reused_files, 181);
+    assert_eq!(report.reused_bytes, 127);
+    assert_eq!(report.restored_files, 0);
+    assert_eq!(store.count('p'), snap.entries as usize);
+    assert_eq!(*store.data.0.lock().unwrap(), original);
+    Ok(())
+}
+
+#[test]
+fn resume_obeys_selected_snapshot_and_checks_catalog_first() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let input = Scratch::new()?;
+    let out = Scratch::new()?;
+    fs::write(input.0.join("v"), b"AAAA")?;
+    let old = repo.backup_tree(&input.0)?.id;
+    fs::write(input.0.join("v"), b"BBBB")?;
+    let new = repo.backup_tree(&input.0)?.id;
+    repo.restore_tree(new, &out.0)?;
+    assert_eq!(repo.resume_tree(old, &out.0)?.restored_files, 1);
+    assert_eq!(fs::read(out.0.join("v"))?, b"BBBB");
+    assert_eq!(fs::read(out.0.join("v (2)"))?, b"AAAA");
+    assert_eq!(repo.resume_tree(old, &out.0)?.reused_files, 1);
+    assert_eq!(repo.resume_tree(new, &out.0)?.reused_files, 1);
+    store
+        .data
+        .0
+        .lock()
+        .unwrap()
+        .retain(|k, _| !k.starts_with('p'));
+    let missing = out.0.join("never-created");
+    assert!(repo.resume_tree(old, &missing).is_err());
+    assert!(!missing.exists());
+    assert!(repo.resume_tree(new, &out.0).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_refuses_symlinks_and_hardlinks() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let mut repo = Repository::init(Store::default(), KEY)?;
+    let snap = tree(&mut repo, 0)?;
+    let dir = Scratch::new()?;
+    let other = Scratch::new()?;
+    symlink(&other.0, dir.0.join("photos"))?;
+    assert!(repo.resume_tree(snap.id, &dir.0).is_err());
+    assert!(fs::read_dir(&other.0)?.next().is_none());
+    fs::remove_file(dir.0.join("photos"))?;
+    fs::create_dir(dir.0.join("photos"))?;
+    fs::write(other.0.join("data"), [0, 255, 0, 13])?;
+    fs::hard_link(other.0.join("data"), dir.0.join("photos/photo-00"))?;
+    assert!(repo.resume_tree(snap.id, &dir.0).is_err());
+    assert_eq!(fs::read(other.0.join("data"))?, [0, 255, 0, 13]);
+    Ok(())
+}
+
+#[test]
+fn resume_rechecks_large_local_files_and_uses_parity_for_missing_ones() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    repo.set_parity(Parity::Ten);
+    let src = Scratch::new()?;
+    let out = Scratch::new()?;
+    let body = vec![19u8; 3 * 128 * 1024 + 5];
+    fs::write(src.0.join("data"), &body)?;
+    fs::write(src.0.join("missing"), b"verified")?;
+    let id = repo.backup_tree(&src.0)?.id;
+    fs::write(out.0.join("data"), &body)?;
+    let pack = store.keys('p').pop().unwrap();
+    store.data.0.lock().unwrap().remove(&pack);
+    let (result, evidence) = repo
+        .resume_tree_with_options(id, &out.0, Default::default(), |_| Ok(()), None)
+        .map_err(|e| e.cause)?;
+    assert_eq!(result.reused_bytes, body.len() as u128);
+    assert_eq!(result.restored_bytes, 8);
+    assert_eq!(fs::read(out.0.join("missing"))?, b"verified");
+    assert!(!evidence.incidents.is_empty());
+    assert!(store.data.get(&pack)?.is_none());
+    Ok(())
+}

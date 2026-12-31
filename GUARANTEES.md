@@ -34,6 +34,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 16 · [Rename report](NAMING.md#read-the-local-report) | Tested | Process exits test the JSON Lines sequence. The local report can be changed or deleted and does not prove which files are still present. |
 | 17 · [Preview decisions](PREVIEW.md#what-verus-checks) | Proved | Release requires validation and the expected count. Readiness excludes pauses and blockers. Strict comparison requires identical path bytes. |
 | 17 · [Dry run](PREVIEW.md) | Tested | Destination writes require explicit probes or execution. Space and names are estimates. Execution rechecks the selection and destination. The filesystem and private working directories must be trustworthy. |
+| 18 · [Resume a tree](RESTORE.md#resume-an-interrupted-tree) | Tested | Existing files must match the selected manifest length and digest. Conflicts are preserved. Tests interrupt the writer before and after publication and exercise repeated checks. Requires stable private paths, reliable file identities and digest collision resistance. |
 | Future availability and freshness | Outside | An isolated copy cannot reveal a completely hidden suffix or guarantee a future read. |
 
 ## Threat scenarios

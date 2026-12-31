@@ -179,6 +179,11 @@ fn recovery_and_custom_report() -> Result<()> {
             assert_eq!(event.restored, "conflict (3)");
         }
     }
+    let resumed = repo.resume_tree(id, &out)?;
+    assert_eq!((resumed.reused_files, resumed.restored_files), (5, 0));
+    assert!(!out.join(".steady-recovered-3").exists());
+    assert!(repo.resume_tree(id, &lab.0).is_err());
+    assert!(repo.resume_tree(id, lab.0.join("objects/invalid")).is_err());
     let retry = lab.0.join("retry");
     assert!(
         repo.restore_tree_with_options(id, &retry, options, |_| Ok(()), None)
@@ -265,7 +270,7 @@ fn crash_at_report_boundary() -> Result<()> {
         panic!("missing cut");
     }
     let lab = Lab::new()?;
-    fixture(&lab.0, &["conflict", "conflict (2)"])?;
+    let (repo, id) = fixture(&lab.0, &["conflict", "conflict (2)"])?;
     for (i, step) in [
         "before-intentions",
         "after-intentions",
@@ -290,6 +295,15 @@ fn crash_at_report_boundary() -> Result<()> {
         assert!(!text.contains("\"complete\""));
         assert!(!dir.join("conflict (4)").exists());
         assert_eq!(fs::read(dir.join("conflict (2)"))?, b"conflict (2)");
+        filesystem::fault::SIMULATE.set(true);
+        let resumed = repo.resume_tree(id, &dir)?;
+        assert_eq!(resumed.reused_files, if i >= 2 { 2 } else { 1 });
+        assert_eq!(resumed.restored_files, u64::from(i < 2));
+        assert_eq!(fs::read(dir.join("conflict (3)"))?, b"conflict");
+        assert!(!dir.join("conflict (4)").exists());
+        assert_eq!(fs::read_to_string(dir.join(".steady-renames.jsonl"))?, text);
+        assert_eq!(repo.resume_tree(id, &dir)?.restored_files, 0);
+        filesystem::fault::SIMULATE.set(false);
     }
     Ok(())
 }
@@ -482,8 +496,12 @@ fn preview_case_unicode_and_nested_aliases() -> Result<()> {
     observed
         .into_plan()?
         .execute(ExecutionMode::Strict, |_| Ok(()))?;
-    for (name, to) in rows {
+    for (name, to) in &rows {
         assert_eq!(fs::read(dest.join(to))?, name.as_bytes());
     }
+    let report = repo.resume_tree(id, &dest)?;
+    assert_eq!(report.restored_files, 0);
+    assert_eq!(report.reused_files, rows.len() as u64);
+    assert!(report.tree.report_path.is_none());
     Ok(())
 }

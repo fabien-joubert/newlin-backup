@@ -260,7 +260,7 @@ def api(directory):
              "its signature, guarantees and costs. Enable the `s3` feature for remote storage.", "",
              "[Create a repository](API-Repository.md#init) · "
              "[Back up](API-RepositoryWriter.md#backup) · "
-             "[Restore](API-Repository.md#restore) · [Salvage](API-Salvage.md#open) · "
+             "[Restore](API-Repository.md#restore) · [Resume](API-Repository.md#resume_tree) · [Salvage](API-Salvage.md#open) · "
              "[Browse a snapshot](NAVIGATION.md) · [Compare backups](DIFF.md) · "
              "[Verify integrity](INTEGRITY.md)", "",
              "A [writer](API-RepositoryWriter.md) also has the read methods of "

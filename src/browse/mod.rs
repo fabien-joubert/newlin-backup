@@ -120,13 +120,15 @@ fn scan_owner<S: ReadStore>(
     options: BrowseOptions,
     add: &mut dyn FnMut(u64, &SnapshotEntry) -> Result<()>,
 ) -> Result<()> {
-    scan_manifests(repo, info, options, add, |_| Ok(()))
+    scan_manifests(repo, info, options, &mut |rank, e, _| add(rank, e), |_| {
+        Ok(())
+    })
 }
 fn scan_manifests<S: ReadStore>(
     repo: &Repository<S>,
     info: SnapshotInfo,
     options: BrowseOptions,
-    add: &mut dyn FnMut(u64, &SnapshotEntry) -> Result<()>,
+    add: &mut dyn FnMut(u64, &SnapshotEntry, Digest) -> Result<()>,
     mut visit: impl FnMut(file::Manifest) -> Result<()>,
 ) -> Result<()> {
     let seq = info.id.sequence();
@@ -142,15 +144,15 @@ fn scan_manifests<S: ReadStore>(
         if rank > info.entries || k != catalog::row(seq, rank) {
             return Err(invalid("catalog rank gap"));
         }
-        let file = session.open_file(array(v)?)?;
+        let file = session.open_file(array(v)?)?.into_manifest();
         let e = file
-            .metadata()
+            .info
             .entry
             .as_ref()
             .ok_or_else(|| invalid("missing membership"))?;
         membership(info, e)?;
-        add(rank, e)?;
-        visit(file.into_manifest())?;
+        add(rank, e, file.digest)?;
+        visit(file)?;
         Ok(true)
     })?;
     if rank != info.entries {
@@ -172,7 +174,7 @@ pub(crate) fn checked_entries<S: ReadStore>(
         repo,
         info,
         options,
-        &mut |rank, e| names.add(rank, e),
+        &mut |rank, e, _| names.add(rank, e),
         visit,
     )?;
     sort::ordered(
