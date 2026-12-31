@@ -36,6 +36,12 @@ If your disk treats `Photo.jpg` and `photo.jpg` as one name, Steady Backup keeps
 
 For exact names, restore the snapshot on a compatible disk. See [the report and examples](../../../NAMING.md).
 
+## Check the restored folder
+
+Call `repo.verify_restored_tree(id, "restored", DiffMode::Fast, visitor)?` to check the original names and read every matching file from disk. The visitor receives identical, missing, different, extra and unreadable entries. Use `report.is_match()` for the final answer.
+
+If a plan renames files, use `plan.execute_tree` and call `verify` on its result. Choose `DiffMode::Verify` to compare bytes directly with the backup. See [both examples](../../../RESTORE.md#verify-a-restored-folder).
+
 ## Restore just one file
 
 For one file, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`. Choose a new destination. You can also [list a folder or resume a long search](../../../NAVIGATION.md).

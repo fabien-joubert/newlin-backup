@@ -18,7 +18,7 @@ pub(super) fn inside_new_root(root: &Path, report: &Path) -> bool {
         && fs::symlink_metadata(root).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
-pub(super) fn check_scratch(
+pub(crate) fn check_scratch(
     store: &impl ReadStore,
     dest: Option<&Path>,
     dir: &Path,

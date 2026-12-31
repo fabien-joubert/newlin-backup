@@ -62,6 +62,9 @@ impl ReadStore for Store {
     }
     fn range(&self, key: &str, start: usize, len: usize) -> Result<Vec<u8>> {
         self.record(key, len);
+        if self.fail.load(Ordering::SeqCst) == b'R' && key.starts_with('p') && len > 8192 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         self.data.range(key, start, len)
     }
     fn location(&self) -> Result<Id> {
@@ -809,5 +812,211 @@ fn resume_rechecks_large_local_files_and_uses_parity_for_missing_ones() -> Resul
     assert_eq!(fs::read(out.0.join("missing"))?, b"verified");
     assert!(!evidence.incidents.is_empty());
     assert!(store.data.get(&pack)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn verify_restored_tree_reads_local_bytes_and_exact_names() -> Result<()> {
+    use RestoreStatus::*;
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let snap = tree(&mut repo, 1)?;
+    let out = Scratch::new()?;
+    repo.restore_tree(snap.id, &out.0)?;
+    let original = store.data.0.lock().unwrap().clone();
+    store.reset();
+    let summary = repo.verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |_| Ok(()))?;
+    assert!(summary.is_match());
+    assert_eq!(summary.identical, snap.entries);
+    assert_eq!(store.count('p'), snap.entries as usize);
+
+    let file = out.0.join("photos/photo-00");
+    let time = file.metadata()?.modified()?;
+    fs::write(&file, [0, 254, 0, 13])?;
+    fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(time)?;
+    fs::remove_dir_all(out.0.join("photos/nested"))?;
+    fs::rename(out.0.join("empty"), out.0.join("stage"))?;
+    fs::rename(out.0.join("stage"), out.0.join("EMPTY"))?;
+    fs::remove_file(out.0.join("other-0000"))?;
+    fs::create_dir(out.0.join("other-0000"))?;
+    fs::write(out.0.join("other-0000/new"), [])?;
+    for mode in [DiffMode::Fast, DiffMode::Verify] {
+        let mut rows = std::collections::BTreeMap::new();
+        let summary = repo.verify_restored_tree(snap.id, &out.0, mode, |item| {
+            assert!(rows.insert(item.path, item.status).is_none());
+            Ok(())
+        })?;
+        assert!(!summary.is_match());
+        assert_eq!(
+            (
+                summary.different,
+                summary.extra,
+                summary.missing,
+                summary.unreadable
+            ),
+            (2, 2, 3, 0)
+        );
+        assert_eq!(summary.identical, snap.entries - 5);
+        for (name, status) in [
+            ("photos/photo-00", Different),
+            ("photos/photo-01", Identical),
+            ("photos/nested/private", Missing),
+            ("empty", Missing),
+            ("EMPTY", Extra),
+            ("other-0000", Different),
+            ("other-0000/new", Extra),
+        ] {
+            assert_eq!(rows[std::path::Path::new(name)], status);
+        }
+    }
+    assert_eq!(fs::read(file)?, [0, 254, 0, 13]);
+    assert_eq!(*store.data.0.lock().unwrap(), original);
+    Ok(())
+}
+
+#[test]
+fn verify_restored_tree_aborts_on_catalog_failure_or_cancellation() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    let snap = tree(&mut repo, 0)?;
+    let out = Scratch::new()?;
+    let err = repo
+        .verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |_| {
+            Err(io::ErrorKind::Interrupted.into())
+        })
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    store
+        .data
+        .0
+        .lock()
+        .unwrap()
+        .retain(|k, _| !k.starts_with('p'));
+    assert!(
+        repo.verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |_| panic!("catalog gap"))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_restored_tree_never_descends_into_links_or_loses_native_names() -> Result<()> {
+    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    let mut repo = Repository::init(Store::default(), KEY)?;
+    let snap = tree(&mut repo, 0)?;
+    let out = Scratch::new()?;
+    repo.restore_tree(snap.id, &out.0)?;
+    fs::rename(out.0.join("photos/nested"), out.0.join("outside"))?;
+    symlink("../outside", out.0.join("photos/nested"))?;
+    symlink(".", out.0.join("loop"))?;
+    let native = if cfg!(target_os = "macos") {
+        // APFS requires well-formed UTF-8. This character is outside V3.
+        PathBuf::from("extra:local")
+    } else {
+        PathBuf::from(std::ffi::OsString::from_vec(vec![0xff]))
+    };
+    fs::write(out.0.join(&native), [])?;
+    let mut rows = std::collections::BTreeMap::new();
+    let summary = repo.verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |item| {
+        assert!(rows.insert(item.path, item.status).is_none());
+        Ok(())
+    })?;
+    assert_eq!(
+        (summary.different, summary.missing, summary.extra),
+        (1, 1, 4)
+    );
+    assert_eq!(rows[&native], RestoreStatus::Extra);
+    assert_eq!(
+        rows[std::path::Path::new("photos/nested/private")],
+        RestoreStatus::Missing
+    );
+    assert_eq!(
+        rows[std::path::Path::new("outside/private")],
+        RestoreStatus::Extra
+    );
+    Ok(())
+}
+
+#[test]
+fn verify_restored_tree_payload_failure_is_a_gap_and_other_files_continue() -> Result<()> {
+    let store = Store::default();
+    let mut repo = Repository::init(store.clone(), KEY)?;
+    repo.set_parity(Parity::Off);
+    let src = Scratch::new()?;
+    let out = Scratch::new()?;
+    let mut body = Vec::new();
+    for _ in 0..1024 {
+        body.extend(OperationId::generate()?.0);
+    }
+    fs::write(src.0.join("a"), &body)?;
+    fs::write(src.0.join("b"), [0])?;
+    let id = repo.backup_tree(&src.0)?.id;
+    repo.restore_tree(id, &out.0)?;
+    store.fail.store(b'R', Ordering::SeqCst);
+    assert!(
+        repo.verify_restored_tree(id, &out.0, DiffMode::Fast, |_| Ok(()))?
+            .is_match()
+    );
+    let mut seen = Vec::new();
+    let report = repo.verify_restored_tree(id, &out.0, DiffMode::Verify, |event| {
+        seen.push((event.path, event.status));
+        Ok(())
+    })?;
+    assert!(!report.is_match());
+    assert_eq!((report.unreadable, report.identical), (1, 1));
+    assert_eq!(seen[0].0, PathBuf::from("a"));
+    assert!(matches!(seen[0].1, RestoreStatus::Unreadable(_)));
+    assert_eq!(seen[1], ("b".into(), RestoreStatus::Identical));
+    Ok(())
+}
+
+#[test]
+fn verify_restored_tree_empty_root_and_mutation_do_not_hide_extras() -> Result<()> {
+    let mut repo = Repository::init(Store::default(), KEY)?;
+    let dir = Scratch::new()?;
+    let root = dir.0.join("root");
+    let moved = dir.0.join("moved");
+    fs::create_dir(&root)?;
+    let id = repo.backup_tree(&root)?.id;
+    let summary = repo.verify_restored_tree(id, &root, DiffMode::Fast, |_| Ok(()))?;
+    assert!(summary.is_match());
+    assert_eq!(summary.identical, 0);
+    fs::write(root.join("extra"), [])?;
+    assert!(
+        repo.verify_restored_tree(id, &root, DiffMode::Fast, |_| fs::rename(&root, &moved))
+            .is_err()
+    );
+    let summary = repo.verify_restored_tree(id, &moved, DiffMode::Fast, |_| Ok(()))?;
+    assert_eq!(summary.extra, 1);
+    assert!(!summary.is_match());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_restored_tree_access_gaps_are_not_missing() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = Repository::init(Store::default(), KEY)?;
+    let snap = tree(&mut repo, 0)?;
+    let out = Scratch::new()?;
+    repo.restore_tree(snap.id, &out.0)?;
+    let dir = out.0.join("photos/nested");
+    let file = out.0.join("photos/photo-00");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000))?;
+    // A privileged process can still read entries with mode 000.
+    let denied =
+        u64::from(fs::read_dir(&dir).is_err()) * 2 + u64::from(fs::File::open(&file).is_err());
+    let result = repo.verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |_| Ok(()));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    let report = result?;
+    assert_eq!((report.unreadable, report.missing), (denied, 0));
+    assert_eq!(report.identical, snap.entries - denied);
+    assert_eq!(report.is_match(), denied == 0);
     Ok(())
 }

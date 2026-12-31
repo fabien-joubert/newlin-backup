@@ -36,6 +36,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 17 · [Dry run](PREVIEW.md) | Tested | Destination writes require explicit probes or execution. Space and names are estimates. Execution rechecks the selection and destination. The filesystem and private working directories must be trustworthy. |
 | 18 · [Resume a tree](RESTORE.md#resume-an-interrupted-tree) | Tested | Existing files must match the selected manifest length and digest. Conflicts are preserved. Tests interrupt the writer before and after publication and exercise repeated checks. Requires stable private paths, reliable file identities and digest collision resistance. |
 | 19 · [Source diagnostics](ARCHITECTURE.md#diagnosing-a-source) | Tested | The standalone check makes no repository requests. A source problem aborts checked publication. Tests cover link cycles, unreadable entries, invalid names and a disappearing file. Inaccessible subtrees and concurrent changes limit coverage. |
+| 20 · [Read back a restore](RESTORE.md#verify-a-restored-folder) | Tested | Check native names and paired file bytes against authenticated manifests or direct streams. A read gap prevents a match. Requires a stable private tree. A completed plan can account for confirmed aliases. |
 | Future availability and freshness | Outside | An isolated copy cannot reveal a completely hidden suffix or guarantee a future read. |
 
 ## Threat scenarios

@@ -4,6 +4,8 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- [Verify a restored folder](RESTORE.md#verify-a-restored-folder) against the selected snapshot or confirmed plan paths. Compare local bytes by authenticated digest or direct file diff.
+
 - [Diagnose a source folder](scripts/manual/guide/backup.md#check-a-folder-first) without repository I/O or collect issues during a single checked backup. A rejected source cannot publish a snapshot.
 
 - [Resume an interrupted tree restore](RESTORE.md#resume-an-interrupted-tree) by checking existing files against the chosen snapshot. Preserve conflicts and avoid downloading content already verified locally.

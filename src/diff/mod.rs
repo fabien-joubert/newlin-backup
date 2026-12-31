@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bytes;
 mod catalog;
 mod history;
+mod restored;
 mod snapshots;
 pub use bytes::{ByteChange, ByteRange, DiffBytes, DiffFile, diff_files};
 pub use history::{HistoryGroup, HistoryItem, diff_repositories};
+pub use restored::{RestoreCheck, RestoreStatus, RestoreVerification, RestoredTree};
 pub use snapshots::{EntryChange, diff_snapshots};
 
 /// One pinned repository or the union of explicitly selected reader deliveries.
@@ -19,13 +21,13 @@ pub enum DiffView<'a, S: ReadStore> {
     Granted(&'a Reader<S>, &'a [u64]),
 }
 
-/// How much data to check during snapshot and history comparisons.
+/// How much data to check during snapshot, history and restored tree comparisons.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum DiffMode {
-    /// Authenticate manifests and compare declared content digests. Payload availability is unknown.
+    /// Authenticate manifests and compare declared content digests. Restored trees also hash local files. Repository payload availability is unknown.
     #[default]
     Fast,
-    /// Also restore every selected entry into a sink and validate length and digest.
+    /// Also restore selected payloads. For a restored tree, compare paired files byte for byte.
     Verify,
 }
 

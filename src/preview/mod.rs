@@ -17,7 +17,7 @@ pub(crate) mod gates;
 mod run;
 pub use destination::VolumeEstimate;
 use destination::*;
-pub(crate) use destination::{Names, PrivateDir};
+pub(crate) use destination::{Names, PrivateDir, check_scratch};
 
 /// The strongest evidence requested for this selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

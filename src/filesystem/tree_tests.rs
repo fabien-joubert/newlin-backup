@@ -505,3 +505,71 @@ fn preview_case_unicode_and_nested_aliases() -> Result<()> {
     assert!(report.tree.report_path.is_none());
     Ok(())
 }
+
+#[test]
+fn verify_restored_plan_uses_confirmed_names_and_recovery_paths() -> Result<()> {
+    let lab = Lab::new()?;
+    let (repo, id) = fixture(
+        &lab.0,
+        &[
+            "conflict/",
+            "conflict/file",
+            "no-room/",
+            "no-room/x",
+            ".steady-renames.jsonl",
+            ".steady-recovered",
+        ],
+    )?;
+    for (name, mode, probe) in [
+        ("adaptive", ExecutionMode::Adaptive, false),
+        ("strict", ExecutionMode::Strict, true),
+    ] {
+        let dest = lab.0.join(name);
+        let mut run = repo.dry_run_tree(
+            id,
+            &dest,
+            DryRunOptions {
+                probe,
+                ..Default::default()
+            },
+        )?;
+        filesystem::fault::SIMULATE.set(probe);
+        let summary = run.advance(|_| Ok(()))?;
+        assert!(summary.is_ready());
+        filesystem::fault::SIMULATE.set(true);
+        let installed = run.into_plan()?.execute_tree(mode, |_| Ok(()));
+        filesystem::fault::SIMULATE.set(false);
+        let installed = installed?;
+        assert_eq!(installed.report().changed, 3);
+        let mut moved = None;
+        let check = installed.verify(DiffMode::Fast, |event| {
+            if event
+                .expected
+                .as_ref()
+                .is_some_and(|e| e.name == "no-room/x")
+            {
+                moved = Some(event.path);
+            }
+            Ok(())
+        })?;
+        assert!(check.is_match(), "{check:?}");
+        assert_eq!(check.identical, 6);
+        assert!(
+            !repo
+                .verify_restored_tree(id, &dest, DiffMode::Fast, |_| Ok(()))?
+                .is_match()
+        );
+        let moved = dest.join(moved.unwrap());
+        fs::write(moved.with_file_name("new"), b"extra")?;
+        fs::write(&moved, b"wrong")?;
+        fs::write(
+            installed.report().report_path.as_ref().unwrap(),
+            b"fake paths",
+        )?;
+        fs::write(dest.join(".steady-renames.jsonl"), b"changed")?;
+        let check = installed.verify(DiffMode::Verify, |_| Ok(()))?;
+        assert_eq!((check.different, check.extra), (2, 1));
+        assert!(!check.is_match());
+    }
+    Ok(())
+}

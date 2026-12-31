@@ -54,23 +54,40 @@ fn copy_external(input: impl Read, expected: u64, out: &mut dyn Write) -> Result
     Ok(())
 }
 
+// Keep the same bounded EOF probe and replacement checks for file diffs
+// and local restore checks, including files reported to have zero length.
+fn read_external<T>(path: &Path, read: impl FnOnce(&std::fs::File, u64) -> Result<T>) -> Result<T> {
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.is_file() || disk::linked(&before) {
+        return Err(invalid("expected an ordinary file"));
+    }
+    let input = filesystem::source_file(path, &before)?;
+    let result = read(&input, before.len())?;
+    if !filesystem::same(&before, &input.metadata()?)?
+        || !filesystem::same(&before, &std::fs::symlink_metadata(path)?)?
+    {
+        return Err(invalid("external file changed during comparison"));
+    }
+    Ok(result)
+}
+
+pub(super) fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<(Id, u64)> {
+    read_external(path, |file, size| {
+        let result = resume::fingerprint_buffered(&mut file.take(size.saturating_add(1)), buffer)?;
+        if result.1 != size {
+            return Err(invalid("external file length changed during comparison"));
+        }
+        Ok(result)
+    })
+}
+
 impl<'a> DiffFile<'a> {
     /// Open an ordinary file once at comparison time. Check identity, length and metadata
     /// before and after the O(bytes) streaming read with bounded buffers. Use a stable file
     /// for a consistent point in time. Concurrent edits can escape metadata checks.
     pub fn external(path: &'a Path) -> Self {
         Self(Box::new(move |out| {
-            let before = std::fs::symlink_metadata(path)?;
-            if !before.is_file() {
-                return Err(invalid("expected an ordinary file"));
-            }
-            let input = filesystem::source_file(path, &before)?;
-            copy_external(&input, before.len(), out)?;
-            if !filesystem::same(&before, &input.metadata()?)?
-                || !filesystem::same(&before, &std::fs::symlink_metadata(path)?)?
-            {
-                return Err(invalid("external file changed during comparison"));
-            }
+            read_external(path, |input, size| copy_external(input, size, out))?;
             Ok(DiffSide::default())
         }))
     }

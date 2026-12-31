@@ -83,6 +83,8 @@ Replaying a response checks evidence from an earlier observation. It can include
 
 ## Execute only after review
 
+To [check the restored folder](RESTORE.md#verify-a-restored-folder) against the names actually installed, choose `plan.execute_tree(mode, callback)` and keep its result. This tree-only variant retains confirmed name changes for repeated verification.
+
 If `report.is_ready()` and the issues are acceptable, consume the session with `run.into_plan()?`. Editing a report cannot change the plan. For a stream call `plan.execute_stream(writer)`. Discard partial output on error. For a filesystem restore call `plan.execute(mode, callback)`.
 
 - `ExecutionMode::Adaptive` is the default policy. If the filesystem rejects the second spelling in `Photo.jpg` and `photo.jpg`, it may install `photo (2).jpg`. Observe `Renamed` and `Deviation` events and the [rename report](NAMING.md). Explicit file paths remain exact.

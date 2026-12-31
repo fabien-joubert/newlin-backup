@@ -112,11 +112,17 @@ fn fingerprint(input: &mut (impl Read + Seek)) -> Result<(Id, u64)> {
     Ok(result)
 }
 pub(crate) fn fingerprint_stream(input: &mut dyn Read) -> Result<(Id, u64)> {
+    fingerprint_buffered(input, &mut Zeroizing::new(vec![0; 65536]))
+}
+
+pub(crate) fn fingerprint_buffered(input: &mut dyn Read, data: &mut [u8]) -> Result<(Id, u64)> {
+    if data.is_empty() {
+        return Err(invalid("empty fingerprint buffer"));
+    }
     let mut state = State::new(None, 32).map_err(failure)?;
     let mut len = 0u64;
-    let mut data = Zeroizing::new(vec![0; 65536]);
     loop {
-        let n = input.read(&mut data)?;
+        let n = input.read(data)?;
         if n == 0 {
             break;
         }

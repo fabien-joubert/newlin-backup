@@ -52,6 +52,14 @@ With ordinary scratch storage and a healthy backend, preparation reads n manifes
 
 The local hash buffer uses 128 KiB. Sets of filesystem identities for current siblings and top-level directories take O(w) additional memory outside the sort budget. A single flat directory can therefore require O(n) identities. Resume synchronizes new renames one at a time to establish distinct destinations before testing the next candidate. The existing tree API retains its batching policy.
 
+## Checking a restored tree
+
+[Read-back verification](RESTORE.md#verify-a-restored-folder) reuses the authenticated restore sort, the external file reader and the file diff engine. Let n be the number of snapshot entries, d the number of observed disk entries, w the maximum directory width, r the number of confirmed renames, L the local bytes in paired files and B their saved plaintext bytes. With bounded path lengths and ordinary encrypted scratch, the catalog needs O(n log(n + 1)) comparisons. Exact sibling sets add O((n + d) log(w + 2)) comparisons. The plan handle adds O(n log(r + 2)) lookups. Blocked subtrees can add O(n log(n + 1)) work. A name is consumed once, so a filesystem alias cannot satisfy two entries.
+
+Fast adds O(L) byte work with a reusable 64 KiB buffer. On a healthy repository this pass normally reads n manifest ranges plus index lookups and no file payloads. Verify adds O(L + B) byte work with bounded diff buffers. Each paired file starts a separate comparison, reopens its version and fetches required blocks. Deduplicated versions can repeat block reads. Both modes repeat catalog validation even after a successful installation. Recovery, explicit rescans, retries and backend caching change request counts.
+
+Memory includes the catalog batch and merge buffers, O(w) sibling names, O(r) retained path pairs, pending inaccessible directory IDs, diagnostics and the active traversal of disk-only subtrees. In the worst case the local sets can use O(n + d) space. A flat folder with millions of files still needs one set of names. The catalog byte limit applies to sort batches only. Encrypted runs can require O(n) scratch space at fixed path bounds.
+
 ## Snapshot navigation
 
 `snapshot_info` and the list of snapshot headers do not open entry manifests. The older `entries` API retains a vector and a separate ordered name map for one snapshot. It never needs all raw manifests in memory at once. For two million entries with 64-byte average names, two copies of the names and two 32-byte IDs already account for 384,000,000 bytes. Vector slots, timestamps, tree nodes, allocator overhead and caches add to that estimate. On a cold S3 view, the inventory alone needs two million manifest range reads, plus V3 index requests. A named stream restore opens the selected manifest again. Tree restore validates the full catalog using a bounded external sort. A previously known version has always bypassed the inventory.

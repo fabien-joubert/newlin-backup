@@ -12,6 +12,8 @@ To see whether a saved file has changed, compare it directly with a local file o
 
 Each call stands alone. A quick comparison of 1,000 files might find 12 changed names. Pass just one pair of version IDs to `diff_files` to examine that file.
 
+For a complete local restore, [check the folder](RESTORE.md#verify-a-restored-folder) with `verify_restored_tree` or the completed plan handle. Use the reported snapshot version and local path with `diff_files` for offsets within a changed file.
+
 ## Compare a file
 
 `DiffView::version` selects a saved version directly. Use `named` with the full snapshot ID and exact name when you only have a path. You can compare the same name on two dates, different names in one snapshot, or versions in different repositories.

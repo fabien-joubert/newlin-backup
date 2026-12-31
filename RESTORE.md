@@ -81,6 +81,54 @@ Use `resume_tree_with_options` for one `ResumeEvent` per completed entry, includ
 
 Keep the tree and its ancestors private and stable throughout, including during callbacks. File identities must be stable and distinct on the destination filesystem. A second interruption can leave additional completed entries. Resume repeats local checks each time. It does not guarantee that the repository still holds readable payloads for files verified locally. Use an [integrity audit](INTEGRITY.md) for that question. See [resume costs](ALGORITHMS.md#resuming-a-tree).
 
+## Verify a restored folder
+
+Choose the exact tree snapshot. Keep the folder and its ancestors private and stable, including during callbacks. Verification reopens the directory and reads local files. It never writes to the destination or repairs the repository.
+
+```rust,no_run
+use steady_backup::{DiffMode, ReadStore, Repository, RestoreStatus, SnapshotId};
+
+fn check<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<bool> {
+    let report = repo.verify_restored_tree(id, "restored", DiffMode::Fast, |item| {
+        if item.status != RestoreStatus::Identical {
+            eprintln!("{:?} {:?}", item.path, item.status);
+        }
+        Ok(())
+    })?;
+    Ok(report.is_match())
+}
+```
+
+**When the plan chooses names**, retain the result of `execute_tree`. This replaces the ordinary execution call for that restore. Reuse the handle for later checks in the same process.
+
+```rust,no_run
+use steady_backup::{DiffMode, ExecutionMode, ReadStore, RestorePlan};
+
+fn install_and_check<S: ReadStore>(plan: RestorePlan<'_, S>) -> std::io::Result<bool> {
+    let installed = plan.execute_tree(ExecutionMode::Adaptive, |_| Ok(()))?;
+    let report = installed.verify(DiffMode::Verify, |item| {
+        let original = item.expected.as_ref().map(|e| e.name.as_str());
+        eprintln!("{original:?} -> {:?} {:?}", item.path, item.status);
+        Ok(())
+    })?;
+    Ok(report.is_match())
+}
+```
+
+The handle keeps confirmed renames, including descendants, relocated entries and adaptive changes. Strict execution works too. Only the generated report's regular-file path and the recovery container itself are excluded. Its children are checked. The local JSON Lines file has no authority over the comparison. After restart or without a handle, `verify_restored_tree` checks literal snapshot names. An alias then appears as a missing original and an extra path. A local report also counts as extra.
+
+| Status | Meaning |
+| --- | --- |
+| `Identical` | Exact destination name and type, with matching file content. Directory children have separate results. |
+| `Missing` | The expected spelling is absent. A missing directory also leaves its expected descendants missing. |
+| `Different` | Bytes or entry type differ. A link at an expected path is a type change. |
+| `Extra` | A local name has no expected entry. Extra directories are traversed. Extra file contents are outside the comparison. |
+| `Unreadable(kind)` | A required read failed or was unstable. An inaccessible subtree leaves expected descendants uncertain. Other checks continue. |
+
+Both modes authenticate the full catalog before reporting paths. **Fast** hashes each paired local file through EOF and compares its length and BLAKE2b-256 digest with the authenticated manifest. This relies on collision resistance and makes no assertion about current payload availability. **Verify** uses [diff_files](DIFF.md#compare-a-file) on the saved version and the reopened file. A failed stream invalidates that comparison even after a difference was observed. Missing and type-changed entries do not trigger payload downloads. For a repository-wide check use [audit](INTEGRITY.md).
+
+Use `is_match()` after successful completion. Counts include files and directories and exclude the root. A root, catalog, scratch or callback failure aborts the pass and leaves earlier events provisional. Inspect `report.source` for repository incidents and recoveries, separately from the installation's `installed.integrity`. No links are traversed. Timestamps, permissions, hard-link relationships and durability are outside the comparison. Concurrent modifications may escape detection. See [costs and memory limits](ALGORITHMS.md#checking-a-restored-tree).
+
 ## If objects are damaged
 
 Owner reads can reconstruct covered objects in memory. An operation can return the exact original bytes and report damaged storage at the same time. Inspect the incidents even after a successful restore. The reader automatically tries [historical protection](PARITY.md#search-older-protection) when current protection cannot supply the bytes.

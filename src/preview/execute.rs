@@ -101,3 +101,46 @@ impl<S: ReadStore> DryRun<'_, S> {
         }
     }
 }
+
+impl<'a, S: ReadStore> RestorePlan<'a, S> {
+    /// Execute a tree plan and retain confirmed name changes for repeatable
+    /// read-back checks. Same work as execute plus O(r log(r+1)) comparisons
+    /// and storage for r changed paths. Reject other targets before writing.
+    pub fn execute_tree(
+        self,
+        mode: ExecutionMode,
+        mut emit: impl FnMut(DryRunEvent) -> Result<()>,
+    ) -> Result<RestoredTree<'a, S>> {
+        let Target::Tree(repo, id) = self.0.target else {
+            return Err(invalid("expected a tree restore plan"));
+        };
+        let root = self
+            .0
+            .dest
+            .clone()
+            .ok_or_else(|| invalid("missing destination"))?;
+        let options = self.0.options.tree.clone();
+        let mut changes = BTreeMap::new();
+        let PlanResult::Tree(tree, integrity) = self.execute(mode, |event| {
+            if let DryRunEvent::Renamed(change) = &event {
+                changes.insert(
+                    change.original.clone(),
+                    (change.restored.clone(), change.reason),
+                );
+            }
+            emit(event)
+        })?
+        else {
+            unreachable!("checked tree target")
+        };
+        Ok(RestoredTree {
+            repo,
+            id,
+            root,
+            options,
+            changes,
+            tree,
+            integrity,
+        })
+    }
+}

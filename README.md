@@ -31,6 +31,8 @@ Open `dist/steady-backup-v3/index.html` or extract `dist/steady-backup-v3.zip`. 
 
 ## Compare backups
 
+[Verify a restored folder](RESTORE.md#verify-a-restored-folder) with `verify_restored_tree`. A completed tree plan can also check the names actually installed, including automatic renames.
+
 Use [three read-only comparisons](DIFF.md) independently on local and S3 storage. Start with `diff_repositories` for the history or `diff_snapshots` for paths. Both compare authenticated manifests by default. Select `DiffMode::Verify` to check availability. Use `diff_files` for byte offsets and optional plaintext fragments.
 
 ```rust,no_run
