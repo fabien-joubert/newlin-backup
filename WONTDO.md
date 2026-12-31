@@ -1,0 +1,2 @@
+- No CLI, TUI, GUI, or website. These belong in separate repositories. This repository focuses on the Rust library.
+- No backup scheduling.
