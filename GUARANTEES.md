@@ -100,19 +100,9 @@ The verifier sorts versions by physical pack, joins catalog ranks with authentic
 
 ## What the reference page proof covers
 
-The Verus prototype checks the Rust decoder and decision loop used by `pack::entries` in `src/pack/layout.rs`. Its input is one page split into 120-byte rows, a trailing byte count, a depth and two absolute offsets. Each row begins with a big-endian exclusive end. The contract covers every 64-bit offset and both acceptance and rejection.
+Verus checks the page validator and the ordered assembly of a full restore. A separate induction over the validated tree shows that every saved byte position belongs to exactly one leaf. Under the block and output contracts, every successful assembly step extends the correct prefix. See [mathematical proofs](PROOFS.md) for the exact statements, assumptions, mutation results and source code.
 
-The validator succeeds exactly when the following conditions hold. On success it returns the same sequence of rows.
-
-- There are no trailing bytes, the depth is at most eight and there are at most 512 rows.
-- An empty page has depth zero and both offsets zero.
-- Starting at the lower bound, every end advances strictly and stays within the upper bound. The final end equals that bound. At depth zero, each step is at most 4 MiB.
-
-The loop invariant relates the current position to every row consumed so far. The proof uses a base-256 definition of an offset independent of the executable shifts. The validation still takes O(rows) time and O(1) auxiliary space. Normal builds omit the proof code.
-
-**Boundary.** Rust tests check the call to `as_chunks`, forwarding the trailing length and returning a borrowed slice. Verus starts at the split rows. The proof trusts the contract, verifier, solver, standard models and compiler. It says nothing about the authenticity of the other 112 bytes, consistency between pages, storage reads or the final file digest. Those checks remain necessary for a complete restore.
-
-**Mutation experiment.** Truncating a length to 32 bits let a 4 GiB + 1 byte leaf look like one byte. The original six unit tests missed this injected fault. Verus rejected it, and a seventh test now catches it using a single 120-byte row. Conversely, an adapter that discards trailing bytes passed the proof and failed the unit tests. The final tests detected all twelve selected faults. Verus rejected all eleven inside its scope. Both accepted an equivalent change from `depth > 8` to `depth >= 9`. These counts describe the selected mutations only.
+Slice splitting, authentication, decoding, worker routing and the concrete writer remain trust boundaries. An interrupted stream may have delivered bytes even when verification fails.
 
 ## Advanced rollback checks
 

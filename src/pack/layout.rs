@@ -137,6 +137,79 @@ pub(crate) fn entries(
     check(rows, tail.len(), depth, start, limit)
 }
 
+// Model only the shape and validated boundaries of a full traversal. Each
+// child is the page authenticated for the corresponding parent reference.
+#[cfg(verus_keep_ghost)]
+verus! {
+struct Page {
+    rows: Seq<[u8; ENTRY]>,
+    children: Seq<Page>,
+}
+
+spec fn complete(p: Page, depth: u8, lo: int, hi: int) -> bool
+    decreases depth
+{
+    &&& 0 <= lo <= hi <= u64::MAX
+    &&& valid(p.rows, 0, depth, lo as u64, hi as u64)
+    &&& (depth > 0 ==> {
+        &&& p.children.len() == p.rows.len()
+        &&& forall|i: int| 0 <= i < p.rows.len() ==>
+            complete(#[trigger] p.children[i], (depth - 1) as u8,
+                     previous(p.rows, i, lo as u64), offset(p.rows[i]))
+    })
+}
+
+// Count occurrences of byte position x under the first n rows. A repeated
+// block at two different logical positions contributes to each position once.
+spec fn hits(p: Page, depth: u8, lo: int, n: nat, x: int) -> nat
+    decreases depth, n
+{
+    if n == 0 { 0 } else {
+        let i = n - 1;
+        let a = previous(p.rows, i, lo as u64);
+        let b = offset(p.rows[i]);
+        hits(p, depth, lo, i as nat, x) + if depth == 0 {
+            if a <= x < b { 1nat } else { 0nat }
+        } else {
+            let child = p.children[i];
+            hits(child, (depth - 1) as u8, a, child.rows.len(), x)
+        }
+    }
+}
+
+proof fn subtree_prefix(p: Page, depth: u8, lo: int, hi: int, n: nat, x: int)
+    requires complete(p, depth, lo, hi), n <= p.rows.len(),
+    ensures
+        lo <= previous(p.rows, n as int, lo as u64) <= hi,
+        hits(p, depth, lo, n, x) ==
+            (if lo <= x < previous(p.rows, n as int, lo as u64) { 1nat } else { 0nat }),
+    decreases depth, n
+{
+    if n > 0 {
+        let i = n - 1;
+        subtree_prefix(p, depth, lo, hi, i as nat, x);
+        assert(valid_piece(p.rows, i, depth, lo as u64, hi as u64));
+        if depth > 0 {
+            let child = p.children[i];
+            let a = previous(p.rows, i, lo as u64);
+            let b = offset(p.rows[i]);
+            assert(complete(child, (depth - 1) as u8, a, b));
+            reveal_with_fuel(complete, 2);
+            subtree_prefix(child, (depth - 1) as u8, a, b, child.rows.len(), x);
+            assert(previous(child.rows, child.rows.len() as int, a as u64) == b);
+        }
+    }
+}
+
+proof fn tree_partition(root: Page, depth: u8, length: u64, x: int)
+    requires complete(root, depth, 0, length as int),
+    ensures hits(root, depth, 0, root.rows.len(), x) ==
+        (if 0 <= x < length { 1nat } else { 0nat }),
+{
+    subtree_prefix(root, depth, 0, length as int, root.rows.len(), x);
+}
+}
+
 #[cfg(test)]
 #[path = "layout_tests.rs"]
 mod tests;

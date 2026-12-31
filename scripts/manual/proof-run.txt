@@ -1,0 +1,62 @@
+Steady Backup V3 | Verification of page layout and restore assembly
+
+Local run on macOS ARM64, Rust 1.95.0 and Verus 0.2026.06.07.cd03505.
+Each column includes compilation or verification time in seconds.
+FAIL means that the check rejected the edit. The original, unchanged
+modules and equivalent edits must pass both checks. The adapter fault
+must fail the unit tests and pass Verus. All other edits must fail both.
+The sample is deliberately selected. No probability of failure follows.
+
+$ python3 scripts/check-entries.py --verus target/verus-arm64-macos/verus --mutations
+layout                  Unit + build   Verus
+unchanged               pass  0.51s   pass  0.55s
+repeat endpoint         FAIL  0.34s   FAIL  0.73s
+skip final check        FAIL  0.34s   FAIL  0.49s
+short page accepted     FAIL  0.31s   FAIL  0.49s
+depth nine              FAIL  0.34s   FAIL  0.52s
+empty internal page     FAIL  0.34s   FAIL  0.50s
+refuse full page        FAIL  0.34s   FAIL  0.50s
+accept extra row        FAIL  0.32s   FAIL  0.52s
+refuse max block        FAIL  0.34s   FAIL  0.51s
+cap internal spans      FAIL  0.34s   FAIL  0.52s
+  Without leaf_length_cannot_wrap_to_a_short_u32, the unit tests miss this fault.
+narrow length           FAIL  0.34s   FAIL  0.53s
+swap offset bytes       FAIL  0.34s   FAIL  0.53s
+drop tail in adapter    FAIL  0.33s   pass  0.51s
+equivalent depth        pass  0.34s   pass  0.53s
+Expected results for 11 core faults, 1 outside the proof and one equivalent edit.
+assembly                Unit + build   Verus
+unchanged               pass  0.34s   pass  0.70s
+accept extra block      FAIL  0.34s   FAIL  0.49s
+reject nonempty         FAIL  0.33s   FAIL  0.44s
+  Without plausible_size_cannot_hide_a_gap, the unit tests miss this fault.
+ignore gap              FAIL  0.35s   FAIL  0.47s
+allow empty block       FAIL  0.35s   FAIL  0.45s
+ignore file limit       FAIL  0.33s   FAIL  0.46s
+ignore short block      FAIL  0.33s   FAIL  0.45s
+repeat first block      FAIL  0.33s   FAIL  0.46s
+emit reference          FAIL  0.34s   FAIL  0.48s
+lose write error        FAIL  0.33s   FAIL  0.45s
+ignore final length     FAIL  0.33s   FAIL  0.44s
+ignore final byte       FAIL  0.34s   FAIL  0.45s
+skip flush              FAIL  0.35s   FAIL  0.43s
+equivalent start        pass  0.32s   pass  0.47s
+Expected results for 12 core faults, 0 outside the proof and one equivalent edit.
+
+Independent measurements for the unchanged modules
+
+$ "$VERUS" --crate-type=lib src/pack/layout.rs
+12 verified, 0 errors
+Elapsed seconds over five invocations   0.591 0.525 0.553 0.554 0.544
+Median seconds                          0.553
+Maximum resident set size in bytes      244121600
+
+$ "$VERUS" --crate-type=lib src/assembly.rs
+9 verified, 0 errors
+Elapsed seconds over five invocations   0.486 0.491 0.478 0.494 0.485
+Median seconds                          0.486
+Maximum resident set size in bytes      248774656
+
+Wall time includes starting the verifier. Each memory measurement comes
+from a separate /usr/bin/time -l run. The verifier counts internal checks
+as well as functions. These figures describe the verification tools only.

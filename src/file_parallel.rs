@@ -270,18 +270,18 @@ pub(super) fn with_decoders(
 pub(super) fn decode_stripe(
     store: &impl ReadStore,
     repo: &Id,
-    jobs: &[(Plain, u64)],
+    jobs: &[assembly::Extent<Plain>],
     workers: &[Worker],
     decoder: &mut Decoder,
 ) -> Result<Vec<Plain>> {
     if jobs.len() == 1 {
-        let raw = pack::read(store, repo, BLOCK, &jobs[0].0, None)?;
+        let raw = pack::read(store, repo, BLOCK, &jobs[0].part, None)?;
         return Ok(vec![codec::decompress_with(&raw, decoder)?]);
     }
     let mut ranges: Vec<(Id, usize, usize)> = Vec::new();
     let mut offsets = Vec::new();
-    for (r, _) in jobs {
-        let part = pack::Reference::parse(r)?;
+    for span in jobs {
+        let part = pack::Reference::parse(&span.part)?;
         let (id, offset, len) = (part.id, part.offset, part.len);
         if let Some((prev, start, end)) = ranges.last_mut()
             && *prev == id
@@ -300,8 +300,8 @@ pub(super) fn decode_stripe(
             .range(&pack::name(&id), start, end - start)
             .map(Arc::new)
     })?;
-    let tasks = jobs.iter().zip(offsets).map(|((r, _), (idx, start))| Job {
-        reference: r.clone(),
+    let tasks = jobs.iter().zip(offsets).map(|(span, (idx, start))| Job {
+        reference: span.part.clone(),
         bytes: bytes[idx].clone(),
         start,
     });
@@ -313,9 +313,9 @@ pub(super) fn decode_stripe(
         codec::decompress(&part.unseal(repo, BLOCK, &bytes)?)
     };
     if workers.is_empty() {
-        return ordered(tasks.zip(jobs), |(job, (reference, _))| {
+        return ordered(tasks.zip(jobs), |(job, span)| {
             job.decode(repo, &mut None)
-                .or_else(|e| recover(reference, e))
+                .or_else(|e| recover(&span.part, e))
         });
     }
     let active = &workers[..jobs.len()];
@@ -325,10 +325,10 @@ pub(super) fn decode_stripe(
     active
         .iter()
         .zip(jobs)
-        .map(|(w, (reference, _))| {
+        .map(|(w, span)| {
             w.1.recv()
                 .map_err(|_| invalid("decoder stopped"))?
-                .or_else(|e| recover(reference, e))
+                .or_else(|e| recover(&span.part, e))
         })
         .collect()
 }

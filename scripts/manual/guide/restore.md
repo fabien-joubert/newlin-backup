@@ -24,7 +24,7 @@ For one file, use `repo.browse(id, Default::default())?.restore_file("photos/a.j
 
 ## Check the result
 
-On success, the files in `restored` match the bytes saved in that snapshot. Open a file you know and check that you chose the right version.
+On success, the files in `restored` match the bytes saved in that snapshot. Open a file you know and check that you chose the right version. See [why byte order matters](../../../PROOFS.md) for a worked example.
 
 Before restoring, you can [check a file or snapshot](../../../INTEGRITY.md) or [compare a saved file with a local file](../../../DIFF.md).
 

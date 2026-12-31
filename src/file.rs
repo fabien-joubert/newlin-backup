@@ -112,18 +112,54 @@ pub(crate) fn restore(
     restore_manifest(store, repo, manifest, out, limits, observe)
 }
 
+impl assembly::Block for Plain {
+    fn bytes(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+// One consumer sees every stripe, including the final short one. The observer,
+// file digest and destination all receive the same borrowed plaintext.
+struct Output<W, F> {
+    writer: W,
+    observe: F,
+    state: State,
+}
+
+impl<W: Write, F: FnMut(&[u8], &[u8]) -> Result<()>> assembly::Sink for Output<W, F> {
+    type Error = io::Error;
+
+    fn invalid(&self, reason: &'static str) -> io::Error {
+        invalid(reason)
+    }
+
+    fn emit(&mut self, part: &[u8], bytes: &[u8]) -> Result<()> {
+        (self.observe)(part, bytes)?;
+        self.state.update(bytes);
+        self.writer.write_all(bytes)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.writer.flush()
+    }
+}
+
 pub(crate) fn restore_manifest(
     store: &impl ReadStore,
     repo: &Id,
     manifest: Manifest,
-    mut out: impl Write,
+    out: impl Write,
     limits: Parallelism,
-    mut observe: impl FnMut(&[u8], &[u8]) -> Result<()>,
+    observe: impl FnMut(&[u8], &[u8]) -> Result<()>,
 ) -> Result<FileInfo> {
     let mut total = 0u64;
-    let mut state = State::new(None, 32).map_err(failure)?;
+    let mut output = Output {
+        writer: out,
+        observe,
+        state: State::new(None, 32).map_err(failure)?,
+    };
     let slots = limits.slots()?;
-    type Stripe = (Vec<(Plain, u64)>, Vec<Plain>);
+    type Stripe = (Vec<assembly::Extent<Plain>>, Vec<Plain>);
     let length = manifest.info.size;
     let decode = |send: &mut dyn FnMut(Stripe) -> Result<()>| -> Result<()> {
         let mut pending = Vec::with_capacity(slots);
@@ -132,7 +168,7 @@ pub(crate) fn restore_manifest(
             if length > codec::MAX as u64 { slots } else { 1 },
             |workers| {
                 let mut decoder = None;
-                let mut drain = |pending: &mut Vec<(Plain, u64)>| -> Result<()> {
+                let mut drain = |pending: &mut Vec<assembly::Extent<Plain>>| -> Result<()> {
                     if pending.is_empty() {
                         return Ok(());
                     }
@@ -140,14 +176,19 @@ pub(crate) fn restore_manifest(
                         parallel::decode_stripe(store, repo, pending, workers, &mut decoder)?;
                     send((std::mem::take(pending), data))
                 };
-                pack::walk(
+                pack::walk_extents(
                     store,
                     repo,
                     manifest.depth,
                     manifest.refs(),
                     (0, length),
-                    &mut |part, len| {
-                        pending.push((Zeroizing::new(part.to_vec()), len));
+                    0,
+                    &mut |part, start, end| {
+                        pending.push(assembly::Extent {
+                            part: Zeroizing::new(part.to_vec()),
+                            start,
+                            end,
+                        });
                         if pending.len() == slots {
                             drain(&mut pending)?
                         }
@@ -159,17 +200,7 @@ pub(crate) fn restore_manifest(
         )
     };
     let mut consume = |(refs, data): Stripe| -> Result<()> {
-        for ((part, len), bytes) in refs.into_iter().zip(data) {
-            if bytes.len() as u64 != len {
-                return Err(invalid("wrong block size"));
-            }
-            observe(&part, &bytes)?;
-            state.update(&bytes);
-            total = total
-                .checked_add(len)
-                .ok_or_else(|| invalid("size overflow"))?;
-            out.write_all(&bytes)?;
-        }
+        total = assembly::consume(&mut output, total, length, &refs, &data)?;
         Ok(())
     };
     if slots > 1 && length > codec::MAX as u64 {
@@ -187,10 +218,8 @@ pub(crate) fn restore_manifest(
     } else {
         decode(&mut consume)?;
     }
-    if manifest.digest.0.as_slice() != state.finalize() || length != total {
-        return Err(invalid("content mismatch"));
-    }
-    out.flush()?;
+    let digest = output.state.finalize();
+    assembly::finish(&mut output, total, length, &manifest.digest.0, &digest)?;
     Ok(manifest.info)
 }
 

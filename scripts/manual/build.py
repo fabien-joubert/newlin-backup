@@ -24,6 +24,7 @@ GUIDE = {
     "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),
     "scripts/manual/guide/backends.md": ("Guide", "Backends"),
     "DEPENDENCIES.md": ("Guide", "Dependencies"),
+    "PROOFS.md": ("Reference", "Mathematical proofs"),
     "API.md": ("Reference", "API Reference"),
 }
 TECHNICAL = {
@@ -38,10 +39,15 @@ TECHNICAL = {
     "FORMAT.md": ("Specification", "Storage format"),
     "READER.md": ("Specification", "Implementing a reader"),
     "ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
+    "PROOFS.md": ("Reference", "Mathematical proofs"),
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
+PROOF_FILES = (
+    "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",
+    "scripts/manual/proof-run.txt",
+)
 FIXTURES = {
     "tests/fixtures/v3-0.6.0.txt": "89878b29b277edf5ca71ebe55602025a56c758b894dba20db6e49166ef7c7fce",
     "tests/fixtures/rs8-v1.bin": "e44cf94f10d9f226d4bc84317195f86009fe0e7ffdce0f559b680c0d9f294965",
@@ -140,7 +146,7 @@ class Chapter(mistune.HTMLRenderer):
             path = relative(self.source, path)
         if path in CHAPTERS or path.startswith("API-"):
             path = page(path)
-        elif path in FIXTURES:
+        elif path in FIXTURES or path in PROOF_FILES:
             path = "text/" + path
         return super().link(text, path + marker + fragment, title)
 
@@ -273,6 +279,8 @@ def render(source, markdown, api_types):
 def build():
     files = {"style.css": (HERE / "style.css").read_bytes(),
              "text/LICENSE.txt": (ROOT / "LICENSE").read_bytes()}
+    for path in PROOF_FILES:
+        files["text/" + path] = (ROOT / path).read_bytes()
     for name, digest in FIXTURES.items():
         data = (ROOT / name).read_bytes()
         if sha256(data).hexdigest() != digest:

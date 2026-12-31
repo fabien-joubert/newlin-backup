@@ -4,11 +4,13 @@
 
 A Rust library for encrypted, self-contained backups. Use a private local directory or an S3-compatible prefix directly. A fresh process with access to the store and the chosen repository secret can list snapshots, restore them and continue writing. Each repository contains its own journal, catalogs, indexes and data.
 
+The backup and restore logic uses safe Rust. The library denies `unsafe` code by default, with four exceptions for operating system calls in the local disk adapter. CI builds and tests on Linux, macOS and Windows, including unit tests and cross-platform restores. [Verus proofs](PROOFS.md) cover the page layout and byte order of a full restore under explicit assumptions.
+
 **Format 3 is experimental.** V1, V2 and unknown formats are refused before repository writes. There is no migration or compatibility reader. Keep the matching software for old data. See the [storage format](FORMAT.md), [guarantees and limits](GUARANTEES.md) and [current test record](QUALIFICATION-0.6.md).
 
 ## Offline V3 manual
 
-Read the [introduction](scripts/manual/guide/introduction.md), [back up a folder](scripts/manual/guide/backup.md) and [restore it](scripts/manual/guide/restore.md). The short guide also covers [guarantees](scripts/manual/guide/guarantees.md), the [two storage backends](scripts/manual/guide/backends.md) and the resolved dependencies. The **API Reference** includes optional S3 support.
+Read the [introduction](scripts/manual/guide/introduction.md), [back up a folder](scripts/manual/guide/backup.md) and [restore it](scripts/manual/guide/restore.md). The short guide also covers [guarantees](scripts/manual/guide/guarantees.md), the [two storage backends](scripts/manual/guide/backends.md) and the resolved dependencies. The [mathematical proofs](PROOFS.md) explain byte-for-byte restoration and its assumptions. The **API Reference** includes optional S3 support.
 
 Download the `steady-backup-v3` artifact from CI, extract it and open `index.html`. The archive includes Markdown, standalone SVGs, the license and public test objects. No server, scripts or network connection are needed to read it. Never use example credentials for real data.
 
@@ -321,18 +323,20 @@ STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test
 
 See [the 0.6 test record](QUALIFICATION-0.6.md) for the disposable MinIO test, additional checks, results and remaining field work. The [0.2.0 format 3 measurements](QUALIFICATION-v3.md) and [format 2 measurements](QUALIFICATION-v2.md) are historical.
 
-### Reference page proof and mutation tests
+### Mathematical proofs and mutation tests
 
-The [proof scope and results](GUARANTEES.md#what-the-reference-page-proof-covers) cover one V3 page. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
+The [proofs](PROOFS.md) cover V3 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
 
 ```sh
 cargo test --locked --release --lib pack::
+cargo test --locked --release --lib assembly::
 export VERUS=/path/to/verus
 "$VERUS" --crate-type=lib src/pack/layout.rs
+"$VERUS" --crate-type=lib src/assembly.rs
 python3 scripts/check-entries.py --mutations
 ```
 
-The script compiles temporary copies of the production module and tests. It checks the unmodified code first and injects one fault per copy. A `FAIL` in a mutation row means the corresponding check rejected that edit. The command succeeds only for the expected outcomes, including the adapter fault and the equivalent control. Compilation failures, timeouts and missing proof tasks abort the experiment.
+The script compiles temporary copies of the production modules and tests. It checks the unmodified code first and injects one fault per copy. A `FAIL` in a mutation row means the corresponding check rejected that edit. The command succeeds only for the expected outcomes, including one adapter fault outside the proof and two equivalent controls. Compilation failures, timeouts and missing proof tasks abort the experiment.
 
 ## License
 

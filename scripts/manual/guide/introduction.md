@@ -2,6 +2,10 @@
 
 Steady Backup is a Rust library for saving files and getting them back. You give it a folder and a password. It stores an encrypted copy on [local disk or S3](backends.md).
 
+The backup and restore logic uses memory-safe Rust without `unsafe` blocks. Four functions in the local disk adapter use `unsafe` for operating system calls. Native dependencies have their own safety requirements.
+
+We build and test on **Linux, macOS and Windows**. Unit tests cover file layouts, block order and error handling. Each platform also restores backups written on the other two. Our [mathematical proofs](../../../PROOFS.md) explain when a full restore reproduces every saved byte and what the proofs assume.
+
 ![A folder goes into encrypted storage. The password unlocks a copy in a different folder.](../figures/introduction.svg "Keep the password somewhere separate from the backup.")
 
 ## What gets saved?

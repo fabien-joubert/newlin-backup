@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
+#![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 /// Storage format. Unknown versions must be rejected before writing.
 pub const FORMAT: u16 = 3;
+mod assembly;
 mod unlock;
 pub use unlock::Credentials;
 mod record;

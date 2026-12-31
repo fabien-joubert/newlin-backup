@@ -5,7 +5,7 @@ These guarantees assume a trusted computer, a protected secret and a storage ser
 | No. | Guarantee | What it means |
 | --- | --- | --- |
 | 01 | Independent restore | An intact repository and its owner secret are enough to reopen it. The original machine and cache are optional. |
-| 02 | Exact file contents | A successful full restore reproduces the saved bytes in order, bit for bit. A range read checks only the blocks it touches. |
+| 02 | [Exact file contents](../../../PROOFS.md) | A successful full restore reproduces the saved bytes in order, bit for bit. A range read checks only the blocks it touches. |
 | 03 | Confidentiality | Files and paths are encrypted. Storage can still reveal sizes, timing and reuse. |
 | 04 | Integrity | Readers check signatures and authenticated data. A complete older copy can still look valid. |
 | 05 | Append-only history | Publishing adds a signed record and leaves previous snapshots intact. An interrupted write can leave unused objects. |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the production V3 reference-page validator with Rust and Verus.
+"""Check the production V3 reference-page validator and restore assembly.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -14,11 +14,16 @@ import sys
 import tempfile
 import time
 
-PACK = Path(__file__).resolve().parents[1] / "src" / "pack"
+SRC = Path(__file__).resolve().parents[1] / "src"
+MODULES = {"layout": SRC / "pack" / "layout.rs", "assembly": SRC / "assembly.rs"}
+REQUIRED = {
+    "layout": {"check", "end", "tree_partition", "subtree_prefix"},
+    "assembly": {"consume", "matches_file", "finish", "stripe_prefix", "stream_prefix", "exact_restore"},
+}
 VERSION = "0.2026.06.07.cd03505"
 
 # (name, unique source text, replacement). Never edit the specification.
-FAULTS = [
+LAYOUT = [
     ("repeat endpoint", "next <= pos", "next < pos"),
     ("skip final check", "if pos != limit", "if false"),
     ("short page accepted", "tail != 0", "tail > 1"),
@@ -32,27 +37,51 @@ FAULTS = [
     ("swap offset bytes", "let a = row[0] as u64;\n    let b = row[1] as u64;",
      "let a = row[1] as u64;\n    let b = row[0] as u64;"),
 ]
-# The adapter sits outside the proof. Only the unit tests should reject this.
-ADAPTER = ("drop tail in adapter", "check(rows, tail.len(),", "check(rows, 0,")
-# A semantically identical edit must pass both checks.
-CONTROL = ("equivalent depth", "depth > 8", "depth >= 9")
+ASSEMBLY = [
+    ("accept extra block", "refs.len() != data.len()", "refs.len() > data.len()"),
+    ("reject nonempty", "if refs.len() !=", "if !refs.is_empty() || refs.len() !="),
+    ("ignore gap", "span.start != pos || ", ""),
+    ("allow empty block", "span.end <= pos", "span.end < pos"),
+    ("ignore file limit", " || span.end > length", ""),
+    ("ignore short block", "bytes.len() as u64 !=", "bytes.len() as u64 >"),
+    ("repeat first block", "data[i].bytes()", "data[0].bytes()"),
+    ("emit reference", "out.emit(span.part.bytes(), bytes)", "out.emit(bytes, span.part.bytes())"),
+    ("lose write error", "out.emit(span.part.bytes(), bytes)?;", "let _ = out.emit(span.part.bytes(), bytes);"),
+    ("ignore final length", "total != length || ", ""),
+    ("ignore final byte", "while i < expected.len()", "while i < expected.len() - 1"),
+    ("skip flush", "out.flush()", "Ok(())"),
+]
+# Splitting precedes the verified page check. Only Rust sees the actual tail.
+TEST_ONLY = {
+    "layout": [("drop tail in adapter", "check(rows, tail.len(),", "check(rows, 0,")],
+    "assembly": [],
+}
+# Semantically identical controls must pass both checks.
+CONTROL = {
+    "layout": ("equivalent depth", "depth > 8", "depth >= 9"),
+    "assembly": ("equivalent start", "span.start != pos", "pos != span.start"),
+}
 
 
 def run(args, cwd):
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=60)
 
 
-def unit_tests(directory, replay_gap):
-    exe = directory / ("layout-tests.exe" if os.name == "nt" else "layout-tests")
+def unit_tests(directory, module, case):
+    exe = directory / ("tests.exe" if os.name == "nt" else "tests")
     build = run(["rustc", "--edition=2024", "--test", "-Coverflow-checks=yes",
-                 "layout.rs", "-o", str(exe)], directory)
+                 f"{module}.rs", "-o", str(exe)], directory)
     if build.returncode:
         raise RuntimeError(build.stderr)
-    if replay_gap:
+    regression = {
+        "narrow length": "leaf_length_cannot_wrap_to_a_short_u32",
+        "ignore gap": "plausible_size_cannot_hide_a_gap",
+    }.get(case)
+    if regression:
         # Replay the original experiment. Never count the reduced suite as a pass.
-        first = run([str(exe), "--skip", "leaf_length_cannot_wrap_to_a_short_u32"], directory)
+        first = run([str(exe), "--skip", regression], directory)
         if first.returncode == 0 and "1 filtered out" in first.stdout:
-            print("  The pre-regression unit suite misses the u32 truncation.")
+            print(f"  Without {regression}, the unit tests miss this fault.")
     test = run([str(exe)], directory)
     if (test.returncode == 0 and "test result: ok." in test.stdout
             and "running 0 tests" not in test.stdout):
@@ -62,8 +91,8 @@ def unit_tests(directory, replay_gap):
     raise RuntimeError(test.stdout + test.stderr)
 
 
-def proof(verus, directory):
-    proc = run([verus, "--crate-type=lib", "--time", "--output-json", "layout.rs"], directory)
+def proof(verus, directory, module):
+    proc = run([verus, "--crate-type=lib", "--time", "--output-json", f"{module}.rs"], directory)
     try:
         log = json.loads(proc.stdout)
         results = log["verification-results"]
@@ -74,7 +103,7 @@ def proof(verus, directory):
     if log["verus"]["version"] != VERSION:
         raise RuntimeError(f"Expected Verus {VERSION}, got {log['verus']['version']}")
     if (results["encountered-vir-error"] or not results["is-verifying-entire-crate"]
-            or not {"layout::check", "layout::end"} <= tasks
+            or not {f"{module}::{name}" for name in REQUIRED[module]} <= tasks
             or "resource limit" in proc.stderr.lower() or "timed out" in proc.stderr.lower()):
         raise RuntimeError("Incomplete verification. " + proc.stderr)
     if proc.returncode == 0 and results["success"] and results["errors"] == 0:
@@ -89,6 +118,7 @@ def proof(verus, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--module", choices=MODULES, help="run only this module")
     parser.add_argument("--mutations", action="store_true")
     parser.add_argument("--verus", default=os.environ.get("VERUS", "verus"))
     args = parser.parse_args()
@@ -96,40 +126,50 @@ def main():
     if not tool:
         sys.exit(f"Set VERUS to the executable from Verus {VERSION}.")
     verus = str(Path(tool).resolve())
-    original = (PACK / "layout.rs").read_text()
+    for module in [args.module] if args.module else MODULES:
+        campaign(verus, module, args.mutations)
+
+
+def campaign(verus, module, mutations):
+    path = MODULES[module]
+    original = path.read_text()
+    faults = LAYOUT if module == "layout" else ASSEMBLY
+    outside = TEST_ONLY[module]
+    control = CONTROL[module]
     with tempfile.TemporaryDirectory(prefix="steady-entries-") as tmp:
         work = Path(tmp)
-        shutil.copyfile(PACK / "layout_tests.rs", work / "layout_tests.rs")
+        tests = path.with_name(f"{module}_tests.rs")
+        shutil.copyfile(tests, work / tests.name)
 
         def check(name, code):
-            (work / "layout.rs").write_text(code)
+            (work / path.name).write_text(code)
             start = time.monotonic()
-            unit = unit_tests(work, name == "narrow length")
+            unit = unit_tests(work, module, name)
             mid = time.monotonic()
-            verified = proof(verus, work)
+            verified = proof(verus, work, module)
             end = time.monotonic()
             print(f"{name:23} {'pass' if unit else 'FAIL':4} {mid-start:5.2f}s   "
                   f"{'pass' if verified else 'FAIL':4} {end-mid:5.2f}s", flush=True)
             return unit, verified
 
-        print("Case                    Unit + build   Verus")
+        print(f"{module:23} Unit + build   Verus")
         if check("unchanged", original) != (True, True):
             sys.exit("Baseline failed. Run the module tests and Verus directly for diagnostics.")
-        if not args.mutations:
+        if not mutations:
             return
 
         unexpected = []
-        for edit in [*FAULTS, ADAPTER, CONTROL]:
+        for edit in [*faults, *outside, control]:
             name, old, new = edit
             if original.count(old) != 1:
                 sys.exit(f"Expected exactly one mutation site for {name}")
             actual = check(name, original.replace(old, new))
-            expected = (edit == CONTROL, edit in (ADAPTER, CONTROL))
+            expected = (edit == control, edit in outside or edit == control)
             if actual != expected:
                 unexpected.append(name)
         if unexpected:
             sys.exit("Unexpected result for " + ", ".join(unexpected))
-        print(f"Expected results for {len(FAULTS)} core faults, one adapter fault and one equivalent edit.")
+        print(f"Expected results for {len(faults)} core faults, {len(outside)} outside the proof and one equivalent edit.")
 
 
 if __name__ == "__main__":

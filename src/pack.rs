@@ -244,6 +244,28 @@ pub(crate) fn walk_from(
     after: u64,
     visit: &mut impl FnMut(&[u8], u64) -> Result<()>,
 ) -> Result<()> {
+    walk_extents(
+        store,
+        repo,
+        depth,
+        refs,
+        bounds,
+        after,
+        &mut |part, start, end| visit(part, end - start),
+    )
+}
+
+// Keep absolute endpoints across page and stripe boundaries. A full restore
+// checks them a second time in delivery order, after parallel decoding.
+pub(crate) fn walk_extents(
+    store: &impl ReadStore,
+    repo: &Id,
+    depth: u8,
+    refs: &[u8],
+    bounds: (u64, u64),
+    after: u64,
+    visit: &mut impl FnMut(&[u8], u64, u64) -> Result<()>,
+) -> Result<()> {
     let mut start = bounds.0;
     for row in entries(refs, depth, bounds)? {
         let r = &row[8..];
@@ -253,10 +275,10 @@ pub(crate) fn walk_from(
             continue;
         }
         if depth == 0 {
-            visit(r, limit - start)?
+            visit(r, start, limit)?
         } else {
             let page = read(store, repo, PAGE, r, None)?;
-            walk_from(store, repo, depth - 1, &page, (start, limit), after, visit)?;
+            walk_extents(store, repo, depth - 1, &page, (start, limit), after, visit)?;
         }
         start = limit;
     }
@@ -295,6 +317,104 @@ mod tests {
             Ok(self.0.lock().unwrap()[key][a..a + n].to_vec())
         }
     }
+    #[test]
+    fn restore_across_pages_stripes_and_short_writes() -> Result<()> {
+        #[derive(Default)]
+        struct Destination {
+            bytes: Vec<u8>,
+            flushes: usize,
+            fail_flush: bool,
+        }
+        impl io::Write for Destination {
+            fn write(&mut self, data: &[u8]) -> Result<usize> {
+                let n = data.len().min(137);
+                self.bytes.extend_from_slice(&data[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> Result<()> {
+                self.flushes += 1;
+                if self.fail_flush {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(())
+            }
+        }
+
+        init()?;
+        let repo = random_id();
+        let store = Ram::default();
+        let mut writer = Pack::new();
+        let mut parts = Parts::default();
+        // Two shared references, 513 logical blocks, two pages and a final
+        // one-block stripe. Exceed the threshold for actual parallel reads.
+        let mut shared = Vec::new();
+        for value in [0x00, 0xff] {
+            let bytes = codec::compress(&mut None, &[value; 8192])?;
+            shared.push(writer.append(&store, Segment::new(&repo, BLOCK, &bytes)?)?);
+        }
+        let mut saved = Vec::new();
+        for i in 0..=FANOUT {
+            let part = shared[i % 2].clone();
+            parts.push(&store, &mut writer, &repo, part, 8192)?;
+            saved.extend([if i % 2 == 0 { 0x00 } else { 0xff }; 8192]);
+        }
+        let (depth, refs) = parts.finish(&store, &mut writer, &repo)?;
+        assert_eq!(depth, 1);
+        let size = (saved.len() as u64).to_be_bytes();
+        let expected = Digest::of(&saved)?.0;
+        for (workers, wrong_digest, fail_flush) in [
+            (1, false, false),
+            (4, false, false),
+            (4, true, false),
+            (4, false, true),
+        ] {
+            let mut digest = expected;
+            if wrong_digest {
+                digest[31] ^= 1;
+            }
+            let raw = encode(9, &[&[], &[], &size, &digest, &[depth], &refs]);
+            let cap = writer.append(&store, Segment::new(&repo, MANIFEST, &raw)?)?;
+            writer.flush(&store)?;
+            let mut dest = Destination {
+                fail_flush,
+                ..Destination::default()
+            };
+            let mut observed = 0;
+            let result = file::restore(
+                &store,
+                &repo,
+                version(&cap)?,
+                &cap,
+                &mut dest,
+                Parallelism {
+                    workers,
+                    ..Parallelism::default()
+                },
+                |part, bytes| {
+                    assert_eq!(part, shared[observed % 2].as_slice());
+                    assert_eq!(bytes, &saved[observed * 8192..(observed + 1) * 8192]);
+                    observed += 1;
+                    Ok(())
+                },
+            );
+            assert_eq!(observed, FANOUT + 1);
+            assert_eq!(dest.bytes, saved);
+            assert_eq!(dest.flushes, usize::from(!wrong_digest));
+            let error = result.err().map(|e| e.kind());
+            assert_eq!(
+                error,
+                if wrong_digest {
+                    Some(io::ErrorKind::InvalidData)
+                } else if fail_flush {
+                    Some(io::ErrorKind::BrokenPipe)
+                } else {
+                    None
+                }
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn large_manifest_boundaries() -> Result<()> {
         init()?;

@@ -56,6 +56,10 @@ fn directory(path: &Path) -> Result<File> {
 }
 
 #[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "Read the live Windows handle identity and link count"
+)]
 fn win_info(
     f: &File,
 ) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
@@ -138,6 +142,10 @@ pub(crate) fn checked_file(path: &Path) -> Result<File> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(
+    unsafe_code,
+    reason = "Publish exclusively relative to a pinned directory and use F_FULLFSYNC"
+)]
 fn atomic_in<T>(
     parent: &File,
     path: &Path,
@@ -198,6 +206,10 @@ fn atomic_in<T>(
     Ok(value)
 }
 #[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "MoveFileExW with write-through and no replacement"
+)]
 fn exclusive(src: &Path, dst: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
@@ -218,6 +230,7 @@ fn exclusive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 #[cfg(target_os = "linux")]
+#[allow(unsafe_code, reason = "Atomic rename with RENAME_NOREPLACE")]
 fn exclusive(src: &Path, dst: &Path) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let src = CString::new(src.as_os_str().as_bytes())?;
