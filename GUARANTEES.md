@@ -4,6 +4,33 @@ The [V3 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implem
 
 [Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. The [audit proofs](AUDIT-PROOF.md) cover the rules for verdicts, resumption and sampling. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
 
+## Guarantee matrix
+
+The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each label applies to the specific claim in its row. A proof about a function can support a broader guarantee that still depends on storage or other code.
+
+**Proved** means Verus checks the stated rule in the executable code. **Conditional** means a theorem depends on the named interface or model assumptions. **Tested** means the implementation is exercised by tests. **Outside** identifies a property beyond the current proofs. All proofs rely on their specifications and the verification toolchain.
+
+| Claim | Evidence | Scope and remaining assumptions |
+| --- | --- | --- |
+| 01 · [Independent restore](RESTORE.md) | Tested | Reopen with repository bytes and the owner secret. The necessary objects must survive. |
+| 02 · [Exact file contents](PROOFS.md) | Conditional | Assembly preserves byte order and length given authentic decoded blocks and a faithful destination. |
+| 03 · Confidentiality | Outside | The proofs assume correct cryptography and protected keys. Sizes and access patterns can leak. |
+| 04 · [Repository integrity](INTEGRITY.md) | Tested | Corruption tests cover altered objects and broken links. Authentication and complete history discovery are outside Verus. |
+| 05 · [Atomic publication](PUBLICATION-PROOF.md) | Conditional | A retained, create-only journal admits one successor per position. Dependencies must be ready before the root. |
+| 06 · [Write checks](ARCHITECTURE.md#what-a-successful-operation-establishes) | Tested | Tests exercise object creation and readback. A later deletion can invalidate an earlier observation. |
+| 06 · [Root comparison](PUBLICATION-PROOF.md#what-verus-checks-in-rust) | Proved | The autonomous writer’s comparison accepts exactly equal lengths and bytes. A truthful read remains essential. |
+| 07 · [Parity](PARITY-PROOF.md) | Conditional | The reconstruction theorem requires enough distinct surviving positions, authentic inputs and the specified layout. |
+| 08 · [Limited access](READER.md) | Tested | Grant and denial cases exercise reader restrictions. Revocation cannot recall copies already obtained. |
+| 09 · [File recovery](SALVAGE.md) | Tested | Recovery across gaps is exercised. There is no proof that every possible recovery route is found. |
+| 10 · [V3 compatibility](COMPATIBILITY.md) | Tested | Cross-version reads and alternating writes start at 0.6.0. Future releases must repeat the checks. |
+| 11 · [Streaming](ARCHITECTURE.md#streaming-backup-and-restore) | Tested | Stream tests cover bounded block processing. The complete process memory bound remains unproved. |
+| 12 · [Read-only comparison](DIFF.md) | Tested | Tests cover byte edits, interruptions and restricted comparisons. Fast inventory can miss damage to stored payloads. |
+| 13 · [Path lookup](NAVIGATION.md) | Tested | Indexed lookup and fallback are exercised. Completeness across missing pages cannot be assumed. |
+| 14 · [Verdict rules](AUDIT-PROOF.md) | Proved | The decision functions distinguish damage, pauses, recovery and strict receipt eligibility for the supplied evidence. |
+| 14 · [Resume and sampling](AUDIT-PROOF.md) | Conditional | Progress assumes a stable trace and authenticated records. Uniform sampling assumes independent uniform draws. |
+| 15 · [Retry an identified backup](PUBLICATION-PROOF.md#what-follows-for-concurrent-writers) | Conditional | The same ID and intent preserve the recorded result in a retained history with a faithful operation index. |
+| Future availability and freshness | Outside | An isolated copy cannot reveal a completely hidden suffix or guarantee a future read. |
+
 ## Threat scenarios
 
 Assume a trusted writer, reader and local operating system, protected secrets and correct implementations of the specified algorithms. The storage operator can observe, replay, replace or withhold objects. Each claim below applies only to the view and bytes that the operation checks.
@@ -23,7 +50,7 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | A cache is lost, corrupted or copied | An intact repository can rebuild the index. Cached pages must authenticate for this location and page ID | Old media damage can remain hidden until reread. File count, sizes and access patterns can leak locally |
 | One mailbox delivery disappears | Salvage can validate later deliveries separately against their signed decisions | Missing or unauthorized capabilities cannot be inferred from common content |
 | Ransomware deletes all copies | Missing data can prevent opening or verification | Parity in the same namespace can disappear with the originals |
-| A process stops during backup | The signed root separates a committed snapshot from abandoned writes | A lost acknowledgement can hide a successful commit. Parity may still be pending |
+| [A process stops during backup](PUBLICATION-PROOF.md) | The signed root separates a committed snapshot from abandoned writes | A lost acknowledgement can hide a successful commit. Parity may still be pending |
 | Two writable copies diverge | Each branch may have a valid signed chain | No global ordering, conflict resolution or automatic merge exists |
 | A recipient keeps an old grant | A later revocation prevents new decisions for that key | Already committed access may still be delivered. A recipient can copy what it can read |
 | Owner credentials or the host are compromised | The normal trust assumptions no longer hold | An owner seed permits signing and reading. A compromised client can retain plaintext |

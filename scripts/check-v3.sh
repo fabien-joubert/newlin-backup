@@ -117,6 +117,7 @@ if grep -F '/__pycache__/' "$work/package-files"; then
 fi
 for source in SALVAGE.md examples/alternate.rs src/salvage.rs tests/salvage.rs \
     NAVIGATION.md examples/navigation_check.rs scripts/navigation_s3.rs scripts/check-navigation-scale.sh src/browse/*.rs tests/navigation.rs \
+    PUBLICATION-PROOF.md scripts/manual/publication-run.txt src/publication*.rs \
     AUDIT-PROOF.md scripts/manual/audit-run.txt INTEGRITY.md src/audit/*.rs src/parity/scrub.rs tests/integrity.rs \
     PROOFS.md scripts/check-entries.py scripts/manual/proof-run.txt src/assembly.rs src/assembly_tests.rs src/pack/*.rs \
     PARITY-PROOF.md scripts/manual/parity-run.txt src/parity/weights.rs src/parity/weights_tests.rs src/parity/erasure_tests.rs \

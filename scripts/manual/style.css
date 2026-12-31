@@ -107,6 +107,20 @@ aside a { padding-block: .33rem }
 .resources a { color: var(--link) }
 footer { margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--rule); display: flex; justify-content: space-between; gap: 1rem; font-size: .9rem }
 footer a { text-decoration: none; font-weight: 600 }
+/* Keep the words legible in grayscale and when colors are disabled. */
+.evidence {
+  display: inline-block;
+  border-radius: .32rem;
+  padding: .12rem .45rem;
+  font-size: .79rem;
+  font-weight: 650;
+}
+.evidence.proved { background: #d7eee3; color: #155336 }
+.evidence.conditional { background: #fff0c7; color: #744706 }
+.evidence.tested { background: #deecfa; color: #194f7b }
+.evidence.outside { background: #eceeea; color: #465452 }
+#guarantee-matrix ~ .table:has(.evidence) td:first-child { width: 26% }
+#guarantee-matrix ~ .table:has(.evidence) td:last-child { min-width: 13rem }
 /* Short guide, package inventory and generated Rust declarations. */
 .guide th, .guide td, .api th, .api td { min-width: 0 }
 .guide td, .api td { overflow-wrap: normal }

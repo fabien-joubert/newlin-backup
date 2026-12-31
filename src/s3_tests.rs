@@ -844,6 +844,15 @@ fn quota_failure_preserves_the_error_and_retry_checks_written_bytes() -> Result<
 }
 
 #[test]
+fn s3_writers_and_retry() -> Result<()> {
+    for cut in crate::publication_races::CUTS {
+        let server = Server::new(true)?;
+        crate::publication_races::exercise(|| server.store(), cut)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn publication_response_loss_and_conflict() -> Result<()> {
     for scenario in [LOST, UNCONFIRMED] {
         let server = Server::new(true)?;

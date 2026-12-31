@@ -224,13 +224,12 @@ impl<S: WriteStore> RepositoryWriter<S> {
             Some(self.owner.derive(b"IDENTITY")?.as_ref()),
         )?;
         let intent = Intent { id, identity };
-        if let Some((expected, value)) = self.lookup(&id)? {
-            if expected != identity {
-                return Err(invalid("operation id reused"));
-            }
-            return Ok((intent, Some(value)));
+        use crate::publication::{Replay, classify};
+        match classify(self.lookup(&id)?, identity) {
+            Replay::New => Ok((intent, None)),
+            Replay::Existing(value) => Ok((intent, Some(value))),
+            Replay::Conflict => Err(invalid("operation id reused")),
         }
-        Ok((intent, None))
     }
     pub(crate) fn reserve(&self, op: &Intent) -> Result<()> {
         let identity = op.identity;

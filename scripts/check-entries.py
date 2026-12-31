@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions and sampling.
+"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions, sampling and publication.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -16,6 +16,7 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "publication": SRC / "publication.rs",
     "decision": SRC / "audit" / "decision.rs",
     "sampling": SRC / "audit" / "sampling.rs",
     "layout": SRC / "pack" / "layout.rs",
@@ -23,6 +24,8 @@ MODULES = {
     "weights": SRC / "parity" / "weights.rs",
 }
 REQUIRED = {
+    "publication": {"next", "exact", "classify", "publish", "install", "one_successor",
+                    "crash_cut", "retained_prefix", "after_restart", "indexed", "replay_outcome", "at_most_once"},
     "decision": {"cursor", "resume_suffix", "split_pass", "full_file", "finish_scan",
                  "fits", "advance", "end", "verdict"},
     "sampling": {"reduce", "replace", "uniform", "sum_predecessors", "unique_slot", "unbiased", "band"},
@@ -98,7 +101,22 @@ SAMPLING = [
     ("freeze first slot", "if draw < slots.len()", "if draw > 0 && draw < slots.len()"),
     ("overwrite first slot", "slots[draw as usize] = item;", "slots[0] = item;"),
 ]
-FAULTS = {"layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+PUBLICATION = [
+    ("exhaust too soon", "if n == u64::MAX {", "if n >= u64::MAX - 1 {"),
+    ("ignore first byte", "if a[i] != b[i] {", "if i != 0 && a[i] != b[i] {"),
+    ("lose committed row", "=> Replay::Existing(value),", "=> Replay::New,"),
+    ("wrong replay result", "=> Replay::Existing(value),", "=> Replay::Existing(identity),"),
+    ("reuse conflicting id", "Some(_) => Replay::Conflict,", "Some(_) => Replay::New,"),
+    ("lose create failure", "slot.create(bytes)?;", "let _ = slot.create(bytes);"),
+    ("ignore readback", "if !exact(&actual, bytes)", "if false"),
+    ("skip sequence", "next(head.sequence()) != Some(candidate.sequence()) || ", ""),
+    ("skip parent", " || !exact(&previous, &head.digest())", ""),
+    ("ignore failed publish", "publish(slot, raw)?;", "let _ = publish(slot, raw);"),
+    ("allow dirty writer", "*uncertain = true;", "*uncertain = false;"),
+    ("lose new head", "*head = candidate;", ""),
+    ("block good writer", "*uncertain = false;", "*uncertain = true;"),
+]
+FAULTS = {"publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
           "decision": DECISION, "sampling": SAMPLING}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
@@ -106,6 +124,7 @@ TEST_ONLY = {
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "publication": ("equivalent equality", "if a[i] != b[i] {", "if b[i] != a[i] {"),
     "decision": ("equivalent pin", "|| publications != pinned ||", "|| pinned != publications ||"),
     "sampling": ("equivalent cut", "if x < cut {", "if cut > x {"),
     "layout": ("equivalent depth", "depth > 8", "depth >= 9"),

@@ -2,7 +2,7 @@ use crate::{
     AnchorStore, Credentials, Id, Owner, ReadStore, Snapshot, WriteStore,
     anchor::Anchor,
     crypto::*,
-    invalid,
+    invalid, publication,
     record::{array, decode, encode},
     unlock,
 };
@@ -38,6 +38,33 @@ pub(crate) fn ensure(store: &impl WriteStore, name: &str, bytes: &[u8]) -> Resul
         None => publish(store, name, bytes),
         Some(existing) if existing == bytes => store.confirm_existing(name),
         _ => Err(invalid("conflicting immutable object")),
+    }
+}
+
+// The journal slot adapter binds both operations to the same immutable
+// key and namespace. Unlike other writes, a root advances the visible head.
+struct JournalSlot<'a, S> {
+    store: &'a S,
+    name: &'a str,
+}
+impl<S: WriteStore> publication::Slot for JournalSlot<'_, S> {
+    type Error = std::io::Error;
+    fn create(&mut self, bytes: &[u8]) -> Result<()> {
+        self.store.create(self.name, bytes)
+    }
+    fn read(&mut self) -> Result<Vec<u8>> {
+        required(self.store, self.name)
+    }
+    fn invalid(&self, reason: &'static str) -> Self::Error {
+        invalid(reason)
+    }
+}
+impl publication::Position for Snapshot {
+    fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    fn digest(&self) -> Id {
+        self.digest
     }
 }
 
@@ -566,20 +593,31 @@ impl<S: WriteStore> RepositoryWriter<S> {
         let sequence = self.head.next_sequence()?;
         let head = Snapshot::for_root(self.head.repository, sequence, raw)?;
         let root = private_root(&self.owner, head, raw)?;
-        if root.previous != self.head.digest {
-            return Err(invalid("divergent publication"));
-        }
         let name = commit_name(sequence);
         if let Some(anchor) = &mut self.anchor {
+            // The optional anchor can resume an already installed pending root.
+            if root.previous != self.view.head.digest {
+                return Err(invalid("divergent publication"));
+            }
             ensure(&self.view.store, &name, raw)?;
             anchor.save(head, &[])?;
+            self.view.head = head;
+            self.uncertain = false;
         } else {
-            publish(&self.store, &name, raw)?;
+            publication::install(
+                &mut JournalSlot {
+                    store: &self.view.store,
+                    name: &name,
+                },
+                &mut self.uncertain,
+                &mut self.view.head,
+                head,
+                root.previous,
+                raw,
+            )?;
         }
-        self.view.head = head;
         self.view.state = root.indexes.search_state();
         self.view.delivery = root.delivery;
-        self.uncertain = false;
         Ok(())
     }
 }

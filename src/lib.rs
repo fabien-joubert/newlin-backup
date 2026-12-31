@@ -173,6 +173,9 @@ pub use recovery::{
 mod salvage;
 pub use salvage::{Extraction, Salvage, SalvageEntry, SalvageIssue};
 mod parity;
+mod publication;
+#[cfg(test)]
+mod publication_races;
 mod repository;
 pub use parity::{
     CheckScope, Damage, GroupMargin, Incident, IntegrityCallback, IntegrityError, IntegrityEvent,

@@ -4,7 +4,7 @@ Steady Backup is a Rust library for saving files and getting them back. You give
 
 The backup and restore logic uses memory-safe Rust without `unsafe` blocks. Four functions in the local disk adapter use `unsafe` for operating system calls. Native dependencies have their own safety requirements.
 
-We build and test on **Linux, macOS and Windows**. Unit tests cover file layouts, block order and error handling. Each platform also restores backups written on the other two. Our mathematical proofs explain when [a restore reproduces every byte](../../../PROOFS.md) and how [parity recovers missing data](../../../PARITY-PROOF.md). They also explain [what a resumed audit can tell you](../../../AUDIT-PROOF.md).
+We build and test on **Linux, macOS and Windows**. Unit tests cover file layouts, block order and error handling. Each platform also restores backups written on the other two. Our mathematical proofs explain when [a restore reproduces every byte](../../../PROOFS.md) and how [parity recovers missing data](../../../PARITY-PROOF.md). See [what happens when two writers compete](../../../PUBLICATION-PROOF.md), [what a resumed audit can tell you](../../../AUDIT-PROOF.md) and the [guarantee matrix](../../../GUARANTEES.md#guarantee-matrix).
 
 ![A folder goes into encrypted storage. The password unlocks a copy in a different folder.](../figures/introduction.svg "Keep the password somewhere separate from the backup.")
 

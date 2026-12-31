@@ -13,9 +13,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn next_sequence(&self) -> Result<u64> {
-        self.sequence
-            .checked_add(1)
-            .ok_or_else(|| invalid("sequence exhausted"))
+        crate::publication::next(self.sequence).ok_or_else(|| invalid("sequence exhausted"))
     }
     /// Encode identity, position and digest as a fixed-size V3 CBOR record. O(1). Protect the
     /// record’s provenance separately.

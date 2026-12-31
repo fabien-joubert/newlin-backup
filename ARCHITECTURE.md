@@ -17,6 +17,8 @@ A normal reader can use an older directory to reconstruct a shared block while p
 
 ## From input to publication
 
+The [atomic publication proof](PUBLICATION-PROOF.md) covers competing writers, lost replies and replay of identified backups in one retained namespace.
+
 ![The input A, B, A, C stores A once. Four references preserve the order. The private directory commits with the signed journal entry before optional protection.](scripts/manual/figures/architecture.svg "Deduplication preserves the logical order of a file.")
 
 The writer splits a file or stream into ordered blocks and compares duplicate candidates byte for byte. It compresses a new block only if doing so saves space, then seals it in a pack. The manifest references both reused and new segments. The signed journal commits the private directory and any delivery. Optional protection follows publication.

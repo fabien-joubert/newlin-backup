@@ -42,11 +42,14 @@ TECHNICAL = {
     "PROOFS.md": ("Reference", "Mathematical proofs"),
     "PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
     "AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
+    "PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
+    "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",
+    "scripts/manual/publication-run.txt",
     "src/audit/decision.rs", "src/audit/decision_tests.rs", "src/audit/resume_tests.rs",
     "src/audit/sampling.rs", "src/audit/sampling_tests.rs", "scripts/manual/audit-run.txt",
     "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",
@@ -204,6 +207,23 @@ def navigation(current, sections):
     return "".join(items)
 
 
+def guarantee_matrix(body):
+    """Keep the technical matrix in sync with the numbered short guide."""
+    before, heading, rest = body.partition('<h2 id="guarantee-matrix">')
+    table, end, after = rest.partition("</table>")
+    guide = (HERE / "guide/guarantees.md").read_text(encoding="utf-8")
+    numbers = set(re.findall(r"^\| (\d+) \|", guide, re.M))
+    if not heading or not end or not numbers or set(re.findall(r"<td>(\d+) · ", table)) != numbers:
+        raise ValueError("guarantee matrix and short guide must cover the same numbers")
+    rows = table.count("<tr>") - 1
+    for status in ("Proved", "Conditional", "Tested", "Outside"):
+        table = table.replace(f"<td>{status}</td>",
+                              f'<td><span class="evidence {status.lower()}">{status}</span></td>')
+    if table.count('class="evidence ') != rows:
+        raise ValueError("expected one evidence label for each guarantee")
+    return before + heading + table + end + after
+
+
 def render(source, markdown, api_types):
     renderer = Chapter(source, api_types)
     convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
@@ -212,6 +232,8 @@ def render(source, markdown, api_types):
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
     if renderer.diagram and not renderer.has_diagram:
         raise ValueError(f"{source}: missing diagram")
+    if source == "GUARANTEES.md":
+        body = guarantee_matrix(body)
     if source == "DEPENDENCIES.md":
         anchor, label = renderer.sections.pop()
         overview, heading, tail = body.partition(f'<h2 id="{anchor}">{label}</h2>')

@@ -28,6 +28,6 @@ Keep the returned ID to select this exact snapshot. You can also find it later w
 
 Replace `Repository::init` with `Repository::open` and run the same code. The library reads the files again, reuses matching blocks and adds a snapshot. It checks new writes as it goes. To inspect older data too, run `repo.check()?` and review the report.
 
-If the connection drops, reopen the repository and check the snapshot list before retrying. With optional parity, `ProtectionIncomplete` means the snapshot already exists. [Resume protection](../../../PARITY.md#resume-after-a-protection-failure) for that snapshot.
+If the connection drops, reopen the repository and check the snapshot list before retrying. To [retry without duplicating a backup](../../../PUBLICATION-PROOF.md), use `backup_once` with an operation ID saved before the first attempt. With optional parity, `ProtectionIncomplete` means the snapshot already exists. [Resume protection](../../../PARITY.md#resume-after-a-protection-failure) for that snapshot.
 
 Next, [restore your folder](restore.md).
