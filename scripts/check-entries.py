@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check V3 reference pages, restore assembly and parity coefficients.
+"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions and sampling.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -16,11 +16,16 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "decision": SRC / "audit" / "decision.rs",
+    "sampling": SRC / "audit" / "sampling.rs",
     "layout": SRC / "pack" / "layout.rs",
     "assembly": SRC / "assembly.rs",
     "weights": SRC / "parity" / "weights.rs",
 }
 REQUIRED = {
+    "decision": {"cursor", "resume_suffix", "split_pass", "full_file", "finish_scan",
+                 "fits", "advance", "end", "verdict"},
+    "sampling": {"reduce", "replace", "uniform", "sum_predecessors", "unique_slot", "unbiased", "band"},
     "layout": {"check", "end", "tree_partition", "subtree_prefix"},
     "assembly": {"consume", "matches_file", "finish", "stripe_prefix", "stream_prefix", "exact_restore"},
     "weights": {"multiply", "cancel", "vandermonde", "reconstruct", "systematic",
@@ -71,13 +76,38 @@ WEIGHTS = [
     ("wrong divisor", "(xs[j] ^ a) as usize", "(xs[j] ^ 1) as usize"),
     ("lose coefficient sum", "out[k] = sum_so_far ^ 1;", "out[k] = 1;"),
 ]
-FAULTS = {"layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS}
+DECISION = [
+    ("ignore pause", "if blocked {", "if false {"),
+    ("reverse budget status", "if issued {", "if !issued {"),
+    ("lose damage", "if e.damaged {", "if false {"),
+    ("ignore uncertainty", "if complete && !e.uncertain", "if complete"),
+    ("claim recovery", "complete && covered && e.recovered {", "complete && covered {"),
+    ("allow audit receipt", "} else if strict {", "} else if true {"),
+    ("ignore storage change", "if !same_store || ", "if "),
+    ("ignore publication", "|| publications != pinned ||", "||"),
+    ("ignore block count", " || blocks != expected {", " {"),
+    ("skip offset check", "if start != pos || ", "if "),
+    ("refuse exact budget", "next <= bytes - used - reserved", "next < bytes - used - reserved"),
+    ("ignore stage failure", "pass.stage(&file)?;", "let _ = pass.stage(&file);"),
+    ("skip final replay", "pass.verify(file)", "Ok(())"),
+    ("miss last checkpoint", "while hi - lo > 1 {", "while hi - lo > 2 {"),
+]
+SAMPLING = [
+    ("reject first valid", "if x < cut {", "if x <= cut {"),
+    ("bias draws", "Some(x % n)", "Some(0)"),
+    ("freeze first slot", "if draw < slots.len()", "if draw > 0 && draw < slots.len()"),
+    ("overwrite first slot", "slots[draw as usize] = item;", "slots[0] = item;"),
+]
+FAULTS = {"layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+          "decision": DECISION, "sampling": SAMPLING}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
     "layout": [("drop tail in adapter", "check(rows, tail.len(),", "check(rows, 0,")],
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "decision": ("equivalent pin", "|| publications != pinned ||", "|| pinned != publications ||"),
+    "sampling": ("equivalent cut", "if x < cut {", "if cut > x {"),
     "layout": ("equivalent depth", "depth > 8", "depth >= 9"),
     "assembly": ("equivalent start", "span.start != pos", "pos != span.start"),
     "weights": ("equivalent maximum", "n > 20", "n >= 21"),

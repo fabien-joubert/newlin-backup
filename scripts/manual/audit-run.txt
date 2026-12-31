@@ -1,0 +1,37 @@
+Steady Backup V3 | Integrity verdicts, resume and sampling
+
+macOS ARM64, Rust 1.95.0 and Verus 0.2026.06.07.cd03505.
+See AUDIT-PROOF.md for reproduction commands and proof assumptions.
+
+src/audit/decision.rs    16 verified, 0 errors
+src/audit/sampling.rs    18 verified, 0 errors
+
+Mutation campaign (local run, seconds). FAIL means the edit was detected.
+The unmodified files and equivalent edits must pass both checks.
+
+decision                Unit + build   Verus
+unchanged               pass  0.43s   pass  0.67s
+ignore pause            FAIL  0.37s   FAIL  0.41s
+reverse budget status   FAIL  0.33s   FAIL  0.40s
+lose damage             FAIL  0.34s   FAIL  0.41s
+ignore uncertainty      FAIL  0.35s   FAIL  0.67s
+claim recovery          FAIL  0.36s   FAIL  0.67s
+allow audit receipt     FAIL  0.45s   FAIL  0.66s
+ignore storage change   FAIL  0.45s   FAIL  0.41s
+ignore publication      FAIL  0.35s   FAIL  0.69s
+ignore block count      FAIL  0.36s   FAIL  0.41s
+skip offset check       FAIL  0.34s   FAIL  0.76s
+refuse exact budget     FAIL  0.50s   FAIL  0.59s
+ignore stage failure    FAIL  0.49s   FAIL  0.69s
+skip final replay       FAIL  0.54s   FAIL  0.63s
+miss last checkpoint    FAIL  0.62s   FAIL  0.56s
+equivalent pin          pass  0.33s   pass  0.62s
+Expected results for 14 core faults, 0 outside the proof and one equivalent edit.
+sampling                Unit + build   Verus
+unchanged               pass  0.49s   pass  0.93s
+reject first valid      FAIL  0.45s   FAIL  0.69s
+bias draws              FAIL  0.24s   FAIL  0.57s
+freeze first slot       FAIL  0.29s   FAIL  0.56s
+overwrite first slot    FAIL  0.30s   FAIL  0.56s
+equivalent cut          pass  0.38s   pass  0.61s
+Expected results for 4 core faults, 0 outside the proof and one equivalent edit.

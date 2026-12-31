@@ -37,9 +37,9 @@ An outer error rejects the request or the evidence context, for example a mismat
 | Recoverability, access denied | Incomplete | Inconclusive | SearchIncomplete | 0 |
 | Progress saved before the final digest | Paused | Inconclusive | NotAttempted | 0 |
 
-`Checked` applies to the evidence selected by the target and level. `Complete` means the traversal finished. A parity inspection can finish with damaged units or a protection gap. `logical_complete` separates successful logical verification from a subsequent failed parity inspection. Follow the individual incidents to distinguish a reread, a replica and a reconstruction. An unsuccessful search covers only accessible sources. Permission and transport failures leave the affected evidence unresolved.
+`Checked` applies to the evidence selected by the target and level. `Complete` means the traversal finished. A parity inspection can finish with damaged units or a protection gap. `logical_complete` separates successful logical verification from a subsequent failed parity inspection. A failed parity phase withholds `Verified` even when `logical_complete` is true. Follow the individual incidents to distinguish a reread, a replica and a reconstruction. An unsuccessful search covers only accessible sources. Permission and transport failures leave the affected evidence unresolved.
 
-Only a successful call to `verify_all` or `verify_with_progress` returns a strict `VerificationReceipt` for the original V3 data at that location. An audit, including one that completes after reconstruction, returns a diagnostic report. Neither operation modifies the source.
+Only a successful call to `verify_all` or `verify_with_progress` returns a strict `VerificationReceipt` for the original V3 data at that location. An audit, including one that completes after reconstruction, returns a diagnostic report. Neither operation modifies the source. See the [proofs for verdicts, resume and sampling](AUDIT-PROOF.md).
 
 ## Choose a level and a target
 

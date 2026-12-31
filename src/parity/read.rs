@@ -574,7 +574,7 @@ impl<S: ReadStore> Repository<S> {
                 observer.damage("q", Damage::Missing)?;
             }
             let view = self.healing(catalog.as_ref(), &mut observer)?;
-            view.verify_with_progress(4096, |p| {
+            view.audit_scan(4096, |p| {
                 view.store
                     .observer
                     .lock()

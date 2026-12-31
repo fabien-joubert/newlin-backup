@@ -659,3 +659,141 @@ fn reconstructed_pack_can_be_evicted_before_its_manifest() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn empty_population_and_missing_sample_are_never_redrawn() -> Result<()> {
+    let mem = Memory::default();
+    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let opts = AuditOptions::sample(3);
+    let empty = repo.audit(T::Repository, opts)?;
+    assert_eq!(
+        (empty.status, empty.population, empty.selected.len()),
+        (Complete, 0, 0)
+    );
+    for v in 0..8 {
+        repo.add(&[v][..], b"")?;
+    }
+    let dir = Temp::new()?;
+    mem.0
+        .lock()
+        .unwrap()
+        .retain(|name, _| !name.starts_with('p'));
+    let mut selected = None;
+    for _ in 0..64 {
+        let r = repo.audit_pass(
+            T::Repository,
+            opts,
+            &dir.0,
+            AuditBudget {
+                requests: 1,
+                ..Default::default()
+            },
+        )?;
+        if r.population == 8 {
+            assert_eq!(r.selected.len(), 3);
+            assert_eq!(
+                &r.selected,
+                selected.get_or_insert_with(|| r.selected.clone())
+            );
+        }
+        if r.status != Paused {
+            assert!(matches!(r.status, Incomplete(_)));
+            assert_eq!((r.unreadable, r.blocks), (3, 0));
+            assert_eq!(r.originals, OriginalState::Damaged);
+            let retry = repo.audit_pass(T::Repository, opts, &dir.0, AuditBudget::default())?;
+            assert_eq!(retry.selected, r.selected);
+            assert_eq!(retry.unreadable, 3);
+            assert!(
+                repo.audit_pass(
+                    T::Repository,
+                    AuditOptions::sample(4),
+                    &dir.0,
+                    AuditBudget::default()
+                )
+                .is_err()
+            );
+            return Ok(());
+        }
+    }
+    panic!("sampling did not terminate")
+}
+
+#[test]
+fn first_denied_read_cannot_hide_a_later_corrupt_block() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Mixed(Memory, AtomicBool);
+    impl ReadStore for Mixed {
+        fn location(&self) -> Result<Id> {
+            self.0.location()
+        }
+        fn last_publication(&self) -> Result<u64> {
+            self.0.last_publication()
+        }
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+            self.0.get(name)
+        }
+        fn range(&self, name: &str, start: usize, len: usize) -> Result<Vec<u8>> {
+            if self.1.swap(false, Ordering::Relaxed) {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            let mut value = self.0.range(name, start, len)?;
+            value[0] ^= 1;
+            Ok(value)
+        }
+    }
+    let mem = Memory::default();
+    let mut repo = Repository::init(mem.clone(), KEY)?;
+    repo.add(&b"first"[..], b"")?;
+    repo.add(&b"second"[..], b"")?;
+    let read = Repository::open_read_only(Mixed(mem, AtomicBool::new(true)), KEY)?;
+    let report = read.audit(T::Repository, AuditOptions::sample(2))?;
+    assert_eq!(report.unreadable, 2);
+    assert_eq!(report.status, Incomplete(ErrorKind::PermissionDenied));
+    assert_eq!(report.first_damage.unwrap().1, Damage::Unreadable);
+    assert_eq!(report.originals, OriginalState::Damaged);
+    Ok(())
+}
+
+#[test]
+fn progress_is_bound_to_directory_and_scope_and_never_extends_a_grant() -> Result<()> {
+    let mem = Memory::default();
+    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let private = repo.add(&b"owner"[..], b"")?;
+    let shared = repo.add(&b"shared"[..], b"")?;
+    let key = ReaderKey::generate(repo.snapshot().repository)?;
+    repo.grant_once(OperationId::generate()?, &key.recipient()?, &[shared])?
+        .delivery?;
+    let dir = Temp::new()?;
+    let other = Temp::new()?;
+    let check = |version, offset, path: &std::path::Path| {
+        repo.audit_pass(
+            T::FileBlock { version, offset },
+            options(Integrity),
+            path,
+            AuditBudget::default(),
+        )
+    };
+    assert_eq!(check(private, 0, &dir.0)?.status, Complete);
+    assert!(check(private, 1, &dir.0).is_err());
+    assert!(check(shared, 0, &dir.0).is_err());
+    fs::create_dir(other.0.join("00"))?;
+    let marker = "00/a0000000000000000";
+    fs::copy(dir.0.join(marker), other.0.join(marker))?;
+    assert!(check(private, 0, &other.0).is_err());
+    let reader = Reader::open(mem, key)?;
+    let denied = reader.audit(
+        1,
+        T::FileBlock {
+            version: private,
+            offset: 0,
+        },
+        Integrity,
+    )?;
+    assert_eq!(denied.status, Incomplete(ErrorKind::PermissionDenied));
+    assert_ne!(denied.originals, OriginalState::Checked);
+    assert_eq!(
+        reader.audit(1, T::File(shared), Integrity)?.status,
+        Complete
+    );
+    Ok(())
+}

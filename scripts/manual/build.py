@@ -41,11 +41,14 @@ TECHNICAL = {
     "ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
     "PROOFS.md": ("Reference", "Mathematical proofs"),
     "PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
+    "AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
     "VECTORS.md": ("Reference", "Test vectors"),
     "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
+    "src/audit/decision.rs", "src/audit/decision_tests.rs", "src/audit/resume_tests.rs",
+    "src/audit/sampling.rs", "src/audit/sampling_tests.rs", "scripts/manual/audit-run.txt",
     "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",
     "src/parity/weights.rs", "src/parity/weights_tests.rs", "src/parity/codec.rs",
     "src/parity/erasure_tests.rs", "scripts/manual/proof-run.txt", "scripts/manual/parity-run.txt",

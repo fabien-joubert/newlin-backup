@@ -180,30 +180,16 @@ impl Log {
             _ => Err(invalid("invalid audit observation")),
         }
     }
-    fn cursor(&self) -> Result<(u64, u64)> {
-        let at = |n: u64| -> Result<Option<u64>> {
-            self.read(&encode(1105, &[&n.to_be_bytes()]))?
-                .map(|v| Ok(u64::from_be_bytes(array(&v)?)))
-                .transpose()
-        };
-        let (mut lo, mut hi, mut offset) = (0, 1, 0);
-        while let Some(v) = at(hi)? {
-            lo = hi;
-            offset = v;
-            hi = hi
-                .checked_mul(2)
-                .ok_or_else(|| invalid("too many passes"))?;
-        }
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if let Some(v) = at(mid)? {
-                lo = mid;
-                offset = v
-            } else {
-                hi = mid
-            }
-        }
-        Ok((hi, offset))
+}
+impl decision::Checkpoints for Log {
+    type Error = io::Error;
+    fn read_offset(&self, i: u64) -> Result<Option<u64>> {
+        self.read(&encode(1105, &[&i.to_be_bytes()]))?
+            .map(|v| Ok(u64::from_be_bytes(array(&v)?)))
+            .transpose()
+    }
+    fn exhausted(&self) -> io::Error {
+        invalid("too many passes")
     }
 }
 #[derive(Clone)]
@@ -226,12 +212,23 @@ struct State {
     traffic: AuditTraffic,
     paused: bool,
     damage: Option<(String, Damage)>,
+    confirmed_damage: bool,
     cache: BTreeMap<Vec<u8>, Observation>,
     used: usize,
     reserved: u64,
+    #[cfg(test)]
+    evict: bool,
 }
 impl State {
+    fn record(&mut self, name: &str, damage: Damage) {
+        self.confirmed_damage |= damage != Damage::Unreadable;
+        self.damage.get_or_insert_with(|| (name.into(), damage));
+    }
     fn remember(&mut self, id: Vec<u8>, value: Observation) {
+        #[cfg(test)]
+        if self.evict {
+            return;
+        }
         let cost = value.bytes.len() + id.len() + 128;
         if self.used + cost > 48 << 20 || self.cache.len() >= 4096 {
             self.cache.clear();
@@ -282,6 +279,9 @@ impl<'a> Source<'a> {
     pub fn paused(&self) -> Result<bool> {
         Ok(self.state()?.paused)
     }
+    pub fn confirmed_damage(&self) -> Result<bool> {
+        Ok(self.state()?.confirmed_damage)
+    }
     pub fn damage(&self) -> Result<Option<(String, Damage)>> {
         Ok(self.state()?.damage.clone())
     }
@@ -313,14 +313,15 @@ impl<'a> Source<'a> {
             state.remember(id, v.clone());
             return v.result();
         }
-        if state.traffic.gets + state.traffic.ranges >= self.budget.requests
-            || self
-                .budget
-                .bytes
-                .saturating_sub(state.traffic.bytes)
-                .saturating_sub(state.reserved)
-                < max
-        {
+        if !decision::fits(
+            state.traffic.gets,
+            state.traffic.ranges,
+            self.budget.requests,
+            state.traffic.bytes,
+            state.reserved,
+            max,
+            self.budget.bytes,
+        ) {
             state.paused = true;
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -359,9 +360,7 @@ impl<'a> Source<'a> {
                     io::ErrorKind::UnexpectedEof => 2,
                     io::ErrorKind::InvalidData => 3,
                     _ => {
-                        state
-                            .damage
-                            .get_or_insert((name.into(), Damage::Unreadable));
+                        state.record(name, Damage::Unreadable);
                         return Err(e);
                     }
                 };
@@ -397,7 +396,7 @@ impl<'a> Source<'a> {
             _ => None,
         };
         if let Some(d) = damage {
-            self.state()?.damage.get_or_insert((name.into(), d));
+            self.state()?.record(name, d);
         }
         result
     }
@@ -408,33 +407,37 @@ impl<'a> Source<'a> {
         r: &mut AuditReport,
     ) -> Result<()> {
         let Some(log) = &self.log else { return Ok(()) };
-        let (next, start) = log.cursor()?;
+        let (next, start) = self.progress(decision::cursor(log))?;
         if start > m.info.size {
             return Err(invalid("invalid file progress"));
         }
         r.staged_bytes = start;
-        let result = pack::walk_from(
+        let result = pack::walk_extents(
             &repo.store,
             &repo.head.repository,
             m.depth,
             m.refs(),
             (0, m.info.size),
             start,
-            &mut |part, n| {
+            &mut |part, begin, end| {
                 let bytes = file::chunk(&repo.store, &repo.head.repository, part, None)?;
-                if bytes.len() as u64 != n {
-                    return Err(invalid("staged block length mismatch"));
-                }
-                add(&mut r.staged_bytes, n)
+                r.staged_bytes =
+                    decision::advance(r.staged_bytes, m.info.size, begin, end, bytes.len() as u64)
+                        .ok_or_else(|| invalid("discontinuous staged block"))?;
+                Ok(())
             },
         );
         if r.staged_bytes > start {
-            log.write(
+            self.progress(log.write(
                 &encode(1105, &[&next.to_be_bytes()]),
                 &r.staged_bytes.to_be_bytes(),
-            )?;
+            ))?;
         }
-        result
+        result?;
+        if r.staged_bytes != m.info.size {
+            return Err(invalid("incomplete staging"));
+        }
+        Ok(())
     }
 }
 impl ReadStore for Source<'_> {
@@ -454,15 +457,11 @@ impl ReadStore for Source<'_> {
         name: &str,
         error: io::Error,
     ) -> Result<Vec<u8>> {
-        self.state()?
-            .damage
-            .get_or_insert((name.into(), Damage::Corrupt));
+        self.state()?.record(name, Damage::Corrupt);
         Err(error)
     }
     fn repair_range(&self, name: &str, _: usize, _: usize, error: io::Error) -> Result<Vec<u8>> {
-        self.state()?
-            .damage
-            .get_or_insert((name.into(), Damage::Corrupt));
+        self.state()?.record(name, Damage::Corrupt);
         Err(error)
     }
     fn location(&self) -> Result<Id> {
@@ -486,3 +485,7 @@ impl ReadStore for Source<'_> {
         Ok(n)
     }
 }
+
+#[cfg(test)]
+#[path = "resume_tests.rs"]
+mod tests;

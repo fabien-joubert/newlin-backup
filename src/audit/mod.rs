@@ -12,7 +12,10 @@ use std::{path::Path, time::SystemTime};
 // An external ReadStore cannot supply a repair implementation to a strict pass.
 pub struct Repair;
 
+pub(crate) mod decision;
+pub use decision::{OriginalState, RecoveryState};
 mod history;
+mod sampling;
 mod store;
 pub use history::InventoryReport;
 pub(crate) use store::Source;
@@ -123,21 +126,6 @@ pub enum AuditStatus {
     Incomplete(io::ErrorKind),
 }
 
-/// Evidence about original bytes within the selected scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OriginalState {
-    Checked,
-    Damaged,
-    Inconclusive,
-}
-/// Recovery is separate from coverage. A recovered range cannot attest a whole file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecoveryState {
-    NotAttempted,
-    Verified,
-    SearchIncomplete,
-    Unavailable,
-}
 /// Evidence for the stated target, never a strict verification receipt. Counts are cumulative
 /// for the logical traversal. Traffic describes only the current invocation.
 #[derive(Debug)]
@@ -217,70 +205,55 @@ impl AuditReport {
         self.ended = SystemTime::now();
         self.traffic = src.traffic()?;
         self.first_damage = src.damage()?;
-        self.status = match result {
-            Ok(()) => AuditStatus::Complete,
-            Err(e) if src.paused()? && e.kind() == io::ErrorKind::WouldBlock => {
-                if self.traffic.gets + self.traffic.ranges == 0 {
-                    AuditStatus::BudgetTooSmall
-                } else {
-                    AuditStatus::Paused
-                }
+        use decision::End;
+        let error = result.err().map(|e| e.kind());
+        let blocked = src.paused()? && error.is_none_or(|k| k == io::ErrorKind::WouldBlock);
+        let stop = decision::end(
+            error.is_none(),
+            blocked,
+            self.traffic.gets != 0 || self.traffic.ranges != 0,
+        );
+        self.status = match stop {
+            End::Complete => AuditStatus::Complete,
+            End::TooSmall => AuditStatus::BudgetTooSmall,
+            End::Paused => AuditStatus::Paused,
+            End::Failed => {
+                AuditStatus::Incomplete(error.ok_or_else(|| invalid("missing audit error"))?)
             }
-            Err(e) => AuditStatus::Incomplete(e.kind()),
         };
-        let evidence = self.recovery.iter().chain(self.parity.iter());
-        let damaged = evidence
-            .clone()
-            .flat_map(|r| &r.incidents)
-            .chain(&self.opening)
-            .any(|i| i.damage != Damage::Unreadable)
-            || self
-                .first_damage
-                .as_ref()
-                .is_some_and(|(_, d)| *d != Damage::Unreadable);
-        self.originals = if damaged {
-            OriginalState::Damaged
-        } else if self.status == AuditStatus::Complete
-            && self.first_damage.is_none()
-            && !evidence.clone().any(|e| {
-                !e.incidents.is_empty()
-                    || !e.gaps.is_empty()
-                    || e.protection == ProtectionStatus::Incomplete
-            })
-        {
-            OriginalState::Checked
-        } else {
-            OriginalState::Inconclusive
+        let mut facts = decision::Evidence {
+            damaged: src.confirmed_damage()?,
+            ..Default::default()
         };
-        if self.options.level == AuditLevel::Recoverability
-            && evidence
-                .clone()
-                .any(|e| !e.incidents.is_empty() || e.search_incomplete)
+        for damage in self
+            .opening
+            .iter()
+            .map(|i| i.damage)
+            .chain(self.first_damage.as_ref().map(|(_, d)| *d))
         {
-            self.restoration = if evidence.clone().any(|e| e.search_incomplete)
-                || matches!(
-                    self.status,
-                    AuditStatus::Paused | AuditStatus::BudgetTooSmall
-                ) {
-                RecoveryState::SearchIncomplete
-            } else if (self.logical_complete
-                || self.target == AuditTarget::Parity && self.status == AuditStatus::Complete)
-                && evidence.clone().any(|e| {
-                    e.incidents.iter().any(|i| {
-                        matches!(
-                            i.resolution,
-                            Resolution::Reconstructed | Resolution::Replica | Resolution::Reread
-                        )
-                    })
-                })
-            {
-                RecoveryState::Verified
-            } else if !self.logical_complete && self.status != AuditStatus::Complete {
-                RecoveryState::Unavailable
-            } else {
-                RecoveryState::NotAttempted
-            };
+            facts.damaged |= damage != Damage::Unreadable;
+            facts.uncertain |= damage == Damage::Unreadable;
         }
+        for evidence in self.recovery.iter().chain(self.parity.iter()) {
+            facts.searching |= evidence.search_incomplete;
+            facts.uncertain |=
+                !evidence.gaps.is_empty() || evidence.protection == ProtectionStatus::Incomplete;
+            for i in &evidence.incidents {
+                facts.incident = true;
+                facts.damaged |= i.damage != Damage::Unreadable;
+                facts.recovered |= matches!(
+                    i.resolution,
+                    Resolution::Reconstructed | Resolution::Replica | Resolution::Reread
+                );
+            }
+        }
+        (self.originals, self.restoration) = decision::verdict(
+            stop,
+            facts,
+            self.options.level == AuditLevel::Recoverability,
+            self.logical_complete
+                || self.target == AuditTarget::Parity && matches!(stop, End::Complete),
+        );
         if src.location()? != self.location {
             return Err(invalid("audit storage identity changed"));
         }
@@ -388,6 +361,29 @@ impl<S: ReadStore> Repository<S> {
     }
 }
 
+struct FullFile<'a, 'b, S> {
+    source: &'a Source<'b>,
+    repo: &'a Repository<S>,
+    report: &'a mut AuditReport,
+}
+impl<S: ReadStore> decision::FilePass for FullFile<'_, '_, S> {
+    type File = Manifest;
+    type Error = io::Error;
+
+    fn stage(&mut self, file: &Manifest) -> Result<()> {
+        self.source.stage(self.repo, file, self.report)
+    }
+
+    fn verify(&mut self, file: Manifest) -> Result<()> {
+        version(
+            &self.repo.store,
+            &self.repo.head.repository,
+            file,
+            self.report,
+        )
+    }
+}
+
 fn run<S: ReadStore>(
     repo: &Repository<S>,
     source: &Source<'_>,
@@ -418,8 +414,13 @@ fn run<S: ReadStore>(
                 r.blocks = 1;
                 return Ok(());
             }
-            if matches!(r.target, File(_)) && deep && source.log.is_some() {
-                source.stage(repo, &m, r)?;
+            if matches!(r.target, File(_)) && deep {
+                let mut pass = FullFile {
+                    source,
+                    repo,
+                    report: r,
+                };
+                return decision::full_file(&mut pass, source.log.is_some(), m);
             }
             version(&repo.store, &repo.head.repository, m, r)
         }
@@ -443,7 +444,7 @@ fn run<S: ReadStore>(
             if !deep {
                 return history::metadata(repo, r);
             }
-            repo.verify_with_progress(1, |p| {
+            repo.audit_scan(1, |p| {
                 // Intra-file notifications include bytes awaiting the final digest.
                 if p.versions > r.versions {
                     r.versions = p.versions;
@@ -453,10 +454,10 @@ fn run<S: ReadStore>(
                 Ok(())
             })
             .map(|v| {
-                r.snapshots = v.snapshots();
-                r.versions = v.versions();
-                r.blocks = v.blocks();
-                r.logical_bytes = v.logical_bytes();
+                r.snapshots = v.snapshots;
+                r.versions = v.versions;
+                r.blocks = v.blocks;
+                r.logical_bytes = v.bytes;
             })
         }
         Parity => unreachable!(),
@@ -572,8 +573,8 @@ fn draw(seed: &Id, counter: &mut u64, n: u64) -> Result<u64> {
         let h = hash(&counter.to_be_bytes(), Some(seed))?;
         add(counter, 1)?;
         let x = u64::from_be_bytes(array(&h[..8])?);
-        if x >= n.wrapping_neg() % n {
-            return Ok(x % n);
+        if let Some(index) = sampling::reduce(x, n) {
+            return Ok(index);
         }
     }
 }
@@ -602,9 +603,7 @@ fn sample_items<S: ReadStore>(
             r.selected.push(id)
         } else {
             let i = draw(&seed, &mut counter, r.population)?;
-            if i < k {
-                r.selected[i as usize] = id
-            }
+            sampling::replace(&mut r.selected, i, id);
         }
         Ok(true)
     });

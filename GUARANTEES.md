@@ -2,7 +2,7 @@
 
 The [V3 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
 
-[Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
+[Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. The [audit proofs](AUDIT-PROOF.md) cover the rules for verdicts, resumption and sampling. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
 
 ## Threat scenarios
 

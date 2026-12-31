@@ -1,4 +1,5 @@
 //! Full checks start with an empty, operation-local ciphertext cache.
+use crate::audit::decision::{self, Completion};
 use crate::{
     crypto::hash,
     index::{BLOCKS, Roots, Tree, VERSIONS},
@@ -7,22 +8,47 @@ use crate::{
     *,
 };
 use std::sync::Mutex;
+
+// Strict verification forwards plain reads only. Internal repair hooks
+// retain their default error behavior, even for a custom store.
+struct Originals<'a, S>(&'a S);
+impl<S: ReadStore> ReadStore for Originals<'_, S> {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        self.0.get(name)
+    }
+    fn range(&self, name: &str, offset: usize, length: usize) -> Result<Vec<u8>> {
+        self.0.range(name, offset, length)
+    }
+    fn location(&self) -> Result<Id> {
+        self.0.location()
+    }
+    fn local_root(&self) -> Option<&std::path::Path> {
+        self.0.local_root()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Scan {
+    pub snapshots: u64,
+    pub versions: u64,
+    pub blocks: u64,
+    pub bytes: u64,
+    packs: u64,
+    location: Id,
+}
+
 /// Evidence of a completed strict verification at a particular location and journal position.
 #[derive(Debug)]
 pub struct VerificationReceipt {
     snapshot: Snapshot,
-    snapshots: u64,
-    location: Id,
-    versions: u64,
-    bytes: u64,
-    packs: u64,
-    blocks: u64,
+    scan: Scan,
+    _permit: decision::Permit,
 }
 impl VerificationReceipt {
     /// Number of complete user backups, excluding technical publications.
     /// O(1) saved counter lookup, no rescan.
     pub fn snapshots(&self) -> u64 {
-        self.snapshots
+        self.scan.snapshots
     }
     /// Copy the exact journal position covered by this successful verification. O(1), no refresh.
     pub fn snapshot(&self) -> Snapshot {
@@ -30,24 +56,24 @@ impl VerificationReceipt {
     }
     /// Return the checked storage identity in O(1). The receipt does not cover a different copy.
     pub fn location(&self) -> Id {
-        self.location
+        self.scan.location
     }
     /// Read the number of fully verified versions in O(1) from the receipt.
     pub fn versions(&self) -> u64 {
-        self.versions
+        self.scan.versions
     }
     /// Copy the verified logical byte count, including repeated content, in O(1).
     pub fn logical_bytes(&self) -> u64 {
-        self.bytes
+        self.scan.bytes
     }
     /// Return the stored count of verified pack visits in O(1), without listing storage.
     pub fn packs(&self) -> u64 {
-        self.packs
+        self.scan.packs
     }
     /// Read the count of checked block index entries in O(1). Repeated file references do not
     /// increase this count.
     pub fn blocks(&self) -> u64 {
-        self.blocks
+        self.scan.blocks
     }
 }
 #[derive(Default)]
@@ -297,8 +323,39 @@ impl<S: ReadStore> Repository<S> {
         &self,
         limit: u64,
         proofs_limit: usize,
-        mut report: impl FnMut(VerificationProgress) -> Result<()>,
+        report: impl FnMut(VerificationProgress) -> Result<()>,
     ) -> Result<VerificationReceipt> {
+        let view = self.on_store(Originals(&self.store))?;
+        let (scan, completion) = view.scan(limit, proofs_limit, true, report)?;
+        let Completion::Strict(permit) = completion else {
+            return Err(invalid("strict verification incomplete"));
+        };
+        Ok(VerificationReceipt {
+            snapshot: self.head,
+            scan,
+            _permit: permit,
+        })
+    }
+
+    pub(crate) fn audit_scan(
+        &self,
+        limit: u64,
+        report: impl FnMut(VerificationProgress) -> Result<()>,
+    ) -> Result<Scan> {
+        let (scan, completion) = self.scan(limit, 1 << 20, false, report)?;
+        if !matches!(completion, Completion::Counts) {
+            return Err(invalid("audit traversal incomplete"));
+        }
+        Ok(scan)
+    }
+
+    fn scan(
+        &self,
+        limit: u64,
+        proofs_limit: usize,
+        strict: bool,
+        mut report: impl FnMut(VerificationProgress) -> Result<()>,
+    ) -> Result<(Scan, Completion)> {
         if limit == 0 {
             return Err(invalid("empty verification batch"));
         }
@@ -516,17 +573,27 @@ impl<S: ReadStore> Repository<S> {
             }
             report(p)?;
         }
-        if self.store.location()? != location {
-            return Err(invalid("storage identity changed"));
+        let completion = decision::finish_scan(
+            strict,
+            self.store.location()? == location,
+            p.publications,
+            self.head.sequence,
+            p.blocks,
+            count,
+        );
+        if matches!(completion, Completion::Invalid) {
+            return Err(invalid("storage identity changed or incomplete scan"));
         }
-        Ok(VerificationReceipt {
-            snapshot: self.head,
-            snapshots,
-            location,
-            versions: p.versions,
-            bytes: p.logical_bytes,
-            packs: p.packs,
-            blocks: p.blocks,
-        })
+        Ok((
+            Scan {
+                snapshots,
+                location,
+                versions: p.versions,
+                bytes: p.logical_bytes,
+                packs: p.packs,
+                blocks: p.blocks,
+            },
+            completion,
+        ))
     }
 }
