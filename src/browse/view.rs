@@ -186,11 +186,24 @@ impl<S: ReadStore> SnapshotView<'_, S> {
         self.index.is_some()
     }
 
+    pub(crate) fn preview_target(&self, name: &str) -> preview::Target<'_, S> {
+        match &self.source {
+            Source::Owner(repo, _) => preview::Target::Named(repo, self.id, name.into()),
+            Source::Grants(reader, grants) => {
+                preview::Target::Scoped(reader, self.id, grants.clone(), name.into())
+            }
+        }
+    }
+    pub(crate) fn matches_grants(&self, expected: &[(u64, Snapshot)]) -> bool {
+        matches!(&self.source,Source::Grants(_,g) if g.as_slice()==expected)
+    }
+
     fn visit(
         &self,
         lower: &[u8],
         upper: Option<&[u8]>,
         verify: bool,
+        mut fallback: Option<&mut dyn FnMut(io::ErrorKind) -> Result<()>>,
         mut callback: impl FnMut(Row) -> Result<bool>,
     ) -> Result<BrowseReport> {
         let mut report = BrowseReport {
@@ -216,6 +229,9 @@ impl<S: ReadStore> SnapshotView<'_, S> {
                                 None
                             };
                             let mut started = false;
+                            // A preview here is always an exact lookup. Hold
+                            // its single candidate until the index finishes.
+                            let mut pending = None;
                             let outcome = index.search(&repo.store, lower, upper, |row| {
                                 started = true;
                                 membership(*info, &row.entry)?;
@@ -226,18 +242,31 @@ impl<S: ReadStore> SnapshotView<'_, S> {
                                         &row.entry,
                                     )?;
                                 }
-                                visit(row)
+                                if fallback.is_some() {
+                                    if pending.replace(row).is_some() {
+                                        return Err(invalid("duplicate indexed path"));
+                                    }
+                                    Ok(true)
+                                } else {
+                                    visit(row)
+                                }
                             });
                             match outcome {
                                 Ok(complete) => {
+                                    if let Some(row) = pending {
+                                        visit(row)?;
+                                    }
                                     report.complete = complete;
                                     report.indexed = true;
                                     report.manifests_checked = verify;
                                     return Ok(());
                                 }
-                                Err(e) if started => return Err(e),
+                                Err(e) if started && fallback.is_none() => return Err(e),
                                 Err(e) => report.index_error = Some(e.kind()),
                             }
+                        }
+                        if let Some(f) = &mut fallback {
+                            f(report.index_error.unwrap_or(io::ErrorKind::NotFound))?;
                         }
                         report.manifests_checked = true;
                         report.complete = true;
@@ -328,6 +357,7 @@ impl<S: ReadStore> SnapshotView<'_, S> {
             &lower,
             upper.as_deref(),
             self.options.verify_manifests,
+            None,
             |row| {
                 let k = entry_key(&row.entry);
                 callback(
@@ -459,6 +489,32 @@ impl<S: ReadStore> SnapshotView<'_, S> {
         }))
     }
     fn resolve(&self, name: &str, verify: bool) -> Result<Resolved> {
+        self.resolve_inner(name, verify, None, &mut BrowseReport::default())
+    }
+    pub(crate) fn preview_lookup(
+        &self,
+        name: &str,
+        fallback: &mut dyn FnMut(io::ErrorKind) -> Result<()>,
+    ) -> Result<(Row, BrowseReport)> {
+        let mut report = BrowseReport::default();
+        match self.resolve_inner(
+            name,
+            self.options.verify_manifests,
+            Some(fallback),
+            &mut report,
+        )? {
+            Resolved::Found(row) => Ok((row, report)),
+            Resolved::Other(PathLookup::Absent) => Err(io::ErrorKind::NotFound.into()),
+            _ => Err(invalid("ambiguous or incomplete selection")),
+        }
+    }
+    fn resolve_inner(
+        &self,
+        name: &str,
+        verify: bool,
+        notice: Option<&mut dyn FnMut(io::ErrorKind) -> Result<()>>,
+        report: &mut BrowseReport,
+    ) -> Result<Resolved> {
         if name.is_empty() || name.len() > 4096 || name.contains('\0') {
             return Err(invalid("invalid navigation name"));
         }
@@ -478,10 +534,12 @@ impl<S: ReadStore> SnapshotView<'_, S> {
         };
         let mut result = None;
         let mut duplicate = false;
+        let preview = notice.is_some();
         let found = self.visit(
             k.as_deref().unwrap_or_default(),
             k.as_deref(),
             verify,
+            notice,
             |row| {
                 if row.entry.name == name && result.replace(row).is_some() {
                     duplicate = true
@@ -489,9 +547,11 @@ impl<S: ReadStore> SnapshotView<'_, S> {
                 Ok(true)
             },
         );
-        if let Err(e) = found {
-            return self.uncertain(name, e.kind());
-        }
+        *report = match found {
+            Ok(report) => report,
+            Err(e) if preview => return Err(e),
+            Err(e) => return self.uncertain(name, e.kind()),
+        };
         if duplicate {
             return Ok(Resolved::Other(PathLookup::Ambiguous));
         }
@@ -509,19 +569,46 @@ impl<S: ReadStore> SnapshotView<'_, S> {
         })
     }
     fn extract(&self, name: &str, kind: EntryKind, out: impl Write) -> Result<FileInfo> {
+        self.extract_version(name, kind, None, out)
+    }
+    pub(crate) fn extract_version(
+        &self,
+        name: &str,
+        kind: EntryKind,
+        expected: Option<Id>,
+        out: impl Write,
+    ) -> Result<FileInfo> {
         let Resolved::Found(row) = self.resolve(name, false)? else {
             return Err(invalid("path missing, ambiguous or incomplete"));
         };
         let e = &row.entry;
-        if e.kind != kind {
+        if e.kind != kind || expected.is_some_and(|id| id != e.version) {
             return Err(invalid("wrong navigation entry type"));
         }
+        self.extract_row(row, out, None)
+    }
+    pub(crate) fn extract_row(
+        &self,
+        row: Row,
+        out: impl Write,
+        report: Option<&mut DryRunReport>,
+    ) -> Result<FileInfo> {
+        let e = &row.entry;
         match &self.source {
-            Source::Owner(repo, _) => repo.read_recovering(|healed| {
-                check_rank(healed, &Tree::new(healed, CATALOG)?, &row)?;
-                let cap = healed.key_for(&e.version)?;
-                restore_entry(&healed.store, healed.head.repository, e, &cap, out)
-            }),
+            Source::Owner(repo, _) => {
+                let (info, evidence) = repo
+                    .with_recovery(CheckScope::File, None, |healed| {
+                        check_rank(healed, &Tree::new(healed, CATALOG)?, &row)?;
+                        let cap = healed.key_for(&e.version)?;
+                        restore_entry(&healed.store, healed.head.repository, e, &cap, out)
+                    })
+                    .map_err(|e| e.cause)?;
+                if let Some(r) = report {
+                    r.incidents.extend(evidence.incidents);
+                    r.recoveries.extend(evidence.recoveries);
+                }
+                Ok(info)
+            }
             Source::Grants(reader, grants) => {
                 let (caps, pin) = reader
                     .signed_envelope(row.rank)?

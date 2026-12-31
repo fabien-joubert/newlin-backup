@@ -4,6 +4,7 @@ Headings name package versions. The release workflow takes the matching section 
 
 ## Unreleased
 
+- [Preview a restore](PREVIEW.md) before writing. Inspect paths, space by volume and conflicts. Limit remote reads, resume a session and choose adaptive or strict installation. Existing V3 repositories need no changes.
 - Keep conflicting snapshot names distinct on restore. Emit path changes and a local JSON Lines report, verify the naming and batch rules with Verus, and [bound the catalog sort](NAMING.md) without changing V3.
 
 - Check V3 blocks, files, snapshots, metadata, indexes, journal entries, parity or all signed history with `audit`. Separate original damage from verified recovery. Inspect visible storage names independently with `audit_inventory`.

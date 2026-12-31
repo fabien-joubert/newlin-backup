@@ -18,7 +18,7 @@ mod history;
 mod sampling;
 mod store;
 pub use history::InventoryReport;
-pub(crate) use store::Source;
+pub(crate) use store::{Log, Source};
 
 /// A file is addressed by its immutable version. A file block contains a logical byte offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -204,9 +204,15 @@ pub use browse::{
 };
 mod catalog;
 mod filesystem;
+#[doc = include_str!("../PREVIEW.md")]
+mod preview;
 pub use backup::{BackupError, BackupOptions, BackupReceipt, BackupSource, Stream};
 pub use catalog::{EntryKind, SnapshotEntry, SnapshotId, SnapshotInfo, SnapshotKind};
 pub use filesystem::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
+pub use preview::{
+    DryRun, DryRunEvent, DryRunLevel, DryRunOptions, DryRunReport, DryRunStatus, ExecutionMode,
+    PathRisk, PlanIssue, PlanResult, PlannedEntry, RestorePlan, VolumeEstimate,
+};
 mod codec;
 pub use codec::Compression;
 mod index;

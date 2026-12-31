@@ -28,6 +28,10 @@ When a bound uses a variable such as height, it shows the work up to the format 
 
 **Legacy lookup by name.** The original `restore_stream` API materializes N entries, even if the first matches. Add N version lookups, N manifest decodes, the catalog range scan and O(N log(N + 1)) ordered-map comparisons for names. Each string comparison can inspect a common prefix. Entry storage takes O(N + S) in addition to the session. A known version ID bypasses that enumeration. Consequently one unreadable unrelated manifest can block a by-name restore.
 
+## Restore planning
+
+A [dry run](PREVIEW.md#costs-and-limits) adds O(n) allocation calculations and O(L) path processing for n prepared entries with L path bytes. Tree validation reuses the bounded sort below. Fast mode can replace the V3 manifest scan with authenticated index pages. A late index error can cost both scans. Full mode adds the decoding work of a restore. A resumed pass can repeat sorting and decoding even when it replays every previous response locally.
+
 ## Tree restore and name resolution
 
 Let n count entries, f files, L UTF-8 path bytes and B logical file bytes. The earlier tree restore retained an ordered name map and a vector in O(n + L) memory. The public `entries` call still does. [Automatic restoration](NAMING.md) now reads every selected V3 manifest and sorts by parent components and basename, with an additional marker for each directory. It checks all ranks, membership, parent precedence, names and the total before creating the destination. Replaying the same ordered rows permits a depth-first walk with a stack limited by the V3 depth bound. Directory times are applied on exit.

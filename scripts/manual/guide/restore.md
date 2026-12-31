@@ -18,6 +18,12 @@ fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
 }
 ```
 
+## See what would be restored
+
+Call `repo.dry_run_tree(id, "restored", Default::default())?` and then `advance` on the returned session. Review each proposed path, warnings and the estimated space per disk. The default preview leaves the destination untouched. Choose `Full` to check the file bytes too.
+
+The [dry run example](../../../PREVIEW.md) shows how to list files, resume a pause and decide whether to restore.
+
 ## When two names collide
 
 If your disk treats `Photo.jpg` and `photo.jpg` as one name, Steady Backup keeps both files. One receives a free name such as `photo (2).jpg`. Look for `.steady-renames.jsonl` or a numbered variant in the restored folder. It lists changed paths in cleartext. Protect it like the files. If nothing changes, no report is created.

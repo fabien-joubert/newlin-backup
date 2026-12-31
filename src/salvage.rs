@@ -137,7 +137,8 @@ impl Inventory {
 /// A read-only recovery handle. Drop it to forget the private capabilities.
 /// The inventory can have gaps even when all listed files verify.
 pub struct Salvage<S> {
-    store: S,
+    pub(crate) store: S,
+    pub(crate) plan_key: crypto::Key,
     owner: Option<ViewKey>,
     last: u64,
     inventory: Inventory,
@@ -253,7 +254,13 @@ impl<S: ReadStore> Salvage<S> {
         if !opened {
             return Err(invalid("no readable publication for this key"));
         }
-        Self::finish(store, Some(owner), last, inventory)
+        Self::finish(
+            store,
+            owner.derive(b"DRYSAL01")?,
+            Some(owner),
+            last,
+            inventory,
+        )
     }
 
     /// Probe only this recipient's mailbox. There is at most one delivery
@@ -309,11 +316,18 @@ impl<S: ReadStore> Salvage<S> {
                     .push(SalvageIssue::Grant(ordinal, e.kind())),
             }
         }
-        Self::finish(reader.store, None, last, inventory)
+        Self::finish(
+            reader.store,
+            crypto::Secret::new(reader.key.secret())?.derive(b"DRYSAL02")?,
+            None,
+            last,
+            inventory,
+        )
     }
 
     fn finish(
         store: S,
+        plan_key: crypto::Key,
         owner: Option<ViewKey>,
         last: u64,
         mut inventory: Inventory,
@@ -365,6 +379,7 @@ impl<S: ReadStore> Salvage<S> {
             }
         }
         Ok(Self {
+            plan_key,
             store,
             owner,
             last,
@@ -491,5 +506,55 @@ impl<S: ReadStore> Salvage<S> {
             });
         }
         Ok(outcomes)
+    }
+}
+
+impl<S: ReadStore> Salvage<S> {
+    pub(crate) fn selected(&self, id: &Id) -> Result<&SalvageEntry> {
+        self.inventory
+            .entries
+            .get(id)
+            .map(|c| &c.entry)
+            .ok_or_else(|| invalid("unknown salvage candidate"))
+    }
+    pub(crate) fn inspect_candidate(
+        &self,
+        store: &impl ReadStore,
+        id: Id,
+        full: bool,
+        recoveries: &mut Vec<RecoverySource>,
+    ) -> Result<FileInfo> {
+        let c = self
+            .inventory
+            .entries
+            .get(&id)
+            .ok_or_else(|| invalid("unknown salvage candidate"))?;
+        let pin = c.entry.source;
+        fn load(
+            store: &impl ReadStore,
+            pin: Snapshot,
+            c: &Candidate,
+            full: bool,
+        ) -> Result<FileInfo> {
+            let m = file::Manifest::load(store, &pin.repository, c.entry.version, &c.cap, None)?;
+            if full {
+                file::restore_manifest(
+                    store,
+                    &pin.repository,
+                    m,
+                    io::sink(),
+                    Parallelism::default(),
+                    |_, _| Ok(()),
+                )
+            } else {
+                Ok(m.info)
+            }
+        }
+        match &self.owner {
+            Some(owner) => parity::salvage_read(store, owner, pin, self.last, recoveries, |view| {
+                load(view, pin, c, full)
+            }),
+            None => load(store, pin, c, full),
+        }
     }
 }

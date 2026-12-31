@@ -69,10 +69,53 @@ fn check(path: &Path, kind: EntryKind) -> Result<Option<RenameReason>> {
     }
     Ok(None)
 }
+pub(crate) enum Policy<'a> {
+    Direct,
+    Trial(&'a mut preview::Names),
+    Planned(
+        &'a preview::Names,
+        ExecutionMode,
+        &'a mut dyn FnMut(DryRunEvent) -> Result<()>,
+    ),
+}
+impl Policy<'_> {
+    fn permitted(&self, e: &SnapshotEntry, to: &str) -> Result<()> {
+        if let Self::Planned(names, mode, _) = self {
+            let expected = names.path(&e.name)?;
+            if !preview::gates::allows(
+                *mode == ExecutionMode::Strict,
+                expected.as_bytes(),
+                to.as_bytes(),
+            ) {
+                return Err(io::Error::other("restore path differs from strict plan"));
+            }
+        }
+        Ok(())
+    }
+    fn installed(&mut self, e: &SnapshotEntry, to: &str) -> Result<()> {
+        match self {
+            Self::Direct => Ok(()),
+            Self::Trial(names) => names.save(&e.name, to),
+            Self::Planned(names, _, emit) => {
+                let expected = names.path(&e.name)?;
+                if expected != to {
+                    emit(DryRunEvent::Deviation {
+                        original: e.name.clone(),
+                        expected,
+                        actual: to.to_string(),
+                    })?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 fn install<S: ReadStore>(
     session: &ReadSession<'_, S>,
     path: &Path,
     e: &SnapshotEntry,
+    trial: bool,
 ) -> Result<Option<RenameReason>> {
     if let Some(reason) = check(path, e.kind)? {
         return Ok(Some(reason));
@@ -83,7 +126,9 @@ fn install<S: ReadStore>(
             .inspect_err(|_| refused = true)
             .and_then(|_| disk::sync_dir(path.parent().ok_or_else(|| invalid("missing parent"))?)),
         EntryKind::File => disk::atomic_status(path, &mut refused, |file| {
-            session.restore_entry(e, &mut *file)?;
+            if !trial {
+                session.restore_entry(e, &mut *file)?;
+            }
             file.set_modified(e.modified.ok_or_else(|| invalid("missing timestamp"))?)
         }),
         EntryKind::Stream => return Err(invalid("stream in directory snapshot")),
@@ -105,12 +150,13 @@ struct Change {
     serial: u64,
     refusal: Option<RenameReason>,
 }
-struct Delivery<'a, 'b, S: ReadStore> {
+struct Delivery<'a, 'b, 'p, S: ReadStore> {
     session: &'a ReadSession<'b, S>,
     log: &'a mut Journal<'b>,
     changes: &'a mut [Change],
+    policy: &'a Policy<'p>,
 }
-impl<S: ReadStore> naming::Batch for Delivery<'_, '_, S> {
+impl<S: ReadStore> naming::Batch for Delivery<'_, '_, '_, S> {
     type Error = io::Error;
     fn invalid(&self) -> io::Error {
         invalid("invalid rename batch")
@@ -120,6 +166,7 @@ impl<S: ReadStore> naming::Batch for Delivery<'_, '_, S> {
     }
     fn intentions(&mut self) -> Result<()> {
         for c in self.changes.iter_mut() {
+            self.policy.permitted(&c.entry, &c.to)?;
             c.serial = self.log.plan(&c.entry, &c.to, c.reason)?;
         }
         #[cfg(test)]
@@ -131,9 +178,19 @@ impl<S: ReadStore> naming::Batch for Delivery<'_, '_, S> {
     }
     fn install(&mut self, index: usize) -> Result<bool> {
         let c = &mut self.changes[index];
-        c.refusal = install(self.session, &self.log.root.join(&c.to), &c.entry)?;
+        c.refusal = install(
+            self.session,
+            &self.log.root.join(&c.to),
+            &c.entry,
+            matches!(self.policy, Policy::Trial(_)),
+        )?;
         #[cfg(test)]
         fault::at("after-install");
+        if c.refusal.is_some()
+            && matches!(self.policy, Policy::Planned(_, ExecutionMode::Strict, _))
+        {
+            return Err(io::Error::other("strict path refused"));
+        }
         Ok(c.refusal.is_none())
     }
     fn record(&mut self, index: usize, installed: bool) -> Result<()> {
@@ -176,9 +233,10 @@ impl Frame {
         Ok(join(&self.to, split(name).1))
     }
 }
-struct Writer<'a, S: ReadStore> {
+struct Writer<'a, 'p, S: ReadStore> {
     session: ReadSession<'a, S>,
     log: Journal<'a>,
+    policy: Policy<'p>,
     stack: Vec<Frame>,
     budget: Budget,
     deferred: Queue,
@@ -188,7 +246,7 @@ struct Writer<'a, S: ReadStore> {
     unique: u64,
     originals_done: bool,
 }
-impl<S: ReadStore> Writer<'_, S> {
+impl<S: ReadStore> Writer<'_, '_, S> {
     fn parent(&self) -> &Frame {
         self.stack.last().unwrap()
     }
@@ -335,6 +393,7 @@ impl<S: ReadStore> Writer<'_, S> {
             &mut Delivery {
                 session: &self.session,
                 log: &mut self.log,
+                policy: &self.policy,
                 changes: &mut changes,
             },
             limit,
@@ -357,6 +416,7 @@ impl<S: ReadStore> Writer<'_, S> {
                     &mut Delivery {
                         session: &self.session,
                         log: &mut self.log,
+                        policy: &self.policy,
                         changes: std::slice::from_mut(&mut c),
                     },
                     limit,
@@ -371,6 +431,7 @@ impl<S: ReadStore> Writer<'_, S> {
                     &[c.entry.name.as_bytes(), c.to.as_bytes()],
                 ))?;
             }
+            self.policy.installed(&c.entry, &c.to)?;
             self.log.changed += 1;
             (self.log.notify)(&RenameEvent {
                 original: c.entry.name,
@@ -387,11 +448,29 @@ impl<S: ReadStore> Writer<'_, S> {
         if self.parent().from != parent || !naming::permitted(self.originals_done, false) {
             return Err(invalid("unexpected restore parent"));
         }
+        let inherited = join(&self.parent().to, part);
+        if let Policy::Planned(names, ExecutionMode::Strict, _) = &self.policy
+            && names.path(&e.name)? != inherited
+        {
+            return self.defer(&e, RenameReason::Collision);
+        }
         if self.parent().to != parent {
-            let to = join(&self.parent().to, part);
-            self.submit(e, to, RenameReason::Parent)?;
-        } else if let Some(reason) = install(&self.session, &self.log.root.join(&e.name), &e)? {
-            self.defer(&e, reason)?;
+            self.submit(e, inherited, RenameReason::Parent)?;
+        } else {
+            self.policy.permitted(&e, &e.name)?;
+            if let Some(reason) = install(
+                &self.session,
+                &self.log.root.join(&e.name),
+                &e,
+                matches!(self.policy, Policy::Trial(_)),
+            )? {
+                if matches!(self.policy, Policy::Planned(_, ExecutionMode::Strict, _)) {
+                    return Err(io::Error::other("strict path refused"));
+                }
+                self.defer(&e, reason)?;
+            } else {
+                self.policy.installed(&e, &e.name)?;
+            }
         }
         Ok(())
     }
@@ -405,7 +484,31 @@ impl<S: ReadStore> Writer<'_, S> {
             } else {
                 RenameReason::Shortened
             };
-            let (to, reason) = self.alternative(&row.entry, why, false)?;
+            let (to, reason) =
+                if let Policy::Planned(names, ExecutionMode::Strict, _) = &self.policy {
+                    let to = names.path(&row.entry.name)?;
+                    let target_parent = split(&to).0;
+                    let reason = if target_parent != self.parent().to {
+                        // Only the private trial writer can supply a recovery directory.
+                        if target_parent.is_empty() || target_parent.contains('/') {
+                            return Err(invalid("unexpected strict parent"));
+                        }
+                        if let Some(dir) = &self.recovered {
+                            if dir != target_parent {
+                                return Err(invalid("changed recovery directory"));
+                            }
+                        } else {
+                            make_dir(&self.log.root.join(target_parent))?;
+                            self.recovered = Some(target_parent.into());
+                        }
+                        RenameReason::Recovered
+                    } else {
+                        why
+                    };
+                    (to, reason)
+                } else {
+                    self.alternative(&row.entry, why, false)?
+                };
             if !naming::permitted(self.originals_done, true) {
                 return Err(invalid("early rename"));
             }
@@ -451,13 +554,14 @@ impl<S: ReadStore> Writer<'_, S> {
         Ok(())
     }
 }
-pub(super) fn restore<S: ReadStore>(
-    repo: &Repository<S>,
+pub(crate) fn restore<'a, 'p, S: ReadStore>(
+    repo: &'a Repository<S>,
     id: SnapshotId,
-    root: &Path,
+    root: &'a Path,
     options: TreeRestoreOptions,
-    notify: &mut dyn FnMut(&RenameEvent) -> Result<()>,
+    notify: &'a mut dyn FnMut(&RenameEvent) -> Result<()>,
     catalog: &mut browse::RestoreCatalog<'_, S>,
+    policy: Policy<'p>,
 ) -> Result<TreeRestoreReport> {
     let budget = Budget::new(
         options.metadata_bytes,
@@ -465,6 +569,7 @@ pub(super) fn restore<S: ReadStore>(
         repo.store.local_root(),
     );
     let mut writer = Writer {
+        policy,
         session: repo.read_session(ReadOptions::default())?,
         log: Journal::new(root, id, options, repo.store.local_root(), notify)?,
         stack: vec![Frame {

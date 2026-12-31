@@ -39,3 +39,5 @@ libc = "=0.2.192"
 windows-sys = {version = "=0.61.2", features = ["Win32_Foundation","Win32_Storage_FileSystem"]}
 [dev-dependencies]
 zstd = { version = "=0.14.6", default-features = false, features = ["vendored"] }
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.7", default-features = false, features = ["fs","std"] }

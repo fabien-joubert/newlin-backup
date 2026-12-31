@@ -14,7 +14,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const MARKER: &str = "a0000000000000000";
-pub(super) struct Log {
+pub(crate) struct Log {
     disk: Disk,
     key: Key,
     pub seed: Id,
@@ -75,11 +75,18 @@ impl Log {
             ],
         );
         let root = repo.owner.derive(b"AUDIT001")?;
+        Self::bound(disk, root, &context, &mut r.started)
+    }
+    pub(crate) fn preview(disk: Disk, root: Key, scope: &Id) -> Result<Self> {
+        let context = encode(1200, &[scope, &disk.location()?]);
+        Self::bound(disk, root, &context, &mut SystemTime::now())
+    }
+    fn bound(disk: Disk, root: Key, context: &[u8], started: &mut SystemTime) -> Result<Self> {
         let seed = if let Some(raw) = disk.get(MARKER)? {
-            let plain = open(&root, &context, &raw)
+            let plain = open(&root, context, &raw)
                 .map_err(|_| invalid("invalid audit progress or scope"))?;
             let [seed, time] = decode(&plain, 1102)?;
-            r.started = UNIX_EPOCH
+            *started = UNIX_EPOCH
                 .checked_add(Duration::from_secs(u64::from_be_bytes(array(time)?)))
                 .ok_or_else(|| invalid("invalid audit start"))?;
             array(seed)?
@@ -88,26 +95,18 @@ impl Log {
                 return Err(invalid("expected empty audit directory or valid progress"));
             }
             let seed = random_id();
-            let time = r
-                .started
+            let time = started
                 .duration_since(UNIX_EPOCH)
                 .map_err(|_| invalid("invalid audit clock"))?
                 .as_secs();
-            r.started = UNIX_EPOCH + Duration::from_secs(time);
+            *started = UNIX_EPOCH + Duration::from_secs(time);
             disk.create(
                 MARKER,
-                &seal(
-                    &root,
-                    &context,
-                    &encode(1102, &[&seed, &time.to_be_bytes()]),
-                )?,
+                &seal(&root, context, &encode(1102, &[&seed, &time.to_be_bytes()]))?,
             )?;
             seed
         };
-        let key = Zeroizing::new(hash(
-            &encode(1103, &[&context, &seed]),
-            Some(root.as_ref()),
-        )?);
+        let key = Zeroizing::new(hash(&encode(1103, &[context, &seed]), Some(root.as_ref()))?);
         Ok(Self { disk, key, seed })
     }
     fn name(&self, aad: &[u8]) -> Result<String> {
@@ -216,6 +215,10 @@ struct State {
     cache: BTreeMap<Vec<u8>, Observation>,
     used: usize,
     reserved: u64,
+    scratch: Option<std::path::PathBuf>,
+    spill: Option<(Log, crate::preview::PrivateDir)>,
+    lost_prefix: bool,
+    fault: bool,
     #[cfg(test)]
     evict: bool,
 }
@@ -224,13 +227,16 @@ impl State {
         self.confirmed_damage |= damage != Damage::Unreadable;
         self.damage.get_or_insert_with(|| (name.into(), damage));
     }
+    fn would_evict(&self, id: &[u8], value: &Observation) -> bool {
+        self.used + value.bytes.len() + id.len() + 128 > 48 << 20 || self.cache.len() >= 4096
+    }
     fn remember(&mut self, id: Vec<u8>, value: Observation) {
         #[cfg(test)]
         if self.evict {
             return;
         }
         let cost = value.bytes.len() + id.len() + 128;
-        if self.used + cost > 48 << 20 || self.cache.len() >= 4096 {
+        if self.would_evict(&id, &value) {
             self.cache.clear();
             self.used = 0
         }
@@ -260,13 +266,37 @@ impl<'a> Source<'a> {
     pub(crate) fn fresh(inner: &'a dyn ReadStore) -> Self {
         Self::new(inner, None, AuditBudget::default())
     }
-    pub(super) fn new(inner: &'a dyn ReadStore, log: Option<Log>, budget: AuditBudget) -> Self {
+    pub(crate) fn new(inner: &'a dyn ReadStore, log: Option<Log>, budget: AuditBudget) -> Self {
         Self {
             inner,
             log,
             budget,
             state: Mutex::default(),
         }
+    }
+    pub(crate) fn next_pass(
+        &mut self,
+        budget: AuditBudget,
+        scratch: Option<std::path::PathBuf>,
+    ) -> Result<()> {
+        self.budget = budget;
+        let mut s = self.state()?;
+        s.scratch = scratch;
+        s.traffic = AuditTraffic::default();
+        s.paused = false;
+        s.lost_prefix = false;
+        s.damage = None;
+        s.confirmed_damage = false;
+        if s.fault {
+            return Err(invalid("invalid local progress"));
+        }
+        Ok(())
+    }
+    pub(crate) fn lost_prefix(&self) -> Result<bool> {
+        Ok(self.state()?.lost_prefix)
+    }
+    pub(crate) fn interrupted(&self) -> bool {
+        self.state().is_ok_and(|s| s.paused || s.fault)
     }
     fn state(&self) -> Result<MutexGuard<'_, State>> {
         self.state
@@ -306,22 +336,32 @@ impl<'a> Source<'a> {
                 .map(|p| Some(p.to_vec()))
                 .ok_or_else(|| io::ErrorKind::UnexpectedEof.into());
         }
-        if let Some(log) = &self.log
-            && let Some(v) = self.progress(log.load(&id))?
+        let saved = self
+            .log
+            .as_ref()
+            .or_else(|| state.spill.as_ref().map(|p| &p.0));
+        if let Some(log) = saved
+            && let Some(v) = self
+                .progress(log.load(&id))
+                .inspect_err(|_| state.fault = true)?
         {
             state.traffic.replayed_bytes += v.bytes.len() as u64;
-            state.remember(id, v.clone());
+            if self.log.is_some() {
+                state.remember(id, v.clone());
+            }
             return v.result();
         }
-        if !decision::fits(
-            state.traffic.gets,
-            state.traffic.ranges,
-            self.budget.requests,
-            state.traffic.bytes,
-            state.reserved,
-            max,
-            self.budget.bytes,
-        ) {
+        if state.paused
+            || !decision::fits(
+                state.traffic.gets,
+                state.traffic.ranges,
+                self.budget.requests,
+                state.traffic.bytes,
+                state.reserved,
+                max,
+                self.budget.bytes,
+            )
+        {
             state.paused = true;
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -370,8 +410,35 @@ impl<'a> Source<'a> {
                 }
             }
         };
-        if let Some(log) = &self.log {
-            self.progress(log.save(&id, &value))?
+        let saved = (|| {
+            if let Some(log) = &self.log {
+                return log.save(&id, &value);
+            }
+            // Only budgeted previews opt in. Preserve cached responses before
+            // eviction, or a later pass might spend its entire budget repeating
+            // the same prefix. The temporary key dies with this session.
+            if let Some(dir) = &state.scratch
+                && state.would_evict(&id, &value)
+            {
+                if state.spill.is_none() {
+                    let tmp = crate::preview::PrivateDir::new(dir)?;
+                    let log = Log {
+                        disk: Disk::new(&tmp.0)?,
+                        key: Zeroizing::new(random_id()),
+                        seed: random_id(),
+                    };
+                    state.spill = Some((log, tmp));
+                }
+                let log = &state.spill.as_ref().unwrap().0;
+                for (k, v) in &state.cache {
+                    log.save(k, v)?;
+                }
+            }
+            Ok(())
+        })();
+        self.progress(saved).inspect_err(|_| state.fault = true)?;
+        if self.log.is_none() && state.scratch.is_none() && state.would_evict(&id, &value) {
+            state.lost_prefix = true;
         }
         state.remember(id, value.clone());
         value.result()
@@ -471,6 +538,9 @@ impl ReadStore for Source<'_> {
         self.inner.local_root()
     }
     fn last_protection(&self) -> Result<u64> {
+        if self.interrupted() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
         let id = encode(1107, &[]);
         if let Some(log) = &self.log
             && let Some(n) = self.progress(log.read(&id))?
@@ -489,3 +559,23 @@ impl ReadStore for Source<'_> {
 #[cfg(test)]
 #[path = "resume_tests.rs"]
 mod tests;
+
+// A borrowed meter lets a preview reopen read sessions without cloning the
+// budget or losing the bounded cache between passes.
+impl ReadStore for &Source<'_> {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        (**self).get(name)
+    }
+    fn range(&self, name: &str, start: usize, len: usize) -> Result<Vec<u8>> {
+        (**self).range(name, start, len)
+    }
+    fn location(&self) -> Result<Id> {
+        (**self).location()
+    }
+    fn last_protection(&self) -> Result<u64> {
+        (**self).last_protection()
+    }
+    fn local_root(&self) -> Option<&Path> {
+        (**self).local_root()
+    }
+}

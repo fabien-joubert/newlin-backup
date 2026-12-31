@@ -16,6 +16,7 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "gates": SRC / "preview" / "gates.rs",
     "naming": SRC / "filesystem" / "naming.rs",
     "publication": SRC / "publication.rs",
     "decision": SRC / "audit" / "decision.rs",
@@ -25,6 +26,7 @@ MODULES = {
     "weights": SRC / "parity" / "weights.rs",
 }
 REQUIRED = {
+    "gates": {"allows", "release", "ready"},
     "naming": {"retry", "permitted", "publish", "retained", "distinct", "complete"},
     "publication": {"next", "exact", "classify", "publish", "install", "one_successor",
                     "crash_cut", "retained_prefix", "after_restart", "indexed", "replay_outcome", "at_most_once"},
@@ -128,7 +130,15 @@ NAMING = [
     ("invert confirmation", "batch.record(i, installed)", "batch.record(i, !installed)"),
     ("omit sync", "    batch.sync_results()", "    Ok(())"),
 ]
-FAULTS = {"naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+GATES = [
+    ("skip validation", "validated && seen", "seen"),
+    ("accept missing rows", "seen == expected", "seen <= expected"),
+    ("ignore pause", "complete && !blocked && !paused", "complete && !blocked"),
+    ("ignore blocker", "complete && !blocked && !paused", "complete && !paused"),
+    ("allow strict drift", "if !strict", "if strict"),
+    ("miss final byte", "while i < planned.len()", "while i + 1 < planned.len()"),
+]
+FAULTS = {"gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
           "decision": DECISION, "sampling": SAMPLING}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
@@ -136,6 +146,7 @@ TEST_ONLY = {
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "gates": ("equivalent equality", "seen == expected", "expected == seen"),
     "naming": ("equivalent bound", "n == 0 || n > limit", "n == 0 || limit < n"),
     "publication": ("equivalent equality", "if a[i] != b[i] {", "if b[i] != a[i] {"),
     "decision": ("equivalent pin", "|| publications != pinned ||", "|| pinned != publications ||"),

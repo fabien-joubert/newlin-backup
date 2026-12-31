@@ -956,6 +956,7 @@ dependencies = [
  "libc",
  "libsodium-rs",
  "minicbor",
+ "rustix",
  "rusty-s3",
  "tape-reed-solomon",
  "ureq",

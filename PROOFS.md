@@ -4,6 +4,8 @@ Start with the [guarantee matrix](GUARANTEES.md#guarantee-matrix) to see the evi
 
 The [tree naming proof](NAMING.md#what-verus-verifies) covers name conflicts and confirmations after a batch of changes.
 
+The [restore preview proofs](PREVIEW.md#what-verus-checks) cover the decision to release a list, readiness for execution and strict path equality.
+
 This chapter covers assembling decoded blocks into a file. The [parity proof](PARITY-PROOF.md) explains how surviving units reconstruct a missing stored object. The [integrity and resume proofs](AUDIT-PROOF.md) explain what an audit can conclude after a pause, a reconstruction or a sample.
 
 **What does a successful full restore give you?** The same bytes in the same order as the saved version, including every zero byte and every repeated block. The proof concerns the bytes accepted by the destination during this restore. It assumes that each authenticated decode returns the saved bytes for its assigned interval and the destination honors its write contract.

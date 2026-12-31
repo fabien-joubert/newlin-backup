@@ -557,3 +557,78 @@ fn failed_content_is_never_installed_and_parity_can_restore_it() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn preview_discards_partial_index_before_notifying_entries() -> Result<()> {
+    let s = Store::default();
+    let mut repo = Repository::init(s.clone(), KEY)?;
+    let snap = tree(&mut repo, 950)?;
+    let dir = Scratch::new()?;
+    let mut run = repo.dry_run_tree(snap.id, &dir.0, Default::default())?;
+    let mut damaged = false;
+    let mut warning = false;
+    let mut paths = std::collections::BTreeSet::new();
+    let report = run.advance(|event| {
+        match event {
+            DryRunEvent::Progress(1) if !damaged => {
+                s.remove_index();
+                damaged = true;
+            }
+            DryRunEvent::Fallback(_) => {
+                assert!(paths.is_empty());
+                warning = true;
+            }
+            DryRunEvent::Entry(e) => {
+                assert!(warning);
+                assert!(paths.insert(e.original.unwrap()));
+            }
+            _ => (),
+        }
+        Ok(())
+    })?;
+    assert!(damaged && warning && report.is_ready());
+    assert_eq!(paths.len() as u64, snap.entries);
+    Ok(())
+}
+
+#[test]
+fn preview_fast_does_not_certify_lost_content() -> Result<()> {
+    for level in [Parity::Off, Parity::Ten] {
+        let s = Store::default();
+        let mut repo = Repository::init(s.clone(), KEY)?;
+        repo.set_parity(level);
+        let snap = tree(&mut repo, 0)?;
+        let dest = Scratch::new()?;
+        let mut ready = repo.dry_run_tree(snap.id, &dest.0, Default::default())?;
+        assert!(ready.advance(|_| Ok(()))?.is_ready());
+        let missing = s.keys('p').pop().unwrap();
+        s.data.0.lock().unwrap().remove(&missing);
+        let fast = repo
+            .dry_run_tree(snap.id, &dest.0, Default::default())?
+            .advance(|_| Ok(()))?;
+        assert!(fast.is_ready() && fast.indexed && fast.verified_files == 0);
+        let full = repo
+            .dry_run_tree(
+                snap.id,
+                &dest.0,
+                DryRunOptions {
+                    level: DryRunLevel::Full,
+                    ..Default::default()
+                },
+            )?
+            .advance(|_| Ok(()))?;
+        if level == Parity::Off {
+            assert_eq!(full.status, DryRunStatus::Incomplete);
+            assert!(full.failure.is_some());
+        } else {
+            assert!(full.is_ready() && !full.incidents.is_empty());
+            assert_eq!(full.files, full.verified_files);
+        }
+        assert!(fs::read_dir(&dest.0)?.next().is_none());
+        let actual = ready
+            .into_plan()?
+            .execute(ExecutionMode::Strict, |_| Ok(()));
+        assert_eq!(actual.is_ok(), level != Parity::Off);
+    }
+    Ok(())
+}

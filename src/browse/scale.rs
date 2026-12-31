@@ -105,6 +105,35 @@ fn read(path: &Path, n: u64, root: u64) -> Result<()> {
     assert!(catalog.stats.peak_batch_bytes <= BUDGET);
     println!("{children} restore entries, {:?}", catalog.stats);
     drop(catalog);
+    let destination = path.join("preview-only");
+    let mut run = repo.dry_run_tree(
+        info.id,
+        &destination,
+        DryRunOptions {
+            tree: TreeRestoreOptions {
+                metadata_bytes: BUDGET,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )?;
+    let mut listed = 0;
+    let summary = run.advance(|event| {
+        if let DryRunEvent::Entry(e) = event {
+            assert_eq!(e.original.as_deref(), Some(name(listed, root).as_str()));
+            listed += 1;
+        }
+        Ok(())
+    })?;
+    assert_eq!(listed, n);
+    assert!(summary.is_ready() && summary.indexed && !destination.exists());
+    assert_eq!(summary.logical_bytes, u128::from(n - 1) * 8);
+    assert!(summary.sort.peak_batch_bytes <= BUDGET);
+    println!(
+        "{listed} preview entries, {:?}, {:?}, {:?}",
+        summary.sort, summary.traffic, summary.volumes
+    );
+    drop(run);
     let view = repo.browse(info.id, options())?;
     assert!(view.indexed());
     for i in [1, n / 2, n - 1] {

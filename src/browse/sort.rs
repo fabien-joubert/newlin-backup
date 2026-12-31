@@ -44,6 +44,7 @@ struct Run {
     key: crypto::Key,
     count: u64,
     level: u32,
+    bytes: u64,
 }
 impl Drop for Run {
     fn drop(&mut self) {
@@ -71,6 +72,7 @@ impl Run {
             path,
             key: Zeroizing::new(crypto::random_id()),
             count: 0,
+            bytes: 0,
             level,
         };
         let mut out = BufWriter::new(file);
@@ -80,6 +82,7 @@ impl Run {
             out.write_all(&(cipher.len() as u32).to_be_bytes())?;
             out.write_all(&cipher)?;
             run.count += 1;
+            run.bytes += cipher.len() as u64 + 4;
         }
         out.flush()?;
         Ok(run)
@@ -145,6 +148,8 @@ pub(super) struct Sorter {
     after: Option<Item>,
     truncated: bool,
     pub(super) stats: SortStats,
+    peak: u64,
+    live: u64,
 }
 impl Sorter {
     pub(super) fn new(options: BrowseOptions, root: Option<&Path>) -> Self {
@@ -157,6 +162,8 @@ impl Sorter {
             after: None,
             truncated: false,
             stats: SortStats::default(),
+            peak: 0,
+            live: 0,
         }
     }
     fn dir(&self) -> Result<PathBuf> {
@@ -170,7 +177,10 @@ impl Sorter {
         let start = self.runs.len() - n;
         let level = self.runs[start].level + 1;
         let run = Run::write(&self.dir()?, level, merge(&self.runs[start..])?)?;
-        self.stats.spill_bytes += fs::metadata(&run.path)?.len();
+        self.stats.spill_bytes += run.bytes;
+        self.live += run.bytes;
+        self.peak = self.peak.max(self.live);
+        self.live -= self.runs[start..].iter().map(|r| r.bytes).sum::<u64>();
         self.runs.truncate(start);
         self.runs.push(run);
         Ok(())
@@ -178,7 +188,9 @@ impl Sorter {
     fn spill(&mut self) -> Result<()> {
         let items = std::mem::take(&mut self.batch).into_sorted_vec();
         let run = Run::write(&self.dir()?, 0, items.into_iter().map(Ok))?;
-        self.stats.spill_bytes += fs::metadata(&run.path)?.len();
+        self.stats.spill_bytes += run.bytes;
+        self.live += run.bytes;
+        self.peak = self.peak.max(self.live);
         self.runs.push(run);
         self.bytes = 0;
         // Logarithmically many closed runs. Only FAN_IN readers open at once.

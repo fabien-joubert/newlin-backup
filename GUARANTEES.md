@@ -32,6 +32,8 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 16 · [Rename decisions](NAMING.md#what-verus-verifies) | Proved | The phase and retry gates, batch driver and completion check enforce their contracts for the supplied evidence. |
 | 16 · [Exclusive destinations](NAMING.md) | Conditional | The volume must retain occupied names, provide exclusive creation and honor synchronization. The adapter must bind the right paths to the checked decisions. |
 | 16 · [Rename report](NAMING.md#read-the-local-report) | Tested | Process exits test the JSON Lines sequence. The local report can be changed or deleted and does not prove which files are still present. |
+| 17 · [Preview decisions](PREVIEW.md#what-verus-checks) | Proved | Release requires validation and the expected count. Readiness excludes pauses and blockers. Strict comparison requires identical path bytes. |
+| 17 · [Dry run](PREVIEW.md) | Tested | Destination writes require explicit probes or execution. Space and names are estimates. Execution rechecks the selection and destination. The filesystem and private working directories must be trustworthy. |
 | Future availability and freshness | Outside | An isolated copy cannot reveal a completely hidden suffix or guarantee a future read. |
 
 ## Threat scenarios

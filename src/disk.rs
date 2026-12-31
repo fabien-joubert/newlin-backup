@@ -597,3 +597,43 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "Query the caller's free space and allocation unit for a live Windows directory"
+)]
+pub(crate) fn capacity(path: &Path) -> Result<(u64, u64, Option<u64>)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetVolumePathNameW,
+    };
+    let id = win_info(&directory(path)?)?.dwVolumeSerialNumber;
+    let input: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut root = vec![0u16; 32768];
+    let (mut free, mut sectors, mut bytes) = (0u64, 0u32, 0u32);
+    // SAFETY: the OS paths are terminated, the output lengths are in UTF-16
+    // units and all non-null outputs are live for the duration of these calls.
+    unsafe {
+        if GetDiskFreeSpaceExW(
+            input.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let unit = (GetVolumePathNameW(input.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0
+            && GetDiskFreeSpaceW(
+                root.as_ptr(),
+                &mut sectors,
+                &mut bytes,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) != 0)
+            .then_some(u64::from(sectors) * u64::from(bytes))
+            .filter(|n| *n != 0);
+        Ok((u64::from(id), free, unit))
+    }
+}

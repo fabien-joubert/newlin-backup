@@ -4,6 +4,8 @@ On a fresh machine, start with the repository objects and the original owner pas
 
 ![The repository and owner secret open a read-only view. Select one version and check the file length and digest.](scripts/manual/figures/restore.svg "Restoring a version on a fresh machine.")
 
+Use a [dry run](PREVIEW.md) to review the paths, available space and possible conflicts first. Existing restore calls also work without a preview.
+
 ## Choose a recovery path
 
 | What you have | Where to start |

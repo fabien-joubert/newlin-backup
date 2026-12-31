@@ -118,6 +118,13 @@ fn read_reference_and_check_scope() -> Result<()> {
         assert_eq!(entry.name, name);
         assert_eq!(entry.version.as_slice(), example(name));
         let mut out = Vec::new();
+        let mut plan = repo.dry_run_named(id, name, Default::default())?;
+        let report = plan.advance(|_| Ok(()))?;
+        assert!(report.is_ready() && !report.indexed && report.manifests_checked);
+        assert_eq!(report.logical_bytes, data.len() as u128);
+        let mut planned = Vec::new();
+        plan.into_plan()?.execute_stream(&mut planned)?;
+        assert_eq!(planned, data);
         let info = repo.restore((id, name), &mut out)?;
         assert_eq!(out, data);
         if name != "copy" {

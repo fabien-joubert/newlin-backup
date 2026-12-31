@@ -28,6 +28,7 @@ GUIDE = {
     "API.md": ("Reference", "API Reference"),
 }
 TECHNICAL = {
+    "PREVIEW.md": ("Guide", "Preview a restore"),
     "RESTORE.md": ("Guide", "Restore a backup"),
     "NAVIGATION.md": ("Guide", "Browse a snapshot"),
     "DIFF.md": ("Guide", "Compare backups"),
@@ -49,6 +50,7 @@ TECHNICAL = {
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
+    "src/preview/gates.rs", "src/preview/gates_tests.rs", "scripts/manual/preview-run.txt",
     "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "scripts/manual/naming-run.txt",
     "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",
     "scripts/manual/publication-run.txt",

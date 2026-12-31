@@ -1,0 +1,10 @@
+gates                   Unit + build   Verus
+unchanged               pass  0.88s   pass  0.83s
+skip validation         FAIL  0.30s   FAIL  0.30s
+accept missing rows     FAIL  0.30s   FAIL  0.31s
+ignore pause            FAIL  0.30s   FAIL  0.31s
+ignore blocker          FAIL  0.30s   FAIL  0.30s
+allow strict drift      FAIL  0.30s   FAIL  0.32s
+miss final byte         FAIL  0.30s   FAIL  0.32s
+equivalent equality     pass  0.30s   pass  0.33s
+Expected results for 6 core faults, 0 outside the proof and one equivalent edit.

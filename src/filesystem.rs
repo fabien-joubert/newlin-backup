@@ -4,7 +4,7 @@ use crate::{backup::Transaction, *};
 mod naming;
 mod queue;
 mod report;
-mod tree;
+pub(crate) mod tree;
 pub use report::{RenameEvent, RenameReason, TreeRestoreOptions, TreeRestoreReport};
 use std::{
     fs::{self, File, OpenOptions},
@@ -225,6 +225,16 @@ impl<S: ReadStore> Repository<S> {
         options: TreeRestoreOptions,
         on_rename: &mut dyn FnMut(&RenameEvent) -> Result<()>,
     ) -> Result<TreeRestoreReport> {
+        self.install_tree(id, destination, options, on_rename, tree::Policy::Direct)
+    }
+    pub(crate) fn install_tree(
+        &self,
+        id: SnapshotId,
+        destination: &Path,
+        options: TreeRestoreOptions,
+        on_rename: &mut dyn FnMut(&RenameEvent) -> Result<()>,
+        policy: tree::Policy<'_>,
+    ) -> Result<TreeRestoreReport> {
         if options.batch_size == 0 {
             return Err(invalid("empty rename batch"));
         }
@@ -238,6 +248,19 @@ impl<S: ReadStore> Repository<S> {
             },
             options.allow_rescans,
         )?;
+        if let tree::Policy::Planned(names, _, _) = &policy {
+            let mut digest = [0; 32];
+            catalog.walk(|row| {
+                if let browse::TreeRow::Child(e) = row {
+                    digest = preview::Names::accumulate(digest, &e)?;
+                    names.path(&e.name)?;
+                }
+                Ok(())
+            })?;
+            if digest != names.digest {
+                return Err(invalid("plan and V3 catalog differ"));
+            }
+        }
         let dest = std::path::absolute(destination)?;
         let parent = dest
             .parent()
@@ -267,7 +290,7 @@ impl<S: ReadStore> Repository<S> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => make_dir(&root)?,
             Err(e) => return Err(e),
         }
-        tree::restore(self, id, &root, options, on_rename, &mut catalog)
+        tree::restore(self, id, &root, options, on_rename, &mut catalog, policy)
     }
 }
 

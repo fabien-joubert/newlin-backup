@@ -378,6 +378,12 @@ fn actual_long_path_preserves_bytes() -> Result<()> {
         &paths.iter().map(String::as_str).collect::<Vec<_>>(),
     )?;
     let out = lab.0.join("out");
+    let mut preview = repo.dry_run_tree(id, &out, Default::default())?;
+    let result = preview.advance(|_| Ok(()))?;
+    assert!(result.is_ready() && !out.exists());
+    if cfg!(any(target_os = "macos", windows)) {
+        assert!(result.risks > 0);
+    }
     let mut actual = name.clone();
     repo.restore_tree_with_options(
         id,
@@ -393,5 +399,91 @@ fn actual_long_path_preserves_bytes() -> Result<()> {
     )
     .map_err(|e| e.cause)?;
     assert_eq!(fs::read(out.join(actual))?, name.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn preview_strict_and_adaptive_names() -> Result<()> {
+    let lab = Lab::new()?;
+    let (repo, id) = fixture(&lab.0, &["conflict", "conflict (2)", "other"])?;
+    for (name, mode, probe) in [
+        ("strict", ExecutionMode::Strict, false),
+        ("adaptive", ExecutionMode::Adaptive, false),
+        ("observed", ExecutionMode::Strict, true),
+    ] {
+        let dest = lab.0.join(name);
+        let mut run = repo.dry_run_tree(
+            id,
+            &dest,
+            DryRunOptions {
+                probe,
+                tree: TreeRestoreOptions {
+                    report_path: Some(dest.join("changes.jsonl")),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )?;
+        filesystem::fault::SIMULATE.set(probe);
+        let summary = run.advance(|_| Ok(()))?;
+        assert_eq!(summary.changed, u64::from(probe));
+        assert!(!dest.exists());
+        filesystem::fault::SIMULATE.set(true);
+        let mut deviations = 0;
+        let result = run.into_plan()?.execute(mode, |e| {
+            if matches!(e, DryRunEvent::Deviation { .. }) {
+                deviations += 1;
+            }
+            Ok(())
+        });
+        filesystem::fault::SIMULATE.set(false);
+        if name == "strict" {
+            assert!(result.is_err());
+            assert!(!dest.join("conflict (3)").exists());
+        } else {
+            result?;
+            assert_eq!(deviations, usize::from(!probe));
+            assert!(dest.join("changes.jsonl").is_file());
+            assert_eq!(fs::read(dest.join("conflict (3)"))?, b"conflict");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_case_unicode_and_nested_aliases() -> Result<()> {
+    let lab = Lab::new()?;
+    let (repo, id) = fixture(
+        &lab.0,
+        &[
+            "Docs/", "docs/", "Docs/a", "docs/A", "docs/a", "é", "e\u{301}",
+        ],
+    )?;
+    let dest = lab.0.join("restore");
+    let mut passive = repo.dry_run_tree(id, &dest, Default::default())?;
+    assert!(passive.advance(|_| Ok(()))?.risks >= 3);
+    let mut observed = repo.dry_run_tree(
+        id,
+        &dest,
+        DryRunOptions {
+            probe: true,
+            ..Default::default()
+        },
+    )?;
+    let mut rows = Vec::new();
+    observed.advance(|e| {
+        if let DryRunEvent::Entry(e) = e
+            && e.kind == Some(EntryKind::File)
+        {
+            rows.push((e.original.unwrap(), e.destination.unwrap()));
+        }
+        Ok(())
+    })?;
+    observed
+        .into_plan()?
+        .execute(ExecutionMode::Strict, |_| Ok(()))?;
+    for (name, to) in rows {
+        assert_eq!(fs::read(dest.join(to))?, name.as_bytes());
+    }
     Ok(())
 }

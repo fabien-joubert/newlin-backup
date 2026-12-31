@@ -595,6 +595,25 @@ fn live_s3() -> Result<()> {
     let mut repo = Repository::init(test_store(&prefix)?, key)?;
     repo.configure_parity(Parity::Ten)?;
     let saved = repo.backup(&mut [Stream::new("bytes", &mut &b"test data"[..])])?;
+    let progress = preview::PrivateDir::new(&std::env::temp_dir())?;
+    let options = DryRunOptions {
+        progress: Some(progress.0.clone()),
+        budget: Some(AuditBudget {
+            requests: 1,
+            bytes: u64::MAX,
+        }),
+        ..Default::default()
+    };
+    let mut preview = repo.dry_run_named(saved.id, "bytes", options.clone())?;
+    let paused = preview.advance(|_| Ok(()))?;
+    assert_eq!(paused.status, DryRunStatus::Paused);
+    drop(preview);
+    let mut preview = repo.dry_run_named(saved.id, "bytes", options)?;
+    preview.set_budget(AuditBudget::default());
+    let plan = preview.advance(|_| Ok(()))?;
+    assert_eq!(paused.traffic.gets + paused.traffic.ranges, 1);
+    assert!(plan.is_ready() && plan.indexed && plan.verified_files == 0);
+    assert_eq!(plan.logical_bytes, 9);
     let usage = repo.usage()?;
     assert!(usage.objects > 5 && usage.bytes > 0);
     let pack = repo
@@ -1229,4 +1248,57 @@ fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
     );
     println!("original {exact:?}, suffix {changed:?}");
     std::fs::remove_dir_all(dir)
+}
+
+#[test]
+fn preview_s3_budget_and_reads() -> Result<()> {
+    let server = Server::new(true)?;
+    let key = crate::Credentials::Key(&[45; 32]);
+    let mut repo = Repository::init(server.store()?, key)?;
+    let tmp = preview::PrivateDir::new(&std::env::temp_dir())?;
+    let input = tmp.0.join("input");
+    std::fs::create_dir(&input)?;
+    std::fs::write(input.join("one"), b"contents")?;
+    let id = repo.backup_tree(input)?.id;
+    let dest = tmp.0.join("out");
+    let fresh = Repository::open_read_only(server.store()?, key)?;
+    server.traffic();
+    let mut run = fresh.dry_run_tree(
+        id,
+        &dest,
+        DryRunOptions {
+            budget: Some(AuditBudget {
+                requests: 1,
+                bytes: u64::MAX,
+            }),
+            ..Default::default()
+        },
+    )?;
+    run.set_budget(AuditBudget {
+        requests: u64::MAX,
+        bytes: 0,
+    });
+    let too_small = run.advance(|_| Ok(()))?;
+    assert_eq!(too_small.status, DryRunStatus::BudgetTooSmall);
+    let t = server.traffic();
+    assert!(t.full.is_empty() && t.ranges.is_empty() && t.writes == 0);
+    run.set_budget(AuditBudget {
+        requests: 1,
+        bytes: u64::MAX,
+    });
+    let paused = run.advance(|_| Ok(()))?;
+    assert_eq!(paused.status, DryRunStatus::Paused);
+    let t = server.traffic();
+    assert_eq!(
+        t.full.values().sum::<usize>() + t.ranges.values().sum::<usize>(),
+        1
+    );
+    run.set_budget(AuditBudget::default());
+    let done = run.advance(|_| Ok(()))?;
+    let t = server.traffic();
+    assert!(done.is_ready() && done.indexed);
+    assert_eq!((t.writes, t.ranges('p')), (0, 0));
+    assert_eq!(t.bytes as u64, done.traffic.bytes);
+    assert!(!dest.exists());
+    Ok(())
 }
