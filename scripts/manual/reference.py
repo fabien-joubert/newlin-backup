@@ -107,7 +107,8 @@ class Rustdoc(HTMLParser):
         ident = a.get("id", "")
         classes = a.get("class", "").split()
         if ((tag == "summary" and "hideme" in classes)
-                or (tag == "ul" and "deref-methods" in classes)):
+                or (tag == "ul" and "deref-methods" in classes)
+                or (tag == "pre" and self.capture == ("div", "summary"))):
             self.skip = tag
         if self.skip:
             return
