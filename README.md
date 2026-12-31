@@ -321,6 +321,19 @@ STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test
 
 See [the 0.6 test record](QUALIFICATION-0.6.md) for the disposable MinIO test, additional checks, results and remaining field work. The [0.2.0 format 3 measurements](QUALIFICATION-v3.md) and [format 2 measurements](QUALIFICATION-v2.md) are historical.
 
+### Reference page proof and mutation tests
+
+The [proof scope and results](GUARANTEES.md#what-the-reference-page-proof-covers) cover one V3 page. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
+
+```sh
+cargo test --locked --release --lib pack::
+export VERUS=/path/to/verus
+"$VERUS" --crate-type=lib src/pack/layout.rs
+python3 scripts/check-entries.py --mutations
+```
+
+The script compiles temporary copies of the production module and tests. It checks the unmodified code first and injects one fault per copy. A `FAIL` in a mutation row means the corresponding check rejected that edit. The command succeeds only for the expected outcomes, including the adapter fault and the equivalent control. Compilation failures, timeouts and missing proof tasks abort the experiment.
+
 ## License
 
 This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at <https://mozilla.org/MPL/2.0/>.

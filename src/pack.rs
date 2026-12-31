@@ -7,9 +7,11 @@ use crate::{
 use libsodium_rs::utils::bin2hex;
 use zeroize::Zeroizing;
 
-// Each independent segment carries its own digest, bounds and secret.
-pub(crate) const WIDTH: usize = 112;
-const FANOUT: usize = 512;
+mod layout;
+use layout::FANOUT;
+pub(crate) use layout::{ENTRY, WIDTH, end};
+const _: () = assert!(layout::MAX_BLOCK == codec::MAX as u64);
+
 pub(crate) const BLOCK: u16 = 7;
 pub(crate) const MANIFEST: u16 = 8;
 pub(crate) const PAGE: u16 = 11;
@@ -220,35 +222,8 @@ impl Parts {
         Ok((depth as u8, tail))
     }
 }
-pub(crate) const ENTRY: usize = WIDTH + 8;
-pub(crate) fn end(row: &[u8; ENTRY]) -> u64 {
-    u64::from_be_bytes(row[..8].try_into().expect("fixed entry width"))
-}
-pub(crate) fn entries(
-    refs: &[u8],
-    depth: u8,
-    (start, limit): (u64, u64),
-) -> Result<&[[u8; ENTRY]]> {
-    let (rows, tail) = refs.as_chunks::<ENTRY>();
-    if depth > 8
-        || !tail.is_empty()
-        || rows.len() > FANOUT
-        || (rows.is_empty() && (depth != 0 || start != 0 || limit != 0))
-    {
-        return Err(invalid("invalid reference count"));
-    }
-    let mut pos = start;
-    for row in rows {
-        let next = end(row);
-        if next <= pos || next > limit || (depth == 0 && next - pos > codec::MAX as u64) {
-            return Err(invalid("invalid logical extent"));
-        }
-        pos = next;
-    }
-    if pos != limit {
-        return Err(invalid("incomplete logical extents"));
-    }
-    Ok(rows)
+pub(crate) fn entries(refs: &[u8], depth: u8, bounds: (u64, u64)) -> Result<&[[u8; ENTRY]]> {
+    layout::entries(refs, depth, bounds).map_err(invalid)
 }
 pub(crate) fn walk(
     store: &impl ReadStore,

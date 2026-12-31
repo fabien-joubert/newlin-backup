@@ -98,6 +98,22 @@ The verifier sorts versions by physical pack, joins catalog ranks with authentic
 
 `verify_all` reports completed versions. `verify_with_progress` also reports history, index and remaining block work. A progress callback can cancel a scan. Only a successful return yields a `VerificationReceipt` covering the snapshot, location and counts. This is a process-local result. It carries no portable signature or promise of continued availability. A malicious backend can serve valid bytes during verification and withhold them later. Callers must decide how many independent locations to require and when to recheck them.
 
+## What the reference page proof covers
+
+The Verus prototype checks the Rust decoder and decision loop used by `pack::entries` in `src/pack/layout.rs`. Its input is one page split into 120-byte rows, a trailing byte count, a depth and two absolute offsets. Each row begins with a big-endian exclusive end. The contract covers every 64-bit offset and both acceptance and rejection.
+
+The validator succeeds exactly when the following conditions hold. On success it returns the same sequence of rows.
+
+- There are no trailing bytes, the depth is at most eight and there are at most 512 rows.
+- An empty page has depth zero and both offsets zero.
+- Starting at the lower bound, every end advances strictly and stays within the upper bound. The final end equals that bound. At depth zero, each step is at most 4 MiB.
+
+The loop invariant relates the current position to every row consumed so far. The proof uses a base-256 definition of an offset independent of the executable shifts. The validation still takes O(rows) time and O(1) auxiliary space. Normal builds omit the proof code.
+
+**Boundary.** Rust tests check the call to `as_chunks`, forwarding the trailing length and returning a borrowed slice. Verus starts at the split rows. The proof trusts the contract, verifier, solver, standard models and compiler. It says nothing about the authenticity of the other 112 bytes, consistency between pages, storage reads or the final file digest. Those checks remain necessary for a complete restore.
+
+**Mutation experiment.** Truncating a length to 32 bits let a 4 GiB + 1 byte leaf look like one byte. The original six unit tests missed this injected fault. Verus rejected it, and a seventh test now catches it using a single 120-byte row. Conversely, an adapter that discards trailing bytes passed the proof and failed the unit tests. The final tests detected all twelve selected faults. Verus rejected all eleven inside its scope. Both accepted an equivalent change from `depth > 8` to `depth >= 9`. These counts describe the selected mutations only.
+
 ## Advanced rollback checks
 
 Suppose a provider shows Monday's complete repository on Wednesday and hides all of Tuesday's publications, including their parity. Monday's files can be authentic, internally consistent and fully restorable. Neither a timestamp nor a full scan reveals the missing suffix.
