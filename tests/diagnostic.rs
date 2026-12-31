@@ -7,7 +7,7 @@ use std::{
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::*;
+use steady_backup::{backup::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[53; 32]);
 struct Lab(PathBuf);
@@ -47,7 +47,7 @@ fn clean_inspection_never_publishes_and_checked_backup_roundtrips() -> Result<()
     let receipt = repo.backup_tree_checked(&src, |_| unreachable!())?;
     assert_eq!(receipt.snapshot.entries, 4);
     let out = lab.0.join("restored");
-    repo.restore_tree(receipt.snapshot.id, &out)?;
+    repo.restore(receipt.snapshot.id, &out)?;
     assert_eq!(fs::read(out.join("folder/data"))?, bytes);
     assert!(out.join("folder/empty").is_dir());
     assert_eq!(fs::metadata(out.join("zero"))?.len(), 0);

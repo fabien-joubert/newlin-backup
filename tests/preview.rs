@@ -6,7 +6,7 @@ use std::{
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::*;
+use steady_backup::{access::*, audit::*, backup::*, recovery::*, restore::*, *};
 const KEY: Credentials<'static> = Credentials::Key(&[47; 32]);
 struct Temp(PathBuf);
 impl Temp {

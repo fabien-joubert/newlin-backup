@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, parity::*, *};
 
 fn private_child(parent: &Path) -> Result<PathBuf> {
     let path = parent.join(format!(

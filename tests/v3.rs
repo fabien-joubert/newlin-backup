@@ -5,7 +5,7 @@ use common::Memory;
 use libsodium_rs::crypto_aead::xchacha20poly1305 as aead;
 use libsodium_rs::utils::{bin2hex, hex2bin};
 use std::io::{self, Result};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, parity::*, store::*, *};
 
 const PASSWORD: Credentials<'_> = Credentials::Password(b"v3-example-only");
 const SAMPLE: &[u8] = b"Steady\0\xff\n";

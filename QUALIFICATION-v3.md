@@ -120,4 +120,4 @@ These are individual measurements of `Repository::open` with a generated key. Th
 
 ## Remaining limits
 
-Opening checks every signed publication. A fresh client cannot distinguish a valid older copy from the latest state if the entire suffix is hidden. Storage retention and independent copies remain deployment decisions. No hardware power failure, remote S3 provider, production TLS endpoint, native Windows execution, million-entry V3 workload or independent security audit was covered here. The [V2 measurements](QUALIFICATION-v2.md) describe a different format.
+Opening checks every signed publication. A fresh client cannot distinguish a valid older copy from the latest state if the entire suffix is hidden. Storage retention and independent copies remain deployment decisions. No hardware power failure, remote S3 provider, production TLS endpoint, native Windows execution, million-entry V3 workload or independent security audit was covered here.

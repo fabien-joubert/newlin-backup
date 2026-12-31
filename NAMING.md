@@ -20,10 +20,10 @@ A permission failure, full disk, invalid catalog, failed authentication or uncer
 
 ## Use the Rust API
 
-Ordinary `restore_tree` and `restore` calls use the defaults. The separate integrity report covers damage and parity. To receive path changes and find the local report, use the following call with an open repository.
+Ordinary `restore` calls use the defaults. The separate integrity report covers damage and parity. To receive path changes and find the local report, use the following call with an open repository.
 
 ```rust,no_run
-use steady_backup::{ReadStore, Repository, SnapshotId, TreeRestoreOptions};
+use steady_backup::{store::ReadStore, Repository, SnapshotId, restore::TreeRestoreOptions};
 
 fn restore<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<()> {
     let options = TreeRestoreOptions {

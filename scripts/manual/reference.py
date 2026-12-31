@@ -177,21 +177,21 @@ CREDENTIALS = {
 SUMMARIES = {
     "s3::Credentials": "S3 request credentials re-exported from rusty-s3. The repository has separate unlock credentials.",
     "s3::UrlStyle": "Path puts the bucket in the request path. VirtualHost puts it in the host name.",
-    "Parity": "The requested percentage of Reed–Solomon checks per group. New repositories start with parity off.",
+    "parity::Parity": "The requested percentage of Reed–Solomon checks per group. New repositories start with parity off.",
 }
 RELATED = {
-    "diff_files": ["DiffFile", "DiffView", "ByteChange", "DiffBytes", "DiffReport"],
-    "diff_snapshots": ["DiffView", "EntryChange", "DiffMode", "diff_files"],
-    "diff_repositories": ["DiffView", "HistoryGroup", "DiffMode", "diff_snapshots"],
-    "DiffView": ["diff_files", "diff_snapshots", "diff_repositories"],
+    "diff::files": ["diff::DiffFile", "diff::DiffView", "diff::ByteChange", "diff::DiffBytes", "diff::DiffReport"],
+    "diff::snapshots": ["diff::DiffView", "diff::EntryChange", "diff::DiffMode", "diff::files"],
+    "diff::repositories": ["diff::DiffView", "diff::HistoryGroup", "diff::DiffMode", "diff::snapshots"],
+    "diff::DiffView": ["diff::files", "diff::snapshots", "diff::repositories"],
     "RepositoryWriter": ["Repository"],
-    "BackupReceipt": ["SnapshotInfo"],
-    "Disk": ["ReadStore", "WriteStore"],
-    "s3::S3": ["ReadStore", "WriteStore", "s3::Config", "s3::Credentials"],
-    "FileAnchor": ["AnchorStore"],
-    "Restore": ["Repository", "SnapshotId", "Id", "FileInfo"],
-    "SnapshotId": ["Restore"],
-    "Id": ["Restore"],
+    "backup::BackupReceipt": ["SnapshotInfo"],
+    "Disk": ["store::ReadStore", "store::WriteStore"],
+    "s3::S3": ["store::ReadStore", "store::WriteStore", "s3::Config", "s3::Credentials"],
+    "store::FileAnchor": ["store::AnchorStore"],
+    "restore::Restore": ["Repository", "SnapshotId", "Id", "restore::FileInfo"],
+    "SnapshotId": ["restore::Restore"],
+    "Id": ["restore::Restore"],
 }
 
 
@@ -242,30 +242,31 @@ def api(directory):
     if not paths or len(paths) != index.partition('class="all-items"')[2].count("<li>"):
         raise ValueError("Unrecognized rustdoc public index. Check the Rust version.")
     pages = {}
-    groups = {name: [] for name in ("Methods", "Functions", "Data types and constants", "S3")}
+    groups = {"Core": []}
     for path, name in sorted(paths, key=lambda pair: pair[1].lower()):
         kind = Path(path).name.split(".")[0]
         markdown, members, summary = detail(Rustdoc(directory / path, name), kind)
         target = source(name)
         pages[target] = markdown
-        group = ("S3" if name.startswith("s3::") else "Functions" if kind == "fn"
-                 else "Methods" if members else "Data types and constants")
+        module, _, _ = name.rpartition("::")
+        group = module or "Core"
         description = re.split(r"\. (?=[A-Z])", summary, maxsplit=1)[0].rstrip(".") + "."
         if members:
             description = " · ".join(f"[{m}]({target}#{m.lower()})" for m in members)
-        groups[group].append(f"| [`{name}`]({target}) | {description} |")
+        groups.setdefault(group, []).append(f"| [`{name}`]({target}) | {description} |")
 
     lines = ["# API Reference", "",
              "Public Rust API of `steady_backup`, generated with all features. Select a name to see "
-             "its signature, guarantees and costs. Enable the `s3` feature for remote storage.", "",
+             "its signature, guarantees and costs. Names are relative to `steady_backup`. "
+             "Enable the `s3` feature for remote storage.", "",
              "[Create a repository](API-Repository.md#init) · "
              "[Diagnose](API-Repository.md#diagnose_tree) · [Back up](API-RepositoryWriter.md#backup) · "
-             "[Restore](API-Repository.md#restore) · [Resume](API-Repository.md#resume_tree) · [Salvage](API-Salvage.md#open) · "
+             "[Restore](API-Repository.md#restore) · [Resume](API-Repository.md#resume_tree) · [Salvage](API-recovery-Salvage.md#open) · "
              "[Browse a snapshot](NAVIGATION.md) · [Compare backups](DIFF.md) · "
              "[Verify integrity](INTEGRITY.md)", "",
              "A [writer](API-RepositoryWriter.md) also has the read methods of "
              "[Repository](API-Repository.md). Both backends implement "
-             "[ReadStore](API-ReadStore.md) and [WriteStore](API-WriteStore.md).", "",
+             "[ReadStore](API-store-ReadStore.md) and [WriteStore](API-store-WriteStore.md).", "",
              "Bounds assume healthy storage and fixed codec settings. O(1) means constant work "
              "and auxiliary space. Count [index lookups, merges and recovery](ALGORITHMS.md) "
              "separately where indicated. `Result<T>` means `std::io::Result<T>`.", ""]

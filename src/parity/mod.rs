@@ -1,4 +1,26 @@
 //! Optional protection of immutable ciphertext and all signed history.
+//!
+//! ## Select the recommended policy and observe a restore
+//!
+//! ```rust,no_run
+//! use steady_backup::{parity::*, restore::*, *};
+//! use std::{io::Result, path::Path};
+//!
+//! fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<SnapshotInfo> {
+//!     repo.set_parity(Parity::RECOMMENDED);
+//!     let saved = repo.backup(source)?;
+//!     assert_eq!(saved.protection.unwrap().request.backup, Some(saved.id));
+//!     Ok(saved.snapshot)
+//! }
+//!
+//! fn extract(repo: &Repository<Disk>, version: Id, to: &Path) -> IntegrityResult<FileInfo> {
+//!     let mut events = Vec::new();
+//!     repo.restore_file_with_report(version, to, Some(&mut |event| {
+//!         events.push(event);
+//!         Ok(())
+//!     }))
+//! }
+//! ```
 use crate::{
     crypto::{Plain, hash},
     record::{array, decode, encode},

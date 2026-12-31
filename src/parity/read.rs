@@ -411,30 +411,6 @@ impl<S: ReadStore> Repository<S> {
             .map(|r| r.0)
             .map_err(|e| e.cause)
     }
-    pub(crate) fn restore_recovering(
-        &self,
-        version: Id,
-        out: impl Write,
-        limits: Parallelism,
-    ) -> Result<FileInfo> {
-        self.with_recovery(CheckScope::File, None, |repo| {
-            repo.restore_raw(version, out, limits)
-        })
-        .map(|r| r.0)
-        .map_err(|e| e.cause)
-    }
-    /// Stream one version, checking the final length and digest. O(bytes) decoding with bounded
-    /// blocks plus a report proportional to incidents. Discard partial output on error.
-    pub fn restore_with_report(
-        &self,
-        version: Id,
-        out: impl Write,
-        callback: IntegrityCallback<'_>,
-    ) -> IntegrityResult<FileInfo> {
-        self.with_recovery(CheckScope::File, callback, |repo| {
-            repo.restore_raw(version, out, Parallelism::default())
-        })
-    }
     /// Optional total position budget across this file. None searches exhaustively.
     /// Returning an error from a Searching event also stops the search.
     /// Stream a verified version in O(bytes) decoding time. Each damaged object can add a journal
@@ -473,33 +449,6 @@ impl<S: ReadStore> Repository<S> {
             })
         })
     }
-    /// Resolve n entries and report reconstruction for a named stream. O(n log(n+1)) name
-    /// comparisons, n lookups and O(bytes) decoding. Retain names, buffers and incidents.
-    pub fn restore_stream_with_report(
-        &self,
-        id: SnapshotId,
-        name: &str,
-        out: impl Write,
-        callback: IntegrityCallback<'_>,
-    ) -> IntegrityResult<FileInfo> {
-        self.with_recovery(CheckScope::File, callback, |repo| {
-            repo.restore_stream_raw(id, name, out)
-        })
-    }
-    /// Stage files individually and report damage. O(n log(n+1)) name comparisons and n lookups
-    /// for n entries plus O(bytes) decoding. Bound sort batches and retain incidents. Earlier files may
-    /// survive an error.
-    pub fn restore_tree_with_report(
-        &self,
-        id: SnapshotId,
-        path: impl AsRef<Path>,
-        callback: IntegrityCallback<'_>,
-    ) -> IntegrityResult<()> {
-        self.with_recovery(CheckScope::Tree, callback, |repo| {
-            repo.restore_tree_raw(id, path.as_ref(), Default::default(), &mut |_| Ok(()))
-                .map(|_| ())
-        })
-    }
     /// Restore one version into a sink and report its integrity. O(bytes) decoding with bounded
     /// buffers plus incidents. No output file is created.
     pub fn check_file(
@@ -507,7 +456,7 @@ impl<S: ReadStore> Repository<S> {
         version: Id,
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<FileInfo> {
-        self.restore_with_report(version, io::sink(), callback)
+        self.restore_reported(version, io::sink(), callback)
     }
     /// Inspect originals and parity, then verify the readable view. O(bytes visited) decoding
     /// plus index probes, sorting and recovery work. Retain the protection map and report. Check healthy() even

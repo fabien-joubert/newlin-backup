@@ -316,16 +316,16 @@ fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
     let before = server.2.load(Ordering::SeqCst);
     let a = DiffView::Repository(&remote);
     let b = DiffView::Repository(&local);
-    let hist = diff_repositories(&a, &b, DiffMode::Fast, |_| Ok(()))?;
+    let hist = crate::diff::repositories(&a, &b, DiffMode::Fast, |_| Ok(()))?;
     assert_eq!(hist.changes, 2);
-    let diff = diff_snapshots((&a, old.id), (&b, new.id), DiffMode::Verify, |e| {
+    let diff = crate::diff::snapshots((&a, old.id), (&b, new.id), DiffMode::Verify, |e| {
         assert_eq!(e.kind, ChangeKind::Modified);
         Ok(())
     })?;
     assert_eq!(diff.changes, 1);
     assert!(diff.complete());
     let restricted = DiffView::Granted(&reader, &[grant]);
-    let file = diff_files(
+    let file = crate::diff::files(
         restricted.version(id),
         b.named(new.id, "one")?,
         DiffBytes::Include,
@@ -355,7 +355,7 @@ fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
         assert_eq!(fresh.snapshot(), repo.snapshot());
         let mut out = vec![];
         let (_, report) = fresh
-            .restore_stream_with_report(info.id, "two", &mut out, None)
+            .restore_reported((info.id, "two"), &mut out, None)
             .unwrap();
         assert_eq!(out, b"new");
         assert_eq!(report.scope_clean(), scenario == HIDE_SECOND);
@@ -828,7 +828,7 @@ fn interrupted_s3_copy_requires_matching_permit() -> Result<()> {
     let fresh = Repository::open(target.store()?, key)?;
     assert_eq!(fresh.snapshots()?, [info]);
     let mut out = vec![];
-    fresh.restore_stream(info.id, "one", &mut out)?;
+    fresh.restore((info.id, "one"), &mut out)?;
     assert_eq!(out, b"bytes");
     fresh.verify()?;
     Ok(())
@@ -938,10 +938,10 @@ fn parity_request_costs() -> Result<()> {
     report("raise");
     assert!(repo.check_integrity(None).unwrap().healthy());
     report("check");
-    repo.restore_stream(id, "x", io::sink())?;
+    repo.restore((id, "x"), io::sink())?;
     report("healthy restore");
     server.3.store(LOST_PACK, Ordering::SeqCst);
-    repo.restore_stream(id, "x", io::sink())?;
+    repo.restore((id, "x"), io::sink())?;
     report("reconstructed restore");
     Ok(())
 }
@@ -1228,12 +1228,12 @@ fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
     let id = repo.backup_tree(&input)?.id;
     let fresh = Repository::open_read_only(server.store()?, creds)?;
     server.traffic();
-    fresh.restore_tree(id, dir.join("exact"))?;
+    fresh.restore(id, dir.join("exact"))?;
     let exact = server.traffic();
     exact.check_reads();
     crate::filesystem::fault::SIMULATE.set(true);
     let renamed = dir.join("renamed");
-    let result = fresh.restore_tree(id, &renamed);
+    let result = fresh.restore(id, &renamed);
     crate::filesystem::fault::SIMULATE.set(false);
     result?;
     let changed = server.traffic();

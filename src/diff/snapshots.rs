@@ -58,7 +58,7 @@ fn candidate(
 /// For N entries and S name bytes, O(N log(N+1)) key comparisons and O(N+S) storage,
 /// plus lookups, grant processing, diagnostics and optional O(payload bytes) decoding.
 /// Return an error from the visitor to stop. No recursive byte diff is performed.
-pub fn diff_snapshots<A: ReadStore, B: ReadStore>(
+pub fn snapshots<A: ReadStore, B: ReadStore>(
     left: (&DiffView<'_, A>, SnapshotId),
     right: (&DiffView<'_, B>, SnapshotId),
     mode: DiffMode,

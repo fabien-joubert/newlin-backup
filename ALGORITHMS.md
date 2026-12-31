@@ -26,7 +26,7 @@ When a bound uses a variable such as height, it shows the work up to the format 
 
 **Range scan.** Merge one sorted cursor per run. Each emitted key requires scanning the heads to find the minimum and advancing all matching cursors. The newest run wins ties. Work is O(E + R × K) for row visits and head comparisons, plus page processing and initial seeks. Cursor state is O(R × (h + 1) × A) bytes in the worst case, plus caches and the consumer's retained output. A scan can read old occurrences of a key that it emits only once.
 
-**Legacy lookup by name.** The original `restore_stream` API materializes N entries, even if the first matches. Add N version lookups, N manifest decodes, the catalog range scan and O(N log(N + 1)) ordered-map comparisons for names. Each string comparison can inspect a common prefix. Entry storage takes O(N + S) in addition to the session. A known version ID bypasses that enumeration. Consequently one unreadable unrelated manifest can block a by-name restore.
+**Full validation by stream name.** `restore((id, name), writer)` validates every manifest before writing the first byte. Previously it built both the complete entry vector and an ordered name map. It now retains the map and one matching version ID. It avoids N entry copies and a second copy of S name bytes. Both paths take O(N + S) auxiliary space, N version lookups, N manifest decodes, a catalog range scan and O(N log(N + 1)) name comparisons. An unreadable unrelated manifest still prevents a complete validation. For indexed selection use [snapshot navigation](NAVIGATION.md). A known version ID bypasses enumeration.
 
 ## Restore planning
 

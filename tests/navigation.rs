@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicU8, Ordering},
     },
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, browse::*, diff::*, parity::*, restore::*, store::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[45; 32]);
 #[derive(Clone, Default)]
@@ -664,7 +664,7 @@ fn resume_after_stop_rechecks_local_bytes_and_skips_payloads() -> Result<()> {
     assert_eq!(written, 9);
     drop(repo);
     let read = Repository::open_read_only(store.clone(), KEY)?;
-    assert!(read.restore_tree(snap.id, &dest).is_err());
+    assert!(read.restore(snap.id, &dest).is_err());
     let changed = dest.join("photos/photo-02");
     let original_time = fs::metadata(&changed)?.modified()?;
     fs::write(&changed, b"edit")?;
@@ -722,7 +722,7 @@ fn resume_reads_one_manifest_per_original_and_handles_encrypted_spill() -> Resul
     let mut repo = Repository::init(store.clone(), KEY)?;
     let snap = tree(&mut repo, 150)?;
     let out = Scratch::new()?;
-    repo.restore_tree(snap.id, &out.0)?;
+    repo.restore(snap.id, &out.0)?;
     let original = store.data.0.lock().unwrap().clone();
     store.reset();
     let options = TreeRestoreOptions {
@@ -751,7 +751,7 @@ fn resume_obeys_selected_snapshot_and_checks_catalog_first() -> Result<()> {
     let old = repo.backup_tree(&input.0)?.id;
     fs::write(input.0.join("v"), b"BBBB")?;
     let new = repo.backup_tree(&input.0)?.id;
-    repo.restore_tree(new, &out.0)?;
+    repo.restore(new, &out.0)?;
     assert_eq!(repo.resume_tree(old, &out.0)?.restored_files, 1);
     assert_eq!(fs::read(out.0.join("v"))?, b"BBBB");
     assert_eq!(fs::read(out.0.join("v (2)"))?, b"AAAA");
@@ -822,7 +822,7 @@ fn verify_restored_tree_reads_local_bytes_and_exact_names() -> Result<()> {
     let mut repo = Repository::init(store.clone(), KEY)?;
     let snap = tree(&mut repo, 1)?;
     let out = Scratch::new()?;
-    repo.restore_tree(snap.id, &out.0)?;
+    repo.restore(snap.id, &out.0)?;
     let original = store.data.0.lock().unwrap().clone();
     store.reset();
     let summary = repo.verify_restored_tree(snap.id, &out.0, DiffMode::Fast, |_| Ok(()))?;
@@ -909,7 +909,7 @@ fn verify_restored_tree_never_descends_into_links_or_loses_native_names() -> Res
     let mut repo = Repository::init(Store::default(), KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
-    repo.restore_tree(snap.id, &out.0)?;
+    repo.restore(snap.id, &out.0)?;
     fs::rename(out.0.join("photos/nested"), out.0.join("outside"))?;
     symlink("../outside", out.0.join("photos/nested"))?;
     symlink(".", out.0.join("loop"))?;
@@ -955,7 +955,7 @@ fn verify_restored_tree_payload_failure_is_a_gap_and_other_files_continue() -> R
     fs::write(src.0.join("a"), &body)?;
     fs::write(src.0.join("b"), [0])?;
     let id = repo.backup_tree(&src.0)?.id;
-    repo.restore_tree(id, &out.0)?;
+    repo.restore(id, &out.0)?;
     store.fail.store(b'R', Ordering::SeqCst);
     assert!(
         repo.verify_restored_tree(id, &out.0, DiffMode::Fast, |_| Ok(()))?
@@ -1003,7 +1003,7 @@ fn verify_restored_tree_access_gaps_are_not_missing() -> Result<()> {
     let mut repo = Repository::init(Store::default(), KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
-    repo.restore_tree(snap.id, &out.0)?;
+    repo.restore(snap.id, &out.0)?;
     let dir = out.0.join("photos/nested");
     let file = out.0.join("photos/photo-00");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;

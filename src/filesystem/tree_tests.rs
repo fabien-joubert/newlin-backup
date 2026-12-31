@@ -114,7 +114,7 @@ fn target_rules_and_original_names() -> Result<()> {
         assert!(!out.join("Photos/b").exists());
     }
     assert_eq!(events.iter().any(|e| e.original == "é"), unicode);
-    assert!(repo.restore_tree(id, &out).is_err());
+    assert!(repo.restore(id, &out).is_err());
     let original = repo.entries(id)?;
     assert_eq!(
         original.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
@@ -194,7 +194,7 @@ fn recovery_and_custom_report() -> Result<()> {
     fs::remove_file(custom)?;
     filesystem::fault::SIMULATE.set(false);
     let exact = lab.0.join("exact");
-    repo.restore_tree(id, &exact)?;
+    repo.restore(id, &exact)?;
     assert_eq!(fs::read(exact.join("no-room/x"))?, b"no-room/x");
     assert!(!exact.join(".steady-renames.jsonl").exists());
     Ok(())
@@ -249,7 +249,7 @@ fn invalid_catalog_before_output() -> Result<()> {
         let lab = Lab::new()?;
         let (repo, id) = fixture(&lab.0, &names)?;
         let out = lab.0.join("out");
-        assert!(repo.restore_tree(id, &out).is_err());
+        assert!(repo.restore(id, &out).is_err());
         assert!(!out.exists());
     }
     Ok(())
@@ -266,7 +266,7 @@ fn crash_at_report_boundary() -> Result<()> {
         let cut = env::var("STEADY_RENAME_CUT").unwrap();
         filesystem::fault::CUT.set(Box::leak(cut.into_boxed_str()));
         filesystem::fault::SIMULATE.set(true);
-        repo.restore_tree(id, root.join(env::var("STEADY_RENAME_CUT").unwrap()))?;
+        repo.restore(id, root.join(env::var("STEADY_RENAME_CUT").unwrap()))?;
         panic!("missing cut");
     }
     let lab = Lab::new()?;
@@ -363,7 +363,7 @@ fn sync_error_after_install_is_not_a_name_collision() -> Result<()> {
     filesystem::fault::SIMULATE.set(true);
     filesystem::fault::CUT.set("late-sync");
     let out = lab.0.join("out");
-    let args = repo.restore_tree(id, &out);
+    let args = repo.restore(id, &out);
     filesystem::fault::CUT.set("");
     assert_eq!(args.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(fs::read(out.join("conflict (2)"))?, b"conflict");

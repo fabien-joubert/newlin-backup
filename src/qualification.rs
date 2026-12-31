@@ -177,20 +177,17 @@ fn roundtrip(
             assert_eq!(list[0].kind, SnapshotKind::Tree);
             assert_eq!(list[1].kind, SnapshotKind::Streams);
             let dest = path.join("out");
-            repo.restore_tree(list[0].id, &dest)?;
+            repo.restore(list[0].id, &dest)?;
             assert_eq!(fs::read(dest.join("a/file"))?, sample);
             assert_eq!(fs::metadata(dest.join("zero"))?.len(), 0);
             assert!(dest.join("a/empty").is_dir());
             let mut data = Vec::new();
             assert_eq!(
-                repo.restore_stream(list[1].id, "dump", &mut data)?.metadata,
+                repo.restore((list[1].id, "dump"), &mut data)?.metadata,
                 b"example"
             );
             assert_eq!(sample, data);
-            assert_eq!(
-                repo.restore_stream(list[1].id, "empty", io::sink())?.size,
-                0
-            );
+            assert_eq!(repo.restore((list[1].id, "empty"), io::sink())?.size, 0);
             repo.set_parity(Parity::RECOMMENDED);
             repo.backup_once(append, BackupSource::Directory(&dest))?;
             panic!("expected process exit after publication");
@@ -200,7 +197,7 @@ fn roundtrip(
             let list = repo.snapshots()?;
             assert_eq!(list.len(), 3);
             let head = repo.snapshot();
-            repo.restore_tree(list[2].id, path.join("check-third"))?;
+            repo.restore(list[2].id, path.join("check-third"))?;
             assert_eq!(fs::read(path.join("check-third/a/file"))?, sample);
             let retry = repo.backup_once(append, BackupSource::Directory(&path.join("out")))?;
             assert_eq!(retry, list[2]);

@@ -1,3 +1,13 @@
+//! Repository owner keys, read-only views, reader grants and revocation.
+//!
+//! ## Access and reads
+//!
+//! Authenticate each public `Recipient` outside the store. A normal grant allows reading up to 1,024 selected versions. Only the publisher can make a grant delegable. The delegate signs a request against the exact current snapshot. The publisher checks the signature and active rights for every version. A delegated grant only conveys reading.
+//!
+//! The publisher must deliver each committed grant even after revocation. Check `GrantReceipt::delivery` separately. If a recipient's first delivery fails, further decisions can commit, but delivery waits for the preceding authenticated envelope. Other recipients can continue. Call `deliver_pending` after an outage or restart. It scans the signed journal and retries affected windows oldest first. Reuse an operation ID only for the same intent.
+//!
+//! Use `Reader::entries(ordinal)` to obtain the names from just the granted manifests. A reader needs its own high-entropy secret, the authenticated repository identity and a copy containing its grants. Grants are numbered from one. Use `require_through` with an independently retained ordinal to detect a missing prefix. Absence of the next grant cannot prove freshness.
+pub use crate::crypto::{Owner, ViewKey};
 use crate::{
     crypto::*,
     index::{Roots, Tree},

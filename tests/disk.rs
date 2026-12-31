@@ -1,5 +1,5 @@
 use std::fs;
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, browse::*, diff::*, store::*, *};
 struct Lab(std::path::PathBuf);
 impl Lab {
     fn new() -> Self {
@@ -41,7 +41,7 @@ fn diff_opaque_streams_keep_their_own_namespace_and_exact_names() -> std::io::Re
     let view = DiffView::Repository(&repo);
     let mut added = vec![];
     let mut removed = vec![];
-    let report = diff_snapshots((&view, tree), (&view, streams), DiffMode::Fast, |e| {
+    let report = diff::snapshots((&view, tree), (&view, streams), DiffMode::Fast, |e| {
         assert!(e.possible_rename.is_none());
         match e.kind {
             ChangeKind::Added => added.push(e.right.unwrap().name),
@@ -53,7 +53,7 @@ fn diff_opaque_streams_keep_their_own_namespace_and_exact_names() -> std::io::Re
     assert!(report.complete());
     assert_eq!(removed, ["a", "a/b"]);
     assert_eq!(added, ["a/b", "e\u{301}", "é"]);
-    let file = diff_files(
+    let file = diff::files(
         view.named(tree, "a/b")?,
         view.named(streams, "a/b")?,
         DiffBytes::Positions,
@@ -78,14 +78,14 @@ fn diff_tree_types_and_external_file() -> std::io::Result<()> {
     fs::create_dir(&path)?;
     let right = repo.backup_tree(&dir)?.id;
     let view = DiffView::Repository(&repo);
-    let s = diff_snapshots((&view, left), (&view, right), DiffMode::Verify, |e| {
+    let s = diff::snapshots((&view, left), (&view, right), DiffMode::Verify, |e| {
         assert_eq!(e.kind, ChangeKind::TypeChanged);
         assert_eq!(e.right.unwrap().kind, EntryKind::Directory);
         Ok(())
     })?;
     assert_eq!(s.changes, 1);
     assert!(view.named(right, "file").is_err());
-    let check = diff_files(
+    let check = diff::files(
         view.named(left, "changing")?,
         DiffFile::external(&changing),
         DiffBytes::Include,
@@ -94,7 +94,7 @@ fn diff_tree_types_and_external_file() -> std::io::Result<()> {
     assert_eq!(check.changes, 0);
     fs::write(&changing, vec![2; 262_144])?;
     let mut changed = false;
-    let err = diff_files(
+    let err = diff::files(
         view.named(left, "changing")?,
         DiffFile::external(&changing),
         DiffBytes::Positions,
@@ -315,8 +315,8 @@ fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
     let a = lab.0.join("monday");
     let b = lab.0.join("tuesday");
     fs::create_dir(&b)?;
-    repo.restore_tree(monday.id, &a)?;
-    repo.restore_tree(tuesday.id, &b)?;
+    repo.restore(monday.id, &a)?;
+    repo.restore(tuesday.id, &b)?;
     assert_eq!(fs::read(a.join("photos/photo.jpg"))?, b"first");
     assert_eq!(fs::read(a.join("photos/note.txt"))?, b"note");
     assert!(a.join("old").is_file() && !a.join("new").exists());
@@ -328,17 +328,11 @@ fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
         fs::metadata(b.join("photos/photo.jpg"))?.modified()?,
         public.modified.unwrap()
     );
-    assert!(repo.restore_tree(monday.id, &b).is_err());
+    assert!(repo.restore(monday.id, &b).is_err());
     assert_eq!(fs::read(b.join("photos/photo.jpg"))?, b"second");
-    assert!(
-        repo.restore_tree(monday.id, lab.0.join("data/restore"))
-            .is_err()
-    );
+    assert!(repo.restore(monday.id, lab.0.join("data/restore")).is_err());
     assert!(!lab.0.join("data/restore").exists());
-    assert!(
-        repo.restore_tree(export.id, lab.0.join("not-a-tree"))
-            .is_err()
-    );
+    assert!(repo.restore(export.id, lab.0.join("not-a-tree")).is_err());
     assert_eq!(repo.verify_all(1, |_| Ok(()))?.blocks(), 3);
     Ok(())
 }
@@ -356,7 +350,7 @@ fn unsafe_tree_aborts_before_publication() -> std::io::Result<()> {
     fs::create_dir(&outside)?;
     let dest = lab.0.join("restore-link");
     std::os::unix::fs::symlink(&outside, &dest)?;
-    assert!(repo.restore_tree(empty.id, &dest).is_err());
+    assert!(repo.restore(empty.id, &dest).is_err());
     assert_eq!(fs::read_dir(outside)?.count(), 0);
     fs::write(src.join("a"), b"normal")?;
     std::os::unix::fs::symlink(lab.0.join("data"), src.join("bad-link"))?;

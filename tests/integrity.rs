@@ -9,7 +9,7 @@ use std::{
     io::{ErrorKind, Result},
     path::PathBuf,
 };
-use steady_backup::*;
+use steady_backup::{access::*, audit::*, backup::*, parity::*, store::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[45; 32]);
 fn options(level: AuditLevel) -> AuditOptions {

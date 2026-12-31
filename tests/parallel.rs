@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
 use std::{io::Result, sync::atomic::AtomicBool};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, *};
 
 #[test]
 fn bounded_and_ordered() -> Result<()> {

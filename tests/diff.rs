@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
 use std::io::{self, Result};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, diff::*, parity::*, recovery::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[21; 32]);
 const FRESH: Credentials<'static> = Credentials::Key(&[22; 32]);
@@ -32,7 +32,7 @@ fn versions_names_and_replay() -> Result<()> {
     let before = mem.0.lock().unwrap().clone();
     let view = DiffView::Repository(&repo);
     let mut changed = None;
-    let summary = diff_snapshots((&view, first), (&view, second), DiffMode::Fast, |d| {
+    let summary = diff::snapshots((&view, first), (&view, second), DiffMode::Fast, |d| {
         if d.kind == ChangeKind::Modified {
             assert_eq!(d.left.unwrap().version, old);
             changed = Some(d.right.unwrap().version);
@@ -43,7 +43,7 @@ fn versions_names_and_replay() -> Result<()> {
     assert!(summary.complete());
     assert_eq!(summary.left.selected.unwrap().id, first);
     let mut edits = vec![];
-    let result = diff_files(
+    let result = diff::files(
         view.version(old),
         view.version(changed.unwrap()),
         DiffBytes::Include,
@@ -72,7 +72,7 @@ fn versions_names_and_replay() -> Result<()> {
         ("other", ChangeKind::Removed),
         ("binary", ChangeKind::Modified),
     ] {
-        let r = diff_files(
+        let r = diff::files(
             view.named(first, "path")?,
             view.named(second, name)?,
             DiffBytes::Positions,
@@ -92,7 +92,7 @@ fn versions_names_and_replay() -> Result<()> {
         assert_eq!(r.changes, 1);
     }
     assert!(view.named(second, "PATH").is_err());
-    let equal = diff_files(
+    let equal = diff::files(
         view.version(old),
         view.named(first, "path")?,
         DiffBytes::Include,
@@ -129,7 +129,7 @@ fn renames_require_unique_contents_and_metadata_is_separate() -> Result<()> {
     let view = DiffView::Repository(&repo);
     for mode in [DiffMode::Fast, DiffMode::Verify] {
         let mut changes = vec![];
-        let r = diff_snapshots((&view, a), (&view, b), mode, |d| {
+        let r = diff::snapshots((&view, a), (&view, b), mode, |d| {
             changes.push(d);
             Ok(())
         })?;
@@ -159,7 +159,7 @@ fn rekey_and_history_multiplicity() -> Result<()> {
     let left = DiffView::Repository(&repo);
     for mode in [DiffMode::Fast, DiffMode::Verify] {
         let mut groups = Vec::new();
-        let same = diff_repositories(&left, &DiffView::Repository(&all), mode, |g| {
+        let same = diff::repositories(&left, &DiffView::Repository(&all), mode, |g| {
             groups.push(g);
             Ok(())
         })?;
@@ -171,7 +171,7 @@ fn rekey_and_history_multiplicity() -> Result<()> {
         assert_eq!(groups[0].left[1].id, b);
         assert_ne!(groups[0].right[0].id, a);
         assert_eq!(groups[1].left[0].id, c);
-        let reduced = diff_repositories(&left, &DiffView::Repository(&latest), mode, |g| {
+        let reduced = diff::repositories(&left, &DiffView::Repository(&latest), mode, |g| {
             if g.left.len() == 2 {
                 assert_eq!(g.difference, Some(ChangeKind::Removed));
                 assert_eq!(g.right.len(), 1);
@@ -185,7 +185,7 @@ fn rekey_and_history_multiplicity() -> Result<()> {
     for item in [b"second".as_slice(), b"first", b"first"] {
         save(&mut swapped, "file", item)?;
     }
-    let r = diff_repositories(
+    let r = diff::repositories(
         &left,
         &DiffView::Repository(&swapped),
         DiffMode::Fast,
@@ -225,7 +225,7 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     let y = repo.grant(&recipient, &[new[0].version])?;
     let reader = Reader::open(mem, key)?;
     let view = DiffView::Granted(&reader, &[x, y, x]);
-    let result = diff_snapshots((&view, a), (&view, b), DiffMode::Verify, |change| {
+    let result = diff::snapshots((&view, a), (&view, b), DiffMode::Verify, |change| {
         let name = change.left.unwrap().name;
         match name.as_str() {
             "shared" => assert_eq!(change.kind, ChangeKind::Modified),
@@ -239,7 +239,7 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     assert!(result.left.restricted && result.right.restricted);
     assert!(result.left.selected.is_none());
     assert!(view.named(b, "once").is_err());
-    let file = diff_files(
+    let file = diff::files(
         view.named(a, "shared")?,
         view.named(b, "shared")?,
         DiffBytes::Positions,
@@ -248,7 +248,7 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     assert!(file.left.restricted && file.changes > 0);
     let mut leaked = false;
     assert!(
-        diff_files(
+        diff::files(
             view.version(old[2].version),
             view.version(new[0].version),
             DiffBytes::Include,
@@ -261,7 +261,7 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     );
     assert!(!leaked);
     let mut total = 0;
-    let hist = diff_repositories(&view, &view, DiffMode::Verify, |g| {
+    let hist = diff::repositories(&view, &view, DiffMode::Verify, |g| {
         total += g.left.iter().map(|i| i.entries).sum::<usize>();
         assert!(g.left.iter().all(|i| i.created_unix_seconds.is_none()));
         Ok(())
@@ -269,13 +269,13 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     assert!(hist.complete() && hist.left.restricted);
     assert_eq!(total, 3);
     assert_eq!(hist.changes, 0);
-    let mixed = diff_repositories(&view, &DiffView::Repository(&repo), DiffMode::Fast, |g| {
+    let mixed = diff::repositories(&view, &DiffView::Repository(&repo), DiffMode::Fast, |g| {
         assert_eq!(g.difference, Some(ChangeKind::OnlyVisible));
         Ok(())
     })?;
     assert_eq!(mixed.changes, 4);
     let broken = DiffView::Granted(&reader, &[x, 999, y]);
-    let partial = diff_snapshots((&broken, a), (&broken, b), DiffMode::Fast, |change| {
+    let partial = diff::snapshots((&broken, a), (&broken, b), DiffMode::Fast, |change| {
         assert!(matches!(
             change.kind,
             ChangeKind::Unverified | ChangeKind::Modified
@@ -313,14 +313,14 @@ fn damage_is_scoped_and_fast_is_not_verification() -> Result<()> {
     let pristine = store.0.lock().unwrap().clone();
     let view = DiffView::Repository(&repo);
     store.0.lock().unwrap().get_mut(&pack).unwrap()[0] ^= 1;
-    let fast = diff_snapshots((&view, a), (&view, b), DiffMode::Fast, |e| {
+    let fast = diff::snapshots((&view, a), (&view, b), DiffMode::Fast, |e| {
         assert_eq!(e.left.unwrap().name, "healthy");
         Ok(())
     })?;
     assert!(fast.complete());
     assert_eq!(fast.changes, 1);
     let mut changes = vec![];
-    let checked = diff_snapshots((&view, a), (&view, b), DiffMode::Verify, |e| {
+    let checked = diff::snapshots((&view, a), (&view, b), DiffMode::Verify, |e| {
         changes.push(e.kind);
         Ok(())
     })?;
@@ -328,7 +328,7 @@ fn damage_is_scoped_and_fast_is_not_verification() -> Result<()> {
     assert_eq!(checked.left.issues.len(), 1);
     assert_eq!(checked.right.issues.len(), 1);
     assert_eq!(changes, [ChangeKind::Modified, ChangeKind::Unverified]);
-    let r = diff_repositories(&view, &view, DiffMode::Verify, |g| {
+    let r = diff::repositories(&view, &view, DiffMode::Verify, |g| {
         assert_eq!(g.difference, Some(ChangeKind::Unverified));
         Ok(())
     })?;
@@ -337,7 +337,7 @@ fn damage_is_scoped_and_fast_is_not_verification() -> Result<()> {
     let mut bad = pristine;
     *bad.get_mut(&pack).unwrap().last_mut().unwrap() ^= 1;
     *store.0.lock().unwrap() = bad;
-    let s = diff_snapshots((&view, a), (&view, b), DiffMode::Fast, |e| {
+    let s = diff::snapshots((&view, a), (&view, b), DiffMode::Fast, |e| {
         assert_eq!(e.kind, ChangeKind::Unverified);
         assert!(e.possible_rename.is_none());
         Ok(())
@@ -373,7 +373,7 @@ fn corrupt_final_block_invalidates_an_already_started_file_diff() -> Result<()> 
     assert!(file.read_at(length - 1, &mut [0]).is_err());
     let view = DiffView::Repository(&repo);
     let mut provisional = 0;
-    let err = diff_files(
+    let err = diff::files(
         view.version(empty),
         view.version(big),
         DiffBytes::Positions,
@@ -399,7 +399,7 @@ fn parity_used_independently_on_each_side() -> Result<()> {
     mem.0.lock().unwrap().retain(|k, _| !k.starts_with('p'));
     let damaged = mem.0.lock().unwrap().clone();
     let view = DiffView::Repository(&repo);
-    let diff = diff_files(
+    let diff = diff::files(
         view.version(version),
         view.version(version),
         DiffBytes::Positions,
@@ -407,7 +407,7 @@ fn parity_used_independently_on_each_side() -> Result<()> {
     )?;
     assert_eq!(diff.changes, 0);
     assert!(!diff.left.recoveries.is_empty() && !diff.right.recoveries.is_empty());
-    let s = diff_snapshots((&view, a), (&view, a), DiffMode::Verify, |_| panic!())?;
+    let s = diff::snapshots((&view, a), (&view, a), DiffMode::Verify, |_| panic!())?;
     assert!(s.complete());
     assert!(!s.left.recoveries.is_empty());
     assert_eq!(*mem.0.lock().unwrap(), damaged);

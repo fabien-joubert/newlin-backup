@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
 use std::io::{self, Result};
-use steady_backup::*;
+use steady_backup::{access::*, store::*, *};
 
 #[test]
 fn offline_scope() -> Result<()> {
@@ -183,15 +183,16 @@ fn verify_all_batches_and_history() -> Result<()> {
     repo.grant(&key.recipient()?, &[v])?;
     let mut seen = Vec::new();
     assert_eq!(
-        repo.verify_batches(2, |n| {
+        repo.verify_all(2, |n| {
             seen.push(n);
             Ok(())
-        })?,
+        })?
+        .versions(),
         5
     );
     assert_eq!(seen, [2, 4, 5]);
     assert!(
-        repo.verify_batches(2, |_| Err(io::Error::other("stop")))
+        repo.verify_all(2, |_| Err(io::Error::other("stop")))
             .is_err()
     );
     let mut map = mem.0.lock().unwrap();

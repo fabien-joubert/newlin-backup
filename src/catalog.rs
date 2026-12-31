@@ -106,7 +106,8 @@ impl SnapshotInfo {
         names: &mut BTreeMap<String, EntryKind>,
         key: Id,
         value: &[u8],
-    ) -> Result<SnapshotEntry> {
+        visit: &mut impl FnMut(&SnapshotEntry),
+    ) -> Result<()> {
         if key != row(self.id.sequence(), names.len() as u64 + 1) {
             return Err(invalid("out of order snapshot entry"));
         }
@@ -130,7 +131,8 @@ impl SnapshotInfo {
         if names.insert(entry.name.clone(), entry.kind).is_some() {
             return Err(invalid("duplicate snapshot entry"));
         }
-        Ok(entry.clone())
+        visit(entry);
+        Ok(())
     }
 }
 
@@ -359,43 +361,45 @@ impl<S: ReadStore> Repository<S> {
         self.read_recovering(|repo| repo.entries_raw(id))
     }
     pub(crate) fn entries_raw(&self, id: SnapshotId) -> Result<Vec<SnapshotEntry>> {
+        let mut result = Vec::new();
+        self.visit_entries(id, |entry| result.push(entry.clone()))?;
+        Ok(result)
+    }
+
+    // Private only. A later row can invalidate membership or uniqueness.
+    // No bytes or provisional entries may escape before the final count check.
+    fn visit_entries(&self, id: SnapshotId, mut visit: impl FnMut(&SnapshotEntry)) -> Result<()> {
         let info = self.snapshot_info_raw(id)?;
         let session = self.read_session(ReadOptions::default())?;
-        let mut result = Vec::new();
         let mut names = BTreeMap::new();
         let seq = id.sequence();
         Tree::new(self, CATALOG)?.scan(&self.store, Some(row(seq, 0)), |key, value| {
             if key[..8] != seq.to_be_bytes() {
                 return Ok(false);
             }
-            result.push(info.resolve(&session, &mut names, key, value)?);
+            info.resolve(&session, &mut names, key, value, &mut visit)?;
             Ok(true)
         })?;
-        if info.entries != result.len() as u64 {
+        if info.entries != names.len() as u64 {
             return Err(invalid("incomplete snapshot catalog"));
         }
-        Ok(result)
+        Ok(())
     }
 
-    /// Resolve the name against every entry before verifying the selected bytes. O(n log(n+1))
-    /// comparisons and n lookups for n entries, O(bytes) decoding. Keep names and block buffers.
-    pub fn restore_stream(&self, id: SnapshotId, name: &str, out: impl Write) -> Result<FileInfo> {
-        self.restore_stream_with_report(id, name, out, None)
-            .map(|r| r.0)
-            .map_err(|e| e.cause)
-    }
     pub(crate) fn restore_stream_raw(
         &self,
         id: SnapshotId,
         name: &str,
         out: impl Write,
     ) -> Result<FileInfo> {
-        let entry = self
-            .entries_raw(id)?
-            .into_iter()
-            .find(|e| e.kind == EntryKind::Stream && e.name == name)
-            .ok_or_else(|| invalid("unknown snapshot stream"))?;
-        self.restore_raw(entry.version, out, Parallelism::default())
+        let mut version = None;
+        self.visit_entries(id, |entry| {
+            if entry.kind == EntryKind::Stream && entry.name == name {
+                version = Some(entry.version);
+            }
+        })?;
+        let version = version.ok_or_else(|| invalid("unknown snapshot stream"))?;
+        self.restore_raw(version, out, Parallelism::default())
     }
 }
 

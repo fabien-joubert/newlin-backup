@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{self, Result},
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[50; 32]);
 const FRESH: Credentials<'static> = Credentials::Key(&[51; 32]);

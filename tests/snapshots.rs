@@ -4,7 +4,7 @@ use std::{
     io::{self, Cursor, Result},
     sync::{Arc, Barrier},
 };
-use steady_backup::*;
+use steady_backup::{audit::*, backup::*, recovery::*, store::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[81; 32]);
 fn snapshot(
@@ -32,7 +32,7 @@ fn secrets_discovery_and_incomplete_history() -> Result<()> {
     let second = Repository::open(mem.clone(), password)?;
     assert_eq!(second.snapshots()?, [first, last]);
     let mut bytes = Vec::new();
-    second.restore_stream(first.id, "database", &mut bytes)?;
+    second.restore((first.id, "database"), &mut bytes)?;
     assert_eq!(bytes, b"old");
     for key in [
         "c0000000000000001",
@@ -110,11 +110,15 @@ fn replay_binds_order_names_metadata_bytes_and_compression() -> Result<()> {
     let mut publish = |name: &str, mut input: &[u8], meta: &[u8], mode| {
         let mut stream = Stream::new(name, &mut input);
         stream.metadata = meta;
-        repo.backup_with(
+        repo.backup_with_options(
             BackupSource::Streams(&mut [stream, Stream::new("empty", &mut io::empty())]),
-            mode,
-            Some(operation),
+            BackupOptions {
+                compression: mode,
+                operation: Some(operation),
+            },
+            None,
         )
+        .map(|receipt| receipt.snapshot)
     };
     let first = publish("dump", b"content", b"meta", Compression::Raw)?;
     let inventory = mem.0.lock().unwrap().clone();
@@ -130,10 +134,13 @@ fn replay_binds_order_names_metadata_bytes_and_compression() -> Result<()> {
     let mut stream = Stream::new("dump", &mut input);
     stream.metadata = b"meta";
     assert!(
-        repo.backup_with(
+        repo.backup_with_options(
             BackupSource::Streams(&mut [Stream::new("empty", &mut io::empty()), stream]),
-            Compression::Raw,
-            Some(operation),
+            BackupOptions {
+                compression: Compression::Raw,
+                operation: Some(operation)
+            },
+            None,
         )
         .is_err()
     );

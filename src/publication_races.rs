@@ -184,7 +184,7 @@ pub(crate) fn exercise<S: WriteStore>(store: impl Fn() -> Result<S>, cut: Cut) -
     let visible = repo.snapshots()?;
     assert_eq!(visible.len(), 1);
     let mut bytes = Vec::new();
-    repo.restore_stream(visible[0].id, "item", &mut bytes)?;
+    repo.restore((visible[0].id, "item"), &mut bytes)?;
     assert_eq!(bytes, payloads[winner]);
     if let Some(reply) = replies[winner] {
         assert_eq!(visible[0], reply);

@@ -1,4 +1,51 @@
 //! Restore authenticated bytes into a fresh namespace. Source handles are read-only.
+//!
+//! ## Recovery and replication
+//!
+//! For normal recovery, call `Repository::open` on the existing store. The following tools are optional for copying or reconstructing a repository. The completed copy is independently usable with its original credentials.
+//!
+//! | Need | Operation |
+//! | --- | --- |
+//! | Recover a pinned view into an empty destination | Call `recover_with_options(sources, target, owner, head, RecoveryMode::Snapshot)`. Inspect the returned repository and `RecoveryReport`. |
+//! | Require every historical view | Choose `RecoveryMode::FullHistory`. The original `recover_to` remains strict and returns the repository alone. |
+//! | Resume an interrupted recovery | Use `recover_resumable(sources, target, owner, head, mode, &mut state)` from the first attempt. Supply the same external state, destination, owner view key, pin and mode on retry. |
+//! | Advance an existing backup | Use `copy_since` with its last acknowledged pin. Repeating a partially acknowledged transfer is safe. Verify the destination before acceptance. |
+//!
+//! Supply read-only sources from the same history. `RecoveryMode::default()` selects `Snapshot`. Both modes require the entire signed journal, the pinned indexes and all recorded packs. The report contains a fresh destination `receipt` and ascending inclusive ranges in `unavailable_views` for older views missing superseded search indexes.
+//!
+//! Give each resumable recovery its own private, exclusive `AnchorStore`. For example, pass a separate, existing directory to `FileAnchor::new`. Never supply the publisher's anchor. Retain the record through success. A partial target without its matching record and marker requires a fresh destination. The transfer returns a read-only handle. A completed copy can be reopened independently. Writing to divergent copies creates separate histories.
+//!
+//! Use `rebuild_indexes` on the active publisher to reconstruct derived checkpoints from intact journal deltas. `reimport` copies individual verified V3 versions and their application metadata into another V3 repository. It does not import the source snapshot catalog or permissions.
+//!
+//! Keep independent copies. A stream can return an authenticated prefix before a later error. Discard incomplete output. `restore_file` is an explicit plaintext export to a new destination. A crash can leave private staging data.
+//!
+//! ## Retention and compaction
+//!
+//! Use a second empty private directory or dedicated S3 prefix with enough capacity for a complete copy. Keep the original until the replacement has been independently reopened and tested. A failed operation can leave partial data in the new location. Only accept a completed report. The library never deletes the original or switches locations automatically.
+//!
+//! | Goal | API | What survives |
+//! | --- | --- | --- |
+//! | Regroup immediate parity and omit abandoned writes | `writer.compact(target)` | Entire signed history, snapshot and version IDs, grants, operation IDs and original credentials. A new maintenance checkpoint and regrouped parity are published in the destination. |
+//! | Keep selected backups under fresh credentials | `repo.compact_snapshots(target, credentials, retention, parity)` | Selected trees and streams, ordering, contents, metadata and times. New repository identity and new IDs. Reissue grants explicitly. Standalone low-level versions, original journal and operation IDs stay only in the source. |
+//!
+//! ```rust,no_run
+//! use steady_backup::{parity::*, recovery::*, *};
+//! fn keep_last(repo: &Repository<Disk>, empty: Disk, fresh_key: &Id)
+//!     -> std::io::Result<CompactionReport> {
+//!     let (copy, report) = repo.compact_snapshots(
+//!         empty, Credentials::Key(fresh_key), Retention::Latest(30), Parity::RECOMMENDED,
+//!     )?;
+//!     assert!(report.integrity.healthy());
+//!     println!("{} payload bytes", copy.usage()?.bytes);
+//!     Ok(report)
+//! }
+//! ```
+//!
+//! Generate and save the fresh key before starting. Alternatively supply a fresh password. `Retention::All` re-encrypts all user snapshots. `Only(vec![id1, id2])` selects specific ones. Empty, duplicate or unknown selections fail before initialization. The report maps old IDs to new ones. Input data is streamed and checked against each authenticated size and digest. During this offline rebuild, protection is computed once across the selected data before final verification.
+//!
+//! Stop writers during full compaction. Publishing independently to the old and new locations can fork history. If the original used an anchor, keep it with the original only. Use autonomous open on the new copy. Full compaction uses the highest of the snapshot requests, the saved policy, the active catalog rate and the minimum rate needed to explain each retained group's shard count. It keeps the saved setting for future backups. You can interrupt the copy through the `Phase::Repair` progress callback in `compact_with_progress`. It can change which failures are recoverable together. Compacting small repositories may increase their size. Compare `usage()` at rest on both locations. It includes unreachable objects but excludes directory allocation, provider versions and billing overhead. Reclaim physical space by retiring the old location under your own retention policy after acceptance.
+pub use crate::compact::{CompactionReport, Retention};
+pub use crate::salvage::{Extraction, Salvage, SalvageEntry, SalvageIssue};
 use crate::{
     crypto::hash,
     index::{Roots, Table, Tree},

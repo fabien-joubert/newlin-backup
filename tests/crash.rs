@@ -3,7 +3,7 @@ use std::{
     io::{Cursor, Result},
     process::Command,
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, parity::*, store::*, *};
 
 struct Cut(Disk, u8, bool);
 impl WriteStore for Cut {
@@ -200,7 +200,7 @@ fn observe_before_retry() -> Result<()> {
         assert_eq!(visible.len(), if committed { 2 } else { 1 });
         assert_eq!(visible[0], first);
         let mut out = vec![];
-        observer.restore_stream(first.id, "original", &mut out)?;
+        observer.restore((first.id, "original"), &mut out)?;
         assert_eq!(out, INPUT);
         if committed {
             assert_eq!(observer.entries(visible[1].id)?.len(), 3);

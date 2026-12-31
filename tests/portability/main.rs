@@ -4,7 +4,7 @@ mod exchange;
 mod navigation;
 
 use std::{fs, io::Result};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, diff::*, parity::*, store::*, *};
 
 // Run on a fixture after both releases have used it. Compare in place without
 // asking the older reader to understand the new Rust entry points.
@@ -19,14 +19,14 @@ fn compare() -> Result<()> {
     let snapshots = repo.snapshots()?;
     let first = snapshots[0].id;
     let last = snapshots[2].id;
-    let pair = diff_snapshots((&view, first), (&view, last), DiffMode::Verify, |entry| {
+    let pair = diff::snapshots((&view, first), (&view, last), DiffMode::Verify, |entry| {
         // Filesystem timestamp precision can differ on the two machines.
         assert_eq!(entry.kind, ChangeKind::Metadata);
         Ok(())
     })?;
     assert!(pair.complete());
     let mut groups = 0;
-    let history = diff_repositories(&view, &view, DiffMode::Fast, |group| {
+    let history = diff::repositories(&view, &view, DiffMode::Fast, |group| {
         groups += 1;
         if group.left[0].id == first {
             assert_eq!(group.left[1].id, last);
@@ -39,7 +39,7 @@ fn compare() -> Result<()> {
     let key = ReaderKey::from_secret(raw[..32].try_into().unwrap(), raw[32..].try_into().unwrap())?;
     let reader = Reader::open(Disk::new(path.join("objects"))?, key)?;
     let selected = DiffView::Granted(&reader, &[1]);
-    let file = diff_files(
+    let file = diff::files(
         selected.named(first, "report.bin")?,
         DiffFile::external(&path.join("restored/report.bin")),
         DiffBytes::Positions,

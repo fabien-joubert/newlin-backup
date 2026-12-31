@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, browse::*, parity::*, recovery::*, store::*, *};
 
 const KEY: Credentials<'static> = Credentials::Key(&[21; 32]);
 fn save(w: &mut RepositoryWriter<impl WriteStore>, mut bytes: &[u8]) -> Result<SnapshotInfo> {
@@ -65,7 +65,7 @@ fn active_at_backup_and_singleton_cost() -> Result<()> {
     let mut events = vec![];
     let mut out = vec![];
     let (_, report) = w
-        .restore_with_report(
+        .restore_reported(
             v,
             &mut out,
             Some(&mut |event| {
@@ -107,7 +107,7 @@ fn opening_repairs_genesis_tip_and_index_without_writes() -> Result<()> {
             assert_eq!(repo.snapshot(), head);
             let pinned = Repository::open_at(s.clone(), w.view_key()?, head)?;
             let mut out = Vec::new();
-            pinned.restore_stream(id, "one", &mut out)?;
+            pinned.restore((id, "one"), &mut out)?;
             assert_eq!(out, b"second");
             assert!(!repo.check_integrity(None).unwrap().healthy());
             assert!(s.get(&name)?.is_none());
@@ -163,7 +163,7 @@ fn failures_do_not_mask_source_or_overwrite_destination() -> Result<()> {
     let v = w.entries(info.id)?[0].version;
     let pack = keys(&s, 'p').pop().unwrap();
     lose(&s, &pack);
-    let err = w.restore_with_report(v, Deny, None).err().unwrap();
+    let err = w.restore_reported(v, Deny, None).err().unwrap();
     assert!(!err.report.complete);
     assert_eq!(
         err.report.incidents[0].resolution,
@@ -366,7 +366,7 @@ fn damage_to_redundancy_is_detected_even_if_data_is_intact() -> Result<()> {
     assert!(!report.healthy());
     assert_eq!(report.incidents.len(), 4);
     let mut out = vec![];
-    w.restore_stream(id, "one", &mut out)?;
+    w.restore((id, "one"), &mut out)?;
     assert_eq!(out, b"ok");
     let copy = recover_to(&[&s], Memory::default(), w.view_key()?, w.snapshot())?;
     assert!(copy.check_integrity(None).unwrap().healthy());
@@ -374,7 +374,7 @@ fn damage_to_redundancy_is_detected_even_if_data_is_intact() -> Result<()> {
         lose(&s, &name);
     }
     assert!(w.check_integrity(None).is_err());
-    w.restore_stream(id, "one", io::sink())?;
+    w.restore((id, "one"), io::sink())?;
     Ok(())
 }
 
@@ -405,12 +405,12 @@ fn disk_tree_preserves_empty_dirs_and_does_not_overwrite() -> Result<()> {
         }
         let repo = Repository::open_read_only(Disk::new(&objects)?, KEY)?;
         let out = path.join("restore");
-        let (_, report) = repo.restore_tree_with_report(id, &out, None).unwrap();
+        let (_, report) = repo.restore_reported(id, &out, None).unwrap();
         assert_eq!(report.incidents.len(), 1);
         assert!(out.join("empty").is_dir());
         assert_eq!(fs::read(out.join("text"))?, b"contents");
-        assert!(repo.restore_tree(id, &out).is_err());
-        assert!(repo.restore_tree(id, objects.join("bad")).is_err());
+        assert!(repo.restore(id, &out).is_err());
+        assert!(repo.restore(id, objects.join("bad")).is_err());
         let version = repo
             .entries(id)?
             .into_iter()
@@ -487,7 +487,7 @@ fn exact_pin_needs_no_listing_and_rejects_the_wrong_digest() -> Result<()> {
     assert!(Repository::open_at(NoList(s.clone()), w.view_key()?, forged).is_err());
     let pinned = Repository::open_at(NoList(s), w.view_key()?, head)?;
     let mut out = vec![];
-    pinned.restore_stream(id, "one", &mut out)?;
+    pinned.restore((id, "one"), &mut out)?;
     assert_eq!(out, b"verified");
     Ok(())
 }
@@ -510,9 +510,12 @@ fn corrupted_late_extent_never_replays_output() -> Result<()> {
     let data = sample(9 * 1024 * 1024 + 3, 42);
     repo.set_parity(Parity::Ten);
     let id = repo
-        .backup_with(
+        .backup_with_options(
             BackupSource::Streams(&mut [Stream::new("x", &mut data.as_slice())]),
-            Compression::Raw,
+            BackupOptions {
+                compression: Compression::Raw,
+                operation: None,
+            },
             None,
         )?
         .id;
@@ -520,7 +523,7 @@ fn corrupted_late_extent_never_replays_output() -> Result<()> {
     let pack = keys(&s, 'p')[0].clone();
     s.0.lock().unwrap().get_mut(&pack).unwrap()[8 * 1024 * 1024] ^= 1;
     let mut out = vec![];
-    let (_, report) = repo.restore_with_report(v, &mut out, None).unwrap();
+    let (_, report) = repo.restore_reported(v, &mut out, None).unwrap();
     assert_eq!(report.incidents[0].resolution, Resolution::Reconstructed);
     assert_eq!(out.len(), data.len());
     assert!(data == out);
@@ -781,7 +784,7 @@ fn historical_pin_can_use_future_parity_without_copying_future_versions() -> Res
     lose(&s, "c0000000000000002");
     let r = Repository::open_at(s.clone(), w.view_key()?, earlier)?;
     let mut out = vec![];
-    r.restore_stream(id, "one", &mut out)?;
+    r.restore((id, "one"), &mut out)?;
     assert_eq!(out, b"first");
     let mut wrong = earlier;
     wrong.digest[7] ^= 1;
@@ -810,7 +813,7 @@ fn intact_genesis_can_find_protection_without_bootstrap_copies() -> Result<()> {
     assert_eq!(rep.protected_through, Some(w.snapshot()));
     lose(&s, &keys(&s, 'p')[0]);
     let mut out = vec![];
-    r.restore_stream(id, "one", &mut out)?;
+    r.restore((id, "one"), &mut out)?;
     assert_eq!(out, b"first");
     Ok(())
 }

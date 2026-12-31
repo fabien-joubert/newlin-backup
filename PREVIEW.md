@@ -9,7 +9,7 @@ A dry run answers three questions. Which files would be restored? How much space
 Start with an open repository and an existing parent directory. Use a new folder name or an empty directory for a tree. Keep the session if you intend to resume or execute it.
 
 ```rust,no_run
-use steady_backup::{DryRunEvent, DryRunOptions, ReadStore, Repository, SnapshotId};
+use steady_backup::{restore::DryRunEvent, restore::DryRunOptions, store::ReadStore, Repository, SnapshotId};
 use std::io;
 
 fn preview<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> io::Result<()> {

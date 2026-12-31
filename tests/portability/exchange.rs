@@ -1,10 +1,10 @@
 //! Synthetic portability fixture only. Never put real secrets beside a repository.
+use super::*;
 use std::{
     env, fs,
     io::Result,
     path::{Path, PathBuf},
 };
-use steady_backup::*;
 
 fn sample() -> Vec<u8> {
     (0..5_000_123).map(|i| (i % 251) as u8).collect()
@@ -70,12 +70,12 @@ fn read() -> Result<()> {
     assert_eq!(snapshots.len(), 2);
     assert_eq!(repo.latest()?, Some(snapshots[1]));
     let dest = path.join("restored");
-    repo.restore_tree(snapshots[0].id, &dest)?;
+    repo.restore(snapshots[0].id, &dest)?;
     assert_eq!(fs::read(dest.join("report.bin"))?, sample());
     assert_eq!(fs::read(dest.join("private"))?, b"private");
     assert!(dest.join("empty").is_dir());
     let mut out = Vec::new();
-    let file = repo.restore_stream(snapshots[1].id, "export", &mut out)?;
+    let file = repo.restore((snapshots[1].id, "export"), &mut out)?;
     assert_eq!(file.metadata, b"binary");
     assert_eq!(out, sample());
     let before = repo.verify_all(16, |_| Ok(()))?.blocks();

@@ -93,7 +93,7 @@ impl<S: ReadStore> Repository<S> {
     /// Compare a stable private directory to exact V3 snapshot names, types
     /// and file bytes. Use RestoredTree::verify for plan-selected aliases.
     /// Fast hashes every paired file against its manifest. Verify streams both
-    /// sides through diff_files. Never follows links or repairs the destination.
+    /// sides through `diff::files`. Never follows links or repairs the destination.
     /// O(n log(n+1) + bytes) work for bounded names plus repository lookups.
     /// Memory includes the widest directory, pending gaps and extra directories,
     /// diagnostics and a 16 MiB catalog batch with encrypted spill.
@@ -383,7 +383,7 @@ impl Pass<'_> {
         let same = match self.result.mode {
             DiffMode::Fast => bytes::fingerprint(&local, &mut self.buffer)
                 .map(|pair| pair == (digest.0, entry.size)),
-            DiffMode::Verify => diff_files(
+            DiffMode::Verify => files(
                 DiffView::Repository(repo).version(entry.version),
                 DiffFile::external(&local),
                 DiffBytes::Positions,

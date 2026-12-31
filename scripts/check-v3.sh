@@ -21,7 +21,7 @@ for base in $releases; do
     # Compile only the shared test cases against the frozen public API.
     mkdir -p "$root/base/tests/portability"
     cp tests/portability/exchange.rs tests/portability/alternate.rs "$root/base/tests/portability/"
-    printf '%s\n' 'mod alternate;' 'mod exchange;' > "$root/base/tests/portability/main.rs"
+    printf '%s\n' 'use steady_backup::*;' 'mod alternate;' 'mod exchange;' > "$root/base/tests/portability/main.rs"
     run() (
         # Keep the reference binary isolated even with a shared Cargo target.
         if [ "$1" = "$root/base" ]; then

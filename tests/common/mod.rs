@@ -3,7 +3,7 @@ use std::{
     io::{ErrorKind, Result},
     sync::{Arc, Mutex},
 };
-use steady_backup::*;
+use steady_backup::{backup::*, store::*, *};
 #[derive(Clone, Default)]
 pub struct Memory(pub Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
 impl WriteStore for Memory {

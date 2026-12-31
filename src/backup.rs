@@ -1,5 +1,28 @@
 //! Both adapters feed one batch. The journal root publishes the versions,
 //! their catalog and the optional retry result together.
+//!
+//! ## Lower-level operations
+//!
+//! `SnapshotId` selects a backup. The low-level `Snapshot` returned by `snapshot()` identifies an exact journal publication. `Repository::open_at` opens an explicitly selected position. Use these lower-level APIs for individual versions, sharing and optional replication.
+//!
+//! | Need | API and contract |
+//! | --- | --- |
+//! | New independent version | `add` or `add_with` consumes a stream to EOF. Use `Batch::add_checked` for a known length and BLAKE2b-256 digest. |
+//! | Resume one stable seekable source | Save an `OperationId` and use `resume`. Reopen the writer after an uncertain publication. `completed(id.0)` checks the single-file outcome. A new `resume_attempt` number bypasses broken staging without changing the source binding. |
+//! | Atomic group | `batch` commits all versions together. Keep returned handles provisional until it succeeds. `batch_once` binds ordered source descriptors and returns the same committed versions on retry. |
+//! | Concurrent additions | `add_parallel` accepts per-input IDs, lengths, digests and metadata. Independent producers feed a single ordered coordinator. If an input fails, earlier commits remain valid. Retry with the same IDs. |
+//! | Scoped rights | Persist an ID and use `grant_once`, `grant_delegable_once`, `accept_once` and `revoke_once`. Retrying an identical committed decision recovers its original outcome. |
+//!
+//! Each plain `add`, `batch` or convenience grant call expresses a new intent. Repeating one after a lost response can produce another version or decision. Use the ID-bearing forms where automatic retries are required. A durable intent cannot be reused with changed parameters, even after input failure. Uncommitted ciphertext may remain forever.
+//!
+//! `Compression::Raw` disables compression. `Compression::Zstd(level)` accepts −5 through −1 and 1 through 9. The default is 1. Lower levels favor speed. Metadata is opaque and limited to 32 KiB. An unexpected EOF on a stream with no independently known length is indistinguishable from normal completion.
+pub use crate::codec::Compression;
+pub use crate::crypto::Digest;
+pub use crate::file::{Batch, ParallelInput, Parallelism, Stats};
+pub use crate::filesystem::{
+    BackupDiagnostics, BackupIssue, BackupIssueKind, NameProblem, SourceOperation, diagnose_tree,
+};
+pub use crate::resume::{OperationId, Source};
 use crate::{
     crypto::failure,
     index::{CATALOG, Tree},
@@ -299,17 +322,13 @@ impl<S: WriteStore> RepositoryWriter<S> {
     /// index merges and parity. Keep unvisited siblings and bounded block buffers. Use backup for
     /// a full receipt.
     pub fn backup_tree(&mut self, path: impl AsRef<Path>) -> Result<SnapshotInfo> {
-        self.backup_with(
-            BackupSource::Directory(path.as_ref()),
-            Compression::default(),
-            None,
-        )
+        Ok(self.backup(path.as_ref())?.snapshot)
     }
     /// Reject duplicate names before a single publication. For n streams, O(n log(n+1)) name
     /// comparisons and O(bytes) chunking plus indexing and parity. Keep n names and block
     /// buffers.
     pub fn backup_streams(&mut self, streams: &mut [Stream<'_>]) -> Result<SnapshotInfo> {
-        self.backup_with(BackupSource::Streams(streams), Compression::default(), None)
+        Ok(self.backup(streams)?.snapshot)
     }
     /// Retry this exact ordered set of inputs. New backups need no saved ID.
     /// Recheck a replay by hashing the input. O(bytes) plus traversal, index and protection work.
@@ -319,27 +338,11 @@ impl<S: WriteStore> RepositoryWriter<S> {
         operation: OperationId,
         source: BackupSource<'_, '_>,
     ) -> Result<SnapshotInfo> {
-        self.backup_with(source, Compression::default(), Some(operation))
-    }
-    /// Publish with the chosen codec and optional replay ID. O(bytes) chunking plus traversal,
-    /// index merges and parity. Keep active names and block buffers. Returns only the snapshot
-    /// information.
-    pub fn backup_with(
-        &mut self,
-        source: BackupSource<'_, '_>,
-        compression: Compression,
-        operation: Option<OperationId>,
-    ) -> Result<SnapshotInfo> {
-        Ok(self
-            .backup_with_options(
-                source,
-                BackupOptions {
-                    compression,
-                    operation,
-                },
-                None,
-            )?
-            .snapshot)
+        let options = BackupOptions {
+            operation: Some(operation),
+            ..Default::default()
+        };
+        Ok(self.backup_with_options(source, options, None)?.snapshot)
     }
     fn transaction(
         &mut self,

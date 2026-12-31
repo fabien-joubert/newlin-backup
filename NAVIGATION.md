@@ -21,14 +21,14 @@ fn recover(password: &[u8], id: SnapshotId) -> Result<()> {
 
 Choose a destination under an existing, trusted parent outside the repository. The library stages the file, checks every byte and installs it exclusively. It refuses to overwrite an existing destination. Use `restore_path(path, writer)` for a stream of output bytes. Discard streamed output on any error.
 
-In a stream snapshot call `restore_named("photos/a.jpg", writer)`. The slash is part of an opaque stream name. A directory has no stream equivalent. Legacy `entries`, `restore_stream` and whole-tree restoration retain their original ordering and global checks.
+In a stream snapshot call `restore_named("photos/a.jpg", writer)`. The slash is part of an opaque stream name. A directory has no stream equivalent. `entries`, `restore((id, name), writer)` and whole-tree restoration retain their original ordering and global checks.
 
 ## List a folder
 
 The empty string selects the tree root. Use exact UTF-8 spelling and forward slashes. The limit is 1 through 65,536 entries. Results include direct children only, ordered by the bytes of their names.
 
 ```rust,no_run
-use steady_backup::{ReadStore, SnapshotView};
+use steady_backup::{store::ReadStore, browse::SnapshotView};
 
 fn list<S: ReadStore>(view: &SnapshotView<'_, S>) -> std::io::Result<()> {
     let mut next = None;
@@ -50,7 +50,7 @@ An exact multiple of the page size can end with an empty page. Opening a directo
 `stream` orders tree entries by parent path, then basename. Stream snapshots use the complete stream name. A visitor returns `Ok(true)` to continue, `Ok(false)` to pause after accepting the entry, or an error to stop. Only a successful report with `complete` set proves that the selected suffix ended. A callback error is never retried automatically.
 
 ```rust,no_run
-use steady_backup::{ReadStore, SnapshotView};
+use steady_backup::{store::ReadStore, browse::SnapshotView};
 
 fn pause<S: ReadStore>(view: &SnapshotView<'_, S>) -> std::io::Result<()> {
     let mut count = 0;

@@ -7,7 +7,7 @@ Start with the question you need to answer. If you have a version ID, checking t
 ## Check one file
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{audit::*, *};
 use std::io::Result;
 
 fn check(repo: &Repository<Disk>, version: Id) -> Result<()> {
@@ -71,7 +71,7 @@ Set `simulate_loss` at this level to hide the first data unit of each intact gro
 ## Spread reads across runs
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{audit::*, store::*, *};
 use std::{io::Result, path::Path};
 
 fn next_pass<S: ReadStore>(repo: &Repository<S>, version: Id, dir: &Path)
@@ -99,7 +99,7 @@ A single-file pass resumes at an authenticated block boundary and skips finished
 ## Draw a sample
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{audit::*, store::*, *};
 fn inspect<S: ReadStore>(repo: &Repository<S>) -> std::io::Result<()> {
     let blocks = repo.audit(AuditTarget::Repository, AuditOptions::sample(100))?;
     let files = repo.audit(AuditTarget::Repository, AuditOptions {

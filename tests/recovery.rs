@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
 use std::io::{self, Cursor, Result};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, recovery::*, store::*, *};
 
 struct Fault(Memory, u8, bool);
 impl WriteStore for Fault {
@@ -317,7 +317,7 @@ fn interrupted_copy_requires_recognized_target_then_reopens_independently() -> R
         let mut restored = Repository::open(target, key)?;
         assert_eq!(restored.latest()?, Some(info));
         let mut out = Vec::new();
-        restored.restore_stream(info.id, "one", &mut out)?;
+        restored.restore((info.id, "one"), &mut out)?;
         assert_eq!(out, b"test");
         restored.backup_streams(&mut [Stream::new("two", &mut &b"more"[..])])?;
     }

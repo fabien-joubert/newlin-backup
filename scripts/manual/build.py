@@ -318,7 +318,11 @@ def build():
             raise ValueError(f"{name}: reference bytes have changed")
         files["text/" + name] = data
     generated = reference.generate()
+    # Code signatures use short names. Prefer the crate root for Credentials
+    # outside S3 pages and the S3-specific type inside them.
     api_types = {name[4:-3]: name for name in generated if name.startswith("API-")}
+    for qualified, target in list(api_types.items()):
+        api_types.setdefault(qualified.rsplit("-", 1)[-1], target)
     for source in dict.fromkeys([*CHAPTERS, *generated]):
         # Keep historical qualification logs and repository-only links in Git.
         markdown = generated.get(source) or (ROOT / source).read_text(encoding="utf-8")

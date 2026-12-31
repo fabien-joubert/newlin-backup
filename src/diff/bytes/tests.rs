@@ -194,7 +194,7 @@ fn cancellation_and_late_error_drop_both_producers() -> Result<()> {
         }))
     }
     let mut seen = 0;
-    let e = diff_files(failing(), good(), DiffBytes::Positions, |_| {
+    let e = files(failing(), good(), DiffBytes::Positions, |_| {
         seen += 1;
         Ok(())
     })
@@ -203,7 +203,7 @@ fn cancellation_and_late_error_drop_both_producers() -> Result<()> {
     assert_eq!(e.kind(), io::ErrorKind::InvalidData);
     assert!(e.to_string().contains("left input"));
     let mut calls = 0;
-    let e = diff_files(good(), failing(), DiffBytes::Include, |_| {
+    let e = files(good(), failing(), DiffBytes::Include, |_| {
         calls += 1;
         Err(io::ErrorKind::Interrupted.into())
     })

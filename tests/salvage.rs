@@ -6,7 +6,7 @@ use std::{
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 const KEY: Credentials<'static> = Credentials::Key(&[36; 32]);
 fn save(w: &mut RepositoryWriter<impl WriteStore>, name: &str, mut bytes: &[u8]) -> Result<Id> {
     let info = w.backup_streams(&mut [Stream::new(name, &mut bytes)])?;
@@ -62,7 +62,7 @@ fn old_protection_recovers_new_version_and_never_switches_snapshots() -> Result<
     let repo = Repository::open_read_only(s.clone(), KEY)?;
     let mut out = vec![];
     let (info, report) = repo
-        .restore_with_report(recent, &mut out, None)
+        .restore_reported(recent, &mut out, None)
         .map_err(|e| e.cause)?;
     assert_eq!(out, b"shared bytes");
     assert_eq!(info.version, recent);

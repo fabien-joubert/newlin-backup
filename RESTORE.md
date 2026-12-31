@@ -52,7 +52,7 @@ A successful full restore verifies the bytes captured for the selected version. 
 Reopen the repository and supply the **same snapshot ID** and private destination. Stop other writers first. A normal tree restore still requires a new or empty folder. Only the explicit resume operation accepts existing contents.
 
 ```rust,no_run
-use steady_backup::{ReadStore, Repository, SnapshotId};
+use steady_backup::{store::ReadStore, Repository, SnapshotId};
 
 fn resume<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<()> {
     let report = repo.resume_tree(id, "restored")?;
@@ -86,7 +86,7 @@ Keep the tree and its ancestors private and stable throughout, including during 
 Choose the exact tree snapshot. Keep the folder and its ancestors private and stable, including during callbacks. Verification reopens the directory and reads local files. It never writes to the destination or repairs the repository.
 
 ```rust,no_run
-use steady_backup::{DiffMode, ReadStore, Repository, RestoreStatus, SnapshotId};
+use steady_backup::{diff::DiffMode, store::ReadStore, Repository, restore::RestoreStatus, SnapshotId};
 
 fn check<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<bool> {
     let report = repo.verify_restored_tree(id, "restored", DiffMode::Fast, |item| {
@@ -102,7 +102,7 @@ fn check<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result<
 **When the plan chooses names**, retain the result of `execute_tree`. This replaces the ordinary execution call for that restore. Reuse the handle for later checks in the same process.
 
 ```rust,no_run
-use steady_backup::{DiffMode, ExecutionMode, ReadStore, RestorePlan};
+use steady_backup::{diff::DiffMode, restore::ExecutionMode, store::ReadStore, restore::RestorePlan};
 
 fn install_and_check<S: ReadStore>(plan: RestorePlan<'_, S>) -> std::io::Result<bool> {
     let installed = plan.execute_tree(ExecutionMode::Adaptive, |_| Ok(()))?;
@@ -125,7 +125,7 @@ The handle keeps confirmed renames, including descendants, relocated entries and
 | `Extra` | A local name has no expected entry. Extra directories are traversed. Extra file contents are outside the comparison. |
 | `Unreadable(kind)` | A required read failed or was unstable. An inaccessible subtree leaves expected descendants uncertain. Other checks continue. |
 
-Both modes authenticate the full catalog before reporting paths. **Fast** hashes each paired local file through EOF and compares its length and BLAKE2b-256 digest with the authenticated manifest. This relies on collision resistance and makes no assertion about current payload availability. **Verify** uses [diff_files](DIFF.md#compare-a-file) on the saved version and the reopened file. A failed stream invalidates that comparison even after a difference was observed. Missing and type-changed entries do not trigger payload downloads. For a repository-wide check use [audit](INTEGRITY.md).
+Both modes authenticate the full catalog before reporting paths. **Fast** hashes each paired local file through EOF and compares its length and BLAKE2b-256 digest with the authenticated manifest. This relies on collision resistance and makes no assertion about current payload availability. **Verify** uses [diff::files](DIFF.md#compare-a-file) on the saved version and the reopened file. A failed stream invalidates that comparison even after a difference was observed. Missing and type-changed entries do not trigger payload downloads. For a repository-wide check use [audit](INTEGRITY.md).
 
 Use `is_match()` after successful completion. Counts include files and directories and exclude the root. A root, catalog, scratch or callback failure aborts the pass and leaves earlier events provisional. Inspect `report.source` for repository incidents and recoveries, separately from the installation's `installed.integrity`. No links are traversed. Timestamps, permissions, hard-link relationships and durability are outside the comparison. Concurrent modifications may escape detection. See [costs and memory limits](ALGORITHMS.md#checking-a-restored-tree).
 

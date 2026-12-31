@@ -32,7 +32,7 @@ Use a reader that includes the salvage API. The stored records remain compatible
 A password needs the signed unlock envelope. If the primary and all bootstrap copies are lost, the password alone cannot supply the owner key. A raw key or an existing global view key can still identify and authenticate surviving publications.
 
 ```rust,no_run
-use steady_backup::{Credentials, Disk, Salvage};
+use steady_backup::{Credentials, Disk, recovery::Salvage};
 use std::{io::Result, path::Path};
 
 fn inspect(objects: &Path, password: &[u8]) -> Result<Salvage<Disk>> {
@@ -57,7 +57,7 @@ Keep the inventory private. `source` identifies a signed publication that attest
 Choose exact version IDs. Add the sizes of the selected files to estimate logical output space. Each extracted version occupies its own file even if many versions share the same stored blocks. A missing size leaves the estimate incomplete.
 
 ```rust,no_run
-use steady_backup::{Disk, Id, Salvage};
+use steady_backup::{Disk, Id, recovery::Salvage};
 use std::{io::Result, path::Path};
 
 fn export(inventory: &Salvage<Disk>, selected: &[Id], destination: &Path) -> Result<()> {

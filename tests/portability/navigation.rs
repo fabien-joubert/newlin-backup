@@ -1,7 +1,7 @@
 //! Companion to alternate.rs. Only the current build needs the navigation API.
 //! The index-free copy lives inside the disposable mixed-version fixture.
 use std::{fs, io::Result};
-use steady_backup::*;
+use steady_backup::{access::*, audit::*, browse::*, *};
 
 #[test]
 #[ignore = "requires a completed alternating release fixture"]

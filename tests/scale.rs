@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
 use std::{fs, io::Result, path::PathBuf, time::Instant};
-use steady_backup::*;
+use steady_backup::{access::*, backup::*, browse::*, parity::*, *};
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -38,7 +38,7 @@ fn large_stream_snapshot() -> Result<()> {
     let entries = view.entries(info.id)?;
     assert!(entries.iter().map(|e| &e.name).eq(&names));
     let mut last = vec![];
-    view.restore_stream(info.id, names.last().unwrap(), &mut last)?;
+    view.restore((info.id, names.last().unwrap()), &mut last)?;
     assert_eq!(last, payloads[0]);
     let receipt = view.verify_all(1024, |_| Ok(()))?;
     assert_eq!(receipt.versions(), names.len() as u64);

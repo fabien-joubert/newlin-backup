@@ -483,16 +483,6 @@ impl<S: WriteStore> RepositoryWriter<S> {
 /// to a writer. Only a successful return authenticates the complete output.
 pub trait Restore<D> {
     type Output;
-    /// Dispatch to the reporting method and keep the result or cause. O(1) wrapper overhead plus
-    /// the selected restore. Only success authenticates the complete built-in output.
-    fn restore_from(self, repo: &Repository<impl ReadStore>, destination: D) -> Result<Self::Output>
-    where
-        Self: Sized,
-    {
-        self.restore_reported(repo, destination, None)
-            .map(|p| p.0)
-            .map_err(|e| e.cause)
-    }
     /// Restore a tree to a path or a stream or version to a writer, retaining incidents.
     /// Built-ins use O(bytes) decoding with bounded blocks plus catalog work for snapshots.
     /// Discard failed stream output.
@@ -511,10 +501,11 @@ impl<D: AsRef<Path>> Restore<D> for SnapshotId {
         dest: D,
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<()> {
-        repo.restore_tree_with_report(self, dest, callback)
+        repo.restore_tree_with_options(self, dest, Default::default(), |_| Ok(()), callback)
+            .map(|(_, report)| ((), report))
     }
 }
-impl<W: Write> Restore<W> for (SnapshotId, &str) {
+impl<N: AsRef<str>, W: Write> Restore<W> for (SnapshotId, N) {
     type Output = FileInfo;
     fn restore_reported(
         self,
@@ -522,7 +513,9 @@ impl<W: Write> Restore<W> for (SnapshotId, &str) {
         out: W,
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<FileInfo> {
-        repo.restore_stream_with_report(self.0, self.1, out, callback)
+        repo.with_recovery(CheckScope::File, callback, |view| {
+            view.restore_stream_raw(self.0, self.1.as_ref(), out)
+        })
     }
 }
 impl<W: Write> Restore<W> for Id {
@@ -533,7 +526,7 @@ impl<W: Write> Restore<W> for Id {
         out: W,
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<FileInfo> {
-        repo.restore_with_report(self, out, callback)
+        repo.restore_with_search(self, out, None, callback)
     }
 }
 impl<S: ReadStore> Repository<S> {
@@ -542,12 +535,16 @@ impl<S: ReadStore> Repository<S> {
             .get(&self.store, version)?
             .ok_or_else(|| invalid("unknown version"))
     }
-    /// Only a successful return authenticates the complete stream.
-    /// Dispatch a tree ID to a path, or a version or named stream to a writer. O(bytes) streaming
-    /// with bounded block buffers plus entry resolution for snapshots. Discard failed stream
-    /// output.
+    /// Restore a tree ID to a new or empty directory, or pass a version ID
+    /// or (snapshot ID, stream name) and a writer. Discard stream output on
+    /// error. Trees adapt colliding names and may leave complete files on error.
+    /// O(bytes) decoding with bounded blocks. Snapshots add n manifest lookups
+    /// and O(n log(n+1)) name comparisons. Trees can spill encrypted metadata.
+    /// Named streams retain a name map. Use browse for indexed access.
     pub fn restore<D, R: Restore<D>>(&self, source: R, destination: D) -> Result<R::Output> {
-        source.restore_from(self, destination)
+        self.restore_reported(source, destination, None)
+            .map(|(output, _)| output)
+            .map_err(|error| error.cause)
     }
     /// Restore and report any reconstruction. Check length and digest before accepting a file.
     /// O(bytes) decoding with bounded blocks plus snapshot lookup work, retained names and
@@ -568,7 +565,11 @@ impl<S: ReadStore> Repository<S> {
         out: impl Write,
         limits: Parallelism,
     ) -> Result<FileInfo> {
-        self.restore_recovering(version, out, limits)
+        self.with_recovery(CheckScope::File, None, |repo| {
+            repo.restore_raw(version, out, limits)
+        })
+        .map(|r| r.0)
+        .map_err(|e| e.cause)
     }
     pub(crate) fn restore_raw(
         &self,
@@ -607,15 +608,7 @@ impl<S: ReadStore> Repository<S> {
     /// O(bytes visited) plus index probes and O(n log(n+1)) comparisons for n version
     /// and catalog rows. Bounded sort batches can spill to encrypted temporary files.
     pub fn verify(&self) -> Result<u64> {
-        self.verify_batches(4096, |_| Ok(()))
-    }
-    /// Verify this snapshot without changing it. The callback receives the
-    /// cumulative version count. Only the return value means completion.
-    /// Scan history and decode every version. O(bytes visited) plus index probes and
-    /// O(n log(n+1)) comparisons for n version and catalog rows. Use bounded caches
-    /// and encrypted temporary runs for large sorts.
-    pub fn verify_batches(&self, limit: u64, report: impl FnMut(u64) -> Result<()>) -> Result<u64> {
-        Ok(self.verify_all(limit, report)?.versions())
+        Ok(self.verify_all(4096, |_| Ok(()))?.versions())
     }
 }
 impl<S: WriteStore> RepositoryWriter<S> {

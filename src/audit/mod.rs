@@ -1,4 +1,5 @@
 //! Scoped diagnostics. Only the original strict verifier can issue a receipt.
+pub use crate::verify::{VerificationPhase, VerificationProgress, VerificationReceipt};
 use crate::{
     crypto::{hash, random_id},
     file::Manifest,
@@ -10,7 +11,10 @@ use std::{path::Path, time::SystemTime};
 
 // Only internal read adapters can opt in to full-object reconstruction.
 // An external ReadStore cannot supply a repair implementation to a strict pass.
-pub struct Repair;
+mod sealed {
+    pub struct Repair;
+}
+pub(crate) use sealed::Repair;
 
 pub(crate) mod decision;
 pub use decision::{OriginalState, RecoveryState};

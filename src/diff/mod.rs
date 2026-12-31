@@ -1,16 +1,29 @@
 //! Read-only comparisons. Each input keeps its own authority and integrity record.
+//!
+//! ## Compare a saved version with a local file
+//!
+//! ```rust,no_run
+//! use steady_backup::{diff::DiffView, diff::DiffFile, diff::DiffBytes, Id, store::ReadStore, Repository, diff};
+//! use std::{io, path::Path};
+//!
+//! fn changed(repo: &Repository<impl ReadStore>, saved: Id, path: &Path) -> io::Result<bool> {
+//!     let view = DiffView::Repository(repo);
+//!     let report = diff::files(view.version(saved), DiffFile::external(path),
+//!                             DiffBytes::Positions, |_| Ok(()))?;
+//!     Ok(report.changes != 0)
+//! }
+//! ```
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bytes;
 mod catalog;
 mod history;
-mod restored;
+pub(crate) mod restored;
 mod snapshots;
-pub use bytes::{ByteChange, ByteRange, DiffBytes, DiffFile, diff_files};
-pub use history::{HistoryGroup, HistoryItem, diff_repositories};
-pub use restored::{RestoreCheck, RestoreStatus, RestoreVerification, RestoredTree};
-pub use snapshots::{EntryChange, diff_snapshots};
+pub use bytes::{ByteChange, ByteRange, DiffBytes, DiffFile, files};
+pub use history::{HistoryGroup, HistoryItem, repositories};
+pub use snapshots::{EntryChange, snapshots};
 
 /// One pinned repository or the union of explicitly selected reader deliveries.
 /// A grant may contain versions from several snapshots. Duplicate versions count once.

@@ -155,16 +155,6 @@ fn set_directory_time(path: &Path, time: SystemTime) -> Result<()> {
 }
 
 impl<S: ReadStore> Repository<S> {
-    /// Restore into a new or empty private directory. An interrupted restore can
-    /// leave complete files. Use resume_tree to recheck them in place.
-    /// Resolves n entries with n lookups and O(n log(n+1)) name comparisons, then verifies each
-    /// file in O(bytes) decoding time. Uses bounded metadata batches and encrypted spill.
-    /// Colliding names are adapted and recorded in a local JSON Lines report.
-    pub fn restore_tree(&self, id: SnapshotId, destination: impl AsRef<Path>) -> Result<()> {
-        self.restore_tree_with_report(id, destination, None)
-            .map(|r| r.0)
-            .map_err(|e| e.cause)
-    }
     /// Restore a tree with explicit memory and report policy. Calls the observer
     /// after a batch is confirmed. Errors can leave files and a partial report.
     /// Uses O(n log(n+1)) name comparisons, O(bytes) decoding and O(n + path bytes)
@@ -179,19 +169,16 @@ impl<S: ReadStore> Repository<S> {
         integrity: IntegrityCallback<'_>,
     ) -> IntegrityResult<TreeRestoreReport> {
         self.with_recovery(CheckScope::Tree, integrity, |repo| {
-            repo.restore_tree_raw(id, destination.as_ref(), options, &mut on_rename)
+            repo.install_tree(
+                id,
+                destination.as_ref(),
+                options,
+                &mut on_rename,
+                tree::Policy::Direct,
+            )
         })
     }
 
-    pub(crate) fn restore_tree_raw(
-        &self,
-        id: SnapshotId,
-        destination: &Path,
-        options: TreeRestoreOptions,
-        on_rename: &mut dyn FnMut(&RenameEvent) -> Result<()>,
-    ) -> Result<TreeRestoreReport> {
-        self.install_tree(id, destination, options, on_rename, tree::Policy::Direct)
-    }
     pub(crate) fn install_tree(
         &self,
         id: SnapshotId,

@@ -1,7 +1,7 @@
 //! Run one step of the disposable cross-release fixture in scripts/check-v3.sh.
 //! The library under test is always unmodified. All secrets are synthetic.
+use super::*;
 use std::{env, fs, io::Result};
-use steady_backup::*;
 
 // Hide exactly one pack in a read-only view. No fixture gets modified.
 struct Missing(Disk, String);
@@ -68,7 +68,7 @@ fn append_and_check() -> Result<()> {
         let entries = repo.entries(snap.id)?;
         assert_eq!(entries.len(), 2);
         let mut bytes = Vec::new();
-        let info = repo.restore_stream(snap.id, "shared", &mut bytes)?;
+        let info = repo.restore((snap.id, "shared"), &mut bytes)?;
         assert_eq!(
             info.version.as_slice(),
             fs::read(path.join(format!("version-{i}")))?
@@ -76,7 +76,7 @@ fn append_and_check() -> Result<()> {
         assert_eq!(info.metadata, [0, i as u8, 255]);
         assert_eq!(bytes, data);
         let mut empty = Vec::new();
-        repo.restore_stream(snap.id, "empty", &mut empty)?;
+        repo.restore((snap.id, "empty"), &mut empty)?;
         assert!(empty.is_empty());
     }
     if step > 0 {
@@ -101,7 +101,7 @@ fn append_and_check() -> Result<()> {
         let view = Repository::open_read_only(damaged, creds)?;
         let mut out = Vec::new();
         let (_, report) = view
-            .restore_stream_with_report(snapshots[0].id, "shared", &mut out, None)
+            .restore_reported((snapshots[0].id, "shared"), &mut out, None)
             .map_err(|e| e.cause)?;
         assert_eq!(out, data);
         assert!(

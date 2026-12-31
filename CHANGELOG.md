@@ -18,13 +18,29 @@ Headings name package versions. The release workflow takes the matching section 
 - Group manifest reads by pack and match catalog entries with bounded encrypted sorts. See the [integrity guide](INTEGRITY.md) for S3 request counts and the two-million-version qualification.
 - Browse V3 trees by path, page through folders and resume ordered walks. New snapshots include optional encrypted navigation pages. Rebuild them on demand without rewriting the signed history.
 
-- Compare files in one logical pass and inspect snapshots or full backup histories with `diff_files`, `diff_snapshots` and `diff_repositories`. Supports restricted grants, optional full verification and per-side recovery reports without changing V3.
+- Compare files in one logical pass and inspect snapshots or full backup histories with `diff::files`, `diff::snapshots` and `diff::repositories`. Supports restricted grants, optional full verification and per-side recovery reports without changing V3.
 - Add a six-page offline guide and generate the public Rust API reference and dependency inventory from the build, including optional S3 support.
 - Recover a requested V3 version through older signed protection when recent catalog pages fail. Report its provenance and keep the original position.
 - Inventory surviving versions and export selected files to a private directory with `Salvage`. Honor each recipient's original decisions across mailbox gaps.
 - Distinguish publication, signed coverage and physical tolerance. Use `scope_clean()` for a targeted read. `healthy()` now requires repository scope.
 - Limit the writer's incremental protection index in memory. An encrypted page cache on disk is optional.
 - Test alternating writers since 0.6.0 and ship the offline recovery and reader manual. The V3 wire format is unchanged.
+
+### Rust API migration
+
+This is a source-breaking reorganization. The V3 wire format, repository keys and stored snapshots are unchanged. Keep the core imports and add the [modules](README.md#public-api) used by your application. For example, import `steady_backup::backup::Stream` and `steady_backup::store::ReadStore`.
+
+| Previous call | Current call |
+| --- | --- |
+| `source.restore_from(repo, dest)` | `repo.restore(source, dest)`. Custom targets implement `restore::Restore::restore_reported` only. |
+| `repo.restore_tree(id, dir)` | `repo.restore(id, dir)` |
+| `repo.restore_stream(id, name, out)` | `repo.restore((id, name), out)` |
+| `restore_tree_with_report`, `restore_stream_with_report`, `restore_with_report` | `repo.restore_reported(source, destination, callback)` with the same source forms as `restore` |
+| `repo.backup_with(source, compression, operation)?` | `repo.backup_with_options(source, backup::BackupOptions { compression, operation }, None)?.snapshot` |
+| `repo.verify_batches(limit, progress)?` | `repo.verify_all(limit, progress)?.versions()` |
+| `diff_files`, `diff_snapshots`, `diff_repositories` | `diff::files`, `diff::snapshots`, `diff::repositories` |
+
+`backup_with_options` preserves the typed publication and protection errors. Inspect the error before retrying. Callers that need `std::io::Error` can convert with `?`.
 
 ## 0.6.0
 

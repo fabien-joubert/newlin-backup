@@ -1,5 +1,13 @@
 //! Optional navigation over immutable V3 snapshots. Only the publisher can
 //! certify a complete ordered projection. Restore still uses the V3 authorities.
+//!
+//! `ReadSession` pins one owner snapshot or one reader grant. Its default 64 MiB cache budget covers reusable page and content payloads. Allocator overhead, pinned capabilities, open handles, codec state and in-flight work are additional. Set `cache_bytes` to zero to disable optional caching. Concurrent requests for the same segment in a caching session can share the load. Errors are retried on the next independent request. Sessions are independent and do not write plaintext to disk.
+//!
+//! `VirtualFile` supports metadata, length, positional reads, `Read` and `Seek`. Direct reads outside a session retain no content cache. A 4 KiB read can still fetch and authenticate a full chunk. Reuse an explicit session for repeated access. Use `VirtualFile::verify_all` or a complete restore to check the entire file. Implement `Namespace` to expose a read-only tree through `session.filesystem(...)`. The caller supplies scoped directory names and native name policies. The library does not install a driver or mount a system volume.
+pub use crate::catalog::{EntryKind, SnapshotEntry, SnapshotKind};
+pub use crate::namespace::{Namespace, Node, VirtualFs};
+pub use crate::session::{ReadOptions, ReadSession};
+pub use crate::virtual_file::VirtualFile;
 use crate::{
     index::{CATALOG, Tree},
     record::{array, decode, encode},

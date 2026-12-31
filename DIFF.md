@@ -6,20 +6,20 @@ To see whether a saved file has changed, compare it directly with a local file o
 
 | Start with | Call | Output |
 | --- | --- | --- |
-| Two files | `diff_files` | Ordered edits with offsets and lengths, optionally including bytes |
-| Two snapshots | `diff_snapshots` | Changed paths or stream names, with version IDs for a closer look |
-| Two repositories | `diff_repositories` | Groups of matching and unmatched backups, with IDs in publication order |
+| Two files | `diff::files` | Ordered edits with offsets and lengths, optionally including bytes |
+| Two snapshots | `diff::snapshots` | Changed paths or stream names, with version IDs for a closer look |
+| Two repositories | `diff::repositories` | Groups of matching and unmatched backups, with IDs in publication order |
 
-Each call stands alone. A quick comparison of 1,000 files might find 12 changed names. Pass just one pair of version IDs to `diff_files` to examine that file.
+Each call stands alone. A quick comparison of 1,000 files might find 12 changed names. Pass just one pair of version IDs to `diff::files` to examine that file.
 
-For a complete local restore, [check the folder](RESTORE.md#verify-a-restored-folder) with `verify_restored_tree` or the completed plan handle. Use the reported snapshot version and local path with `diff_files` for offsets within a changed file.
+For a complete local restore, [check the folder](RESTORE.md#verify-a-restored-folder) with `verify_restored_tree` or the completed plan handle. Use the reported snapshot version and local path with `diff::files` for offsets within a changed file.
 
 ## Compare a file
 
 `DiffView::version` selects a saved version directly. Use `named` with the full snapshot ID and exact name when you only have a path. You can compare the same name on two dates, different names in one snapshot, or versions in different repositories.
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{diff::*, store::*, *};
 use std::{io, path::Path};
 
 fn compare<S: ReadStore>(repo: &Repository<S>, monday: SnapshotId,
@@ -27,8 +27,8 @@ fn compare<S: ReadStore>(repo: &Repository<S>, monday: SnapshotId,
     let view = DiffView::Repository(repo);
     let old = view.named(monday, "report.pdf")?;
     let new = view.named(tuesday, "report.pdf")?;
-    let edits = diff_files(old, new, DiffBytes::Positions, |change| {
-        // Provisional until diff_files returns successfully.
+    let edits = diff::files(old, new, DiffBytes::Positions, |change| {
+        // Provisional until diff::files returns successfully.
         println!("{:?} at {}", change.kind, change.left.offset);
         Ok(())
     })?;
@@ -36,7 +36,7 @@ fn compare<S: ReadStore>(repo: &Repository<S>, monday: SnapshotId,
 
     let saved = view.named(tuesday, "report.pdf")?;
     let current = DiffFile::external(local);
-    let report = diff_files(saved, current, DiffBytes::Include, |change| {
+    let report = diff::files(saved, current, DiffBytes::Include, |change| {
         if let Some((before, after)) = change.bytes {
             // The slices are borrowed only during this call.
             assert_eq!(before.len() as u64, change.left.length);
@@ -64,14 +64,14 @@ Select `DiffMode::Verify` to read and authenticate every selected version, inclu
 ## Find changed paths
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{diff::*, store::*, *};
 use std::io;
 
 fn changes<S: ReadStore>(repo: &Repository<S>, a: SnapshotId,
                          b: SnapshotId) -> io::Result<(DiffReport, Vec<(Id, Id)>)> {
     let view = DiffView::Repository(repo);
     let mut pairs = Vec::new();
-    let report = diff_snapshots((&view, a), (&view, b), DiffMode::Fast, |change| {
+    let report = diff::snapshots((&view, a), (&view, b), DiffMode::Fast, |change| {
         if let (Some(old), Some(new)) = (change.left, change.right) {
             if change.kind == ChangeKind::Modified {
                 pairs.push((old.version, new.version));
@@ -90,12 +90,12 @@ A removed file and an added file can receive a `possible_rename` hint when their
 ## Compare full histories
 
 ```rust,no_run
-use steady_backup::*;
+use steady_backup::{diff::*, store::*, *};
 use std::io;
 
 fn history<A: ReadStore, B: ReadStore>(a: &Repository<A>,
                                        b: &Repository<B>) -> io::Result<DiffReport> {
-    diff_repositories(&DiffView::Repository(a), &DiffView::Repository(b),
+    diff::repositories(&DiffView::Repository(a), &DiffView::Repository(b),
                       DiffMode::Verify, |group| {
         println!("{} vs {} backups", group.left.len(), group.right.len());
         Ok(())

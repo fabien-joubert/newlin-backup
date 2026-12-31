@@ -153,8 +153,8 @@ fn missing(here: &DiffSide, other: &DiffSide, certain: ChangeKind) -> ChangeKind
 /// by an in-memory digest. O(H log(H+1)) additional work and O(H) group storage for H
 /// snapshots, plus each snapshot inventory, selected grants and optional full reads.
 /// Visit groups in first appearance order on the left, then right-only groups. Visitor errors
-/// stop delivery. Compare individual pairs explicitly with diff_snapshots.
-pub fn diff_repositories<A: ReadStore, B: ReadStore>(
+/// stop delivery. Compare individual pairs explicitly with `diff::snapshots`.
+pub fn repositories<A: ReadStore, B: ReadStore>(
     left: &DiffView<'_, A>,
     right: &DiffView<'_, B>,
     mode: DiffMode,

@@ -27,7 +27,7 @@ pub struct ByteRange {
 }
 
 /// A provisional, ordered edit. A large edit can span several events. Accept only after
-/// diff_files succeeds. Plaintext is borrowed and never formatted by the library.
+/// `diff::files` succeeds. Plaintext is borrowed and never formatted by the library.
 pub struct ByteChange<'a> {
     /// Added, Removed or Modified.
     pub kind: ChangeKind,
@@ -41,7 +41,7 @@ pub struct ByteChange<'a> {
 
 type Producer<'a> = dyn FnOnce(&mut dyn Write) -> Result<DiffSide> + Send + 'a;
 
-/// A one-shot source for diff_files. Use DiffView::version, DiffView::named or DiffFile::external.
+/// A one-shot source for `diff::files`. Use DiffView::version, DiffView::named or DiffFile::external.
 pub struct DiffFile<'a>(Box<Producer<'a>>);
 
 fn copy_external(input: impl Read, expected: u64, out: &mut dyn Write) -> Result<()> {
@@ -101,9 +101,8 @@ impl<S: ReadStore> DiffView<'_, S> {
             let mut side = DiffSide::default();
             let info = match self {
                 Self::Repository(repo) => {
-                    let (info, report) = repo
-                        .restore_with_report(id, out, None)
-                        .map_err(|e| e.cause)?;
+                    let (info, report) =
+                        repo.restore_reported(id, out, None).map_err(|e| e.cause)?;
                     side.integrity(report);
                     info
                 }
@@ -242,7 +241,7 @@ impl Read for Input {
 /// Very large shifts can become wider replacements. Visit ordered provisional ranges on
 /// the calling thread. Return an error to cancel. Discard every event on any final error.
 /// Success checks both stored versions in full and reports recovery on each side.
-pub fn diff_files(
+pub fn files(
     left: DiffFile<'_>,
     right: DiffFile<'_>,
     bytes: DiffBytes,

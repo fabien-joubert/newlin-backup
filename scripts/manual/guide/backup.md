@@ -9,7 +9,7 @@ The snapshot keeps valid V3 names exactly as read, including differences in case
 Run this before creating a repository. It reads reachable files once, reports problems as it goes and leaves the repository untouched.
 
 ```rust,no_run
-use steady_backup::diagnose_tree;
+use steady_backup::backup::diagnose_tree;
 
 fn check_folder() -> std::io::Result<()> {
     let report = diagnose_tree("documents", |issue| {
