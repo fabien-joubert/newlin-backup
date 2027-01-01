@@ -1,7 +1,7 @@
 mod common;
 use common::{Memory, TestAnchor};
+use newlin::{access::*, backup::*, browse::*, *};
 use std::io::{Read, Result, Seek, SeekFrom};
-use steady_backup::{access::*, backup::*, browse::*, *};
 
 #[test]
 fn authenticated_ranges_and_explicit_reimport() -> Result<()> {

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 304" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif" font-size="16" fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Preview and execution are separate decisions</title>
+  <desc id="description">An index failure leads to a manifest scan. Both paths require a checked catalog before listing files. A ready plan can be reviewed and then explicitly executed after rechecking the destination.</desc>
+  <rect width="640" height="304" fill="#191c19"/>
+  <g stroke="#b7e970" stroke-width="2.5" fill="none">
+    <path d="M170 58H230m-8-7 8 7-8 7M170 153H200V97H230m-8-7 8 7-8 7M405 79H455m-8-7 8 7-8 7"/>
+    <path d="M95 83V128m-7-8 7 8 7-8" stroke="#ff9e59"/>
+    <path d="M535 145V223m-7-8 7 8 7-8" stroke-dasharray="4 5"/>
+  </g>
+  <rect x="20" y="33" width="150" height="50" fill="#292f29"/>
+  <rect x="20" y="128" width="150" height="50" fill="#50301e"/>
+  <rect x="230" y="25" width="175" height="108" fill="#ceff00"/>
+  <rect x="455" y="14" width="160" height="131" fill="#121512" stroke="#5e695b"/>
+  <g text-anchor="middle">
+    <text x="95" y="64">Signed index</text>
+    <text x="95" y="159">V5 manifests</text>
+    <text x="135" y="110" fill="#ff9e59" font-size="14">if lost</text>
+    <g fill="#121512">
+      <path d="m304 55 9 9 19-21" fill="none" stroke="#334621" stroke-width="4"/>
+      <text x="317" y="89">Check the entire</text><text x="317" y="110">selection</text>
+    </g>
+    <text x="535" y="40" font-weight="bold">Review</text>
+    <text x="535" y="67">Paths</text><text x="535" y="92">Space by disk</text><text x="535" y="117">Conflicts</text>
+  </g>
+  <path d="M20 200H620" stroke="#5e695b" stroke-dasharray="3 5"/>
+  <text x="25" y="236" font-weight="bold">Only if you choose to restore</text>
+  <text x="25" y="262">Recheck the source and destination.</text>
+  <rect x="455" y="225" width="160" height="52" fill="#ceff00"/>
+  <text x="535" y="257" text-anchor="middle" fill="#121512" font-weight="bold">Install files</text>
+</svg>

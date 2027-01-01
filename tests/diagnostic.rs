@@ -2,12 +2,12 @@
 mod common;
 
 use common::Memory;
+use newlin::{backup::*, *};
 use std::{
     fs,
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::{backup::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[53; 32]).unwrap());
@@ -15,7 +15,7 @@ struct Lab(PathBuf);
 impl Lab {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!(
-            "steady-source-{}",
+            "newlin-source-{}",
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
         ));
         fs::create_dir(&path)?;

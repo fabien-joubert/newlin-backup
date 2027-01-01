@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 286"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="17" fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Three checks on Monday’s book</title>
+  <desc id="description">Structure finds a valid list of blocks A, B and C. Integrity finds that block B is missing. Recoverability rebuilds B and confirms the complete book matches the saved version.</desc>
+  <rect width="540" height="286" fill="#191c19"/>
+  <path d="M22 96H518M22 190H518" stroke="#5e695b" stroke-dasharray="4 5"/>
+  <g font-size="18" font-weight="bold">
+    <text x="22" y="43">Structure</text>
+    <text x="22" y="137">Integrity</text>
+    <text x="22" y="231">Recoverability</text>
+  </g>
+  <text x="22" y="68">The list of blocks is valid.</text>
+  <text x="22" y="162" fill="#ff9e59">Block B is missing.</text>
+  <text x="22" y="256">The rebuilt book matches.</text>
+  <g stroke-width="1.5" stroke="#ceff00" fill="#292f29">
+    <rect x="304" y="24" width="214" height="50" fill="#121512" stroke="#b7c3b4"/>
+    <rect x="304" y="118" width="62" height="50"/>
+    <rect x="380" y="118" width="62" height="50" fill="#50301e" stroke="#ff9e59" stroke-dasharray="4 4"/>
+    <rect x="456" y="118" width="62" height="50"/>
+    <rect x="304" y="212" width="62" height="50"/>
+    <rect x="380" y="212" width="62" height="50" fill="#ceff00"/>
+    <rect x="456" y="212" width="62" height="50"/>
+  </g>
+  <g text-anchor="middle" font-size="20" font-weight="bold">
+    <text x="335" y="56">A</text><text x="411" y="56">B</text><text x="487" y="56">C</text>
+    <text x="335" y="150">A</text><text x="487" y="150">C</text>
+    <text x="335" y="244">A</text><text x="411" y="244" fill="#121512">B</text><text x="487" y="244">C</text>
+  </g>
+  <path d="M357 49h32m-6-6 6 6-6 6M433 49h32m-6-6 6 6-6 6" fill="none" stroke="#b7e970" stroke-width="2"/>
+  <path d="M403 135l16 16m0-16l-16 16" stroke="#ff9e59" stroke-width="3"/>
+</svg>

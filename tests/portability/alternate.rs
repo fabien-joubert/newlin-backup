@@ -28,7 +28,7 @@ impl ReadStore for Missing {
 #[ignore = "requires a disposable repository and step number"]
 fn append_and_check() -> Result<()> {
     let path = super::exchange::fixture();
-    let step: usize = env::var("STEADY_FIXTURE_STEP").unwrap().parse().unwrap();
+    let step: usize = env::var("NEWLIN_FIXTURE_STEP").unwrap().parse().unwrap();
     let levels = [
         Parity::Five,
         Parity::Twenty,

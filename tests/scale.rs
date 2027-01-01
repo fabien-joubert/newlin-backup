@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, browse::*, parity::*, *};
 use std::{fs, io::Result, path::PathBuf, time::Instant};
-use steady_backup::{access::*, backup::*, browse::*, parity::*, *};
 struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -14,7 +14,7 @@ impl Drop for Scratch {
 fn large_stream_snapshot() -> Result<()> {
     let owner = Owner::generate()?;
     let path = std::env::temp_dir().join(format!(
-        "steady-catalog-{}",
+        "newlin-catalog-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)
     ));
     fs::create_dir(&path)?;
@@ -56,7 +56,7 @@ fn million() -> Result<()> {
 fn distinct() -> Result<()> {
     scale(
         true,
-        if std::env::var_os("STEADY_MILLION_UNIQUE").is_some() {
+        if std::env::var_os("NEWLIN_MILLION_UNIQUE").is_some() {
             1_000_000
         } else {
             100_000
@@ -67,7 +67,7 @@ fn scale(distinct: bool, limit: u64) -> Result<()> {
     let key = Owner::generate()?;
     let secret = *key.secret();
     let path = std::env::temp_dir().join(format!(
-        "steady-{}",
+        "newlin-{}",
         libsodium_rs::utils::bin2hex(&key.identity()?)
     ));
     fs::create_dir(&path)?;
@@ -183,7 +183,7 @@ fn read_latency() -> Result<()> {
     use std::io::{Read, sink};
     let owner = Owner::generate()?;
     let path = std::env::temp_dir().join(format!(
-        "steady-perf-{}",
+        "newlin-perf-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)
     ));
     fs::create_dir(&path)?;
@@ -285,7 +285,7 @@ fn two_million_protected_files() -> Result<()> {
     let owner = Owner::generate()?;
     let key = &owner;
     let path = std::env::temp_dir().join(format!(
-        "steady-large-{}",
+        "newlin-large-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)
     ));
     fs::create_dir(&path)?;

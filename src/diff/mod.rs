@@ -3,7 +3,7 @@
 //! ## Compare a saved version with a local file
 //!
 //! ```rust,no_run
-//! use steady_backup::{diff::DiffView, diff::DiffFile, diff::DiffBytes, Id, store::ReadStore, Repository, diff};
+//! use newlin::{diff::DiffView, diff::DiffFile, diff::DiffBytes, Id, store::ReadStore, Repository, diff};
 //! use std::{io, path::Path};
 //!
 //! fn changed(repo: &Repository<impl ReadStore>, saved: Id, path: &Path) -> io::Result<bool> {

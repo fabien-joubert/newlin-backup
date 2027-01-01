@@ -468,32 +468,32 @@ fn s3_reopen() -> Result<()> {
         let server = Server::new(true)?;
         crate::qualification::exercise(|child| {
             child
-                .env("STEADY_FIXTURE_BACKEND", "s3")
-                .env("STEADY_FIXTURE_ENDPOINT", server.config().endpoint)
-                .env("STEADY_FIXTURE_BUCKET", "bucket")
-                .env("STEADY_FIXTURE_REGION", "lab")
-                .env("STEADY_FIXTURE_PREFIX", "lab/data")
-                .env("STEADY_FIXTURE_KEY", "synthetic-key")
-                .env("STEADY_FIXTURE_SECRET", "synthetic-secret")
-                .env_remove("STEADY_FIXTURE_TOKEN");
+                .env("NEWLIN_FIXTURE_BACKEND", "s3")
+                .env("NEWLIN_FIXTURE_ENDPOINT", server.config().endpoint)
+                .env("NEWLIN_FIXTURE_BUCKET", "bucket")
+                .env("NEWLIN_FIXTURE_REGION", "lab")
+                .env("NEWLIN_FIXTURE_PREFIX", "lab/data")
+                .env("NEWLIN_FIXTURE_KEY", "synthetic-key")
+                .env("NEWLIN_FIXTURE_SECRET", "synthetic-secret")
+                .env_remove("NEWLIN_FIXTURE_TOKEN");
         })?;
     }
     Ok(())
 }
 
 #[test]
-#[ignore = "requires a dedicated test bucket and STEADY_TEST_S3_* credentials"]
+#[ignore = "requires a dedicated test bucket and NEWLIN_TEST_S3_* credentials"]
 fn live_s3() -> Result<()> {
     use std::env;
     let get = |field: &str| {
-        env::var(format!("STEADY_TEST_S3_{field}")).expect("missing test S3 configuration")
+        env::var(format!("NEWLIN_TEST_S3_{field}")).expect("missing test S3 configuration")
     };
     let endpoint = get("ENDPOINT");
     let bucket = get("BUCKET");
     let region = get("REGION");
     let access = get("KEY");
     let secret = get("SECRET");
-    let token = env::var("STEADY_TEST_S3_TOKEN").ok();
+    let token = env::var("NEWLIN_TEST_S3_TOKEN").ok();
     let config = |prefix: &str| Config {
         endpoint: endpoint.clone(),
         bucket: bucket.clone(),
@@ -503,26 +503,26 @@ fn live_s3() -> Result<()> {
     };
     {
         let prefix = format!(
-            "steady-v5-test-{}",
+            "newlin-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         );
         crate::qualification::exercise(|child| {
             child
-                .env("STEADY_FIXTURE_BACKEND", "s3")
-                .env("STEADY_FIXTURE_ENDPOINT", &endpoint)
-                .env("STEADY_FIXTURE_BUCKET", &bucket)
-                .env("STEADY_FIXTURE_REGION", &region)
-                .env("STEADY_FIXTURE_PREFIX", &prefix)
-                .env("STEADY_FIXTURE_KEY", &access)
-                .env("STEADY_FIXTURE_SECRET", &secret)
-                .env_remove("STEADY_FIXTURE_TOKEN");
+                .env("NEWLIN_FIXTURE_BACKEND", "s3")
+                .env("NEWLIN_FIXTURE_ENDPOINT", &endpoint)
+                .env("NEWLIN_FIXTURE_BUCKET", &bucket)
+                .env("NEWLIN_FIXTURE_REGION", &region)
+                .env("NEWLIN_FIXTURE_PREFIX", &prefix)
+                .env("NEWLIN_FIXTURE_KEY", &access)
+                .env("NEWLIN_FIXTURE_SECRET", &secret)
+                .env_remove("NEWLIN_FIXTURE_TOKEN");
             if let Some(token) = &token {
-                child.env("STEADY_FIXTURE_TOKEN", token);
+                child.env("NEWLIN_FIXTURE_TOKEN", token);
             }
         })?;
-        if let Ok(key) = env::var("STEADY_TEST_S3_DENIED_KEY") {
+        if let Ok(key) = env::var("NEWLIN_TEST_S3_DENIED_KEY") {
             let secret = get("DENIED_SECRET");
-            let token = env::var("STEADY_TEST_S3_DENIED_TOKEN").ok();
+            let token = env::var("NEWLIN_TEST_S3_DENIED_TOKEN").ok();
             let denied = S3::new(config(&prefix), move || {
                 Ok(match &token {
                     Some(token) => Credentials::new_with_token(&key, &secret, token),
@@ -571,7 +571,7 @@ fn live_s3() -> Result<()> {
     };
     let fresh = || -> Result<String> {
         Ok(format!(
-            "steady-v5-test-{}",
+            "newlin-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         ))
     };
@@ -624,12 +624,12 @@ fn live_s3() -> Result<()> {
     assert_eq!(grouped.saved_parity()?, Parity::Ten);
     assert_eq!(Repository::open(test_store(&compact)?, key)?.verify()?, 1);
     println!("S3 parity, masked pack recovery, verified repair and compaction passed");
-    if let Ok(count) = env::var("STEADY_TEST_S3_HISTORY") {
+    if let Ok(count) = env::var("NEWLIN_TEST_S3_HISTORY") {
         let count = count.parse::<u64>().expect("positive history size");
         assert!(count > 0);
         let requests = Arc::new(AtomicUsize::new(0));
         let prefix = format!(
-            "steady-v5-test-{}",
+            "newlin-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         );
         let store = || {
@@ -937,7 +937,7 @@ fn navigation_request_bounds() -> Result<()> {
     let creds = &Owner::from_secret(&[47; 32])?;
     let mut repo = Repository::init(server.store()?, creds)?;
     let dir = std::env::temp_dir().join(format!(
-        "steady-http-{}",
+        "newlin-http-{}",
         utils::bin2hex(&OperationId::generate()?.0)
     ));
     std::fs::create_dir(&dir)?;
@@ -1163,7 +1163,7 @@ fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
     let creds = &Owner::from_secret(&[49; 32])?;
     let mut repo = Repository::init(server.store()?, creds)?;
     let dir = std::env::temp_dir().join(format!(
-        "steady-tree-http-{}",
+        "newlin-tree-http-{}",
         utils::bin2hex(&OperationId::generate()?.0)
     ));
     std::fs::create_dir(&dir)?;

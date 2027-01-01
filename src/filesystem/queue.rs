@@ -100,7 +100,7 @@ impl Spill {
             return Err(invalid("temporary storage inside repository"));
         }
         let path = dir.join(format!(
-            "steady-{}.names",
+            "newlin-{}.names",
             libsodium_rs::utils::bin2hex(&crypto::random_id())
         ));
         let mut opts = OpenOptions::new();

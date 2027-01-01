@@ -1,5 +1,11 @@
 # Change log
 
+## Unreleased
+
+- Steady Backup is now **Newlin**. The GitHub repository is `newlin-backup` and the Cargo package and Rust crate are `newlin`. Test environment variables now use the `NEWLIN_` prefix.
+- The V5 storage format, owner keys and restore report names are unchanged.
+- Read the redesigned manual on GitHub Pages or download the same guide, reference and diagrams for offline use.
+
 ## 0.8.0
 
 - Protocol V5 uses the canonical CBOR tag 5 and a four-field publication header.

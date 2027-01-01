@@ -1,5 +1,6 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, browse::*, parity::*, recovery::*, store::*, *};
 use std::{
     fs,
     io::{self, Result, Write},
@@ -8,7 +9,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use steady_backup::{access::*, backup::*, browse::*, parity::*, recovery::*, store::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[21; 32]).unwrap());
@@ -383,7 +383,7 @@ fn damage_to_redundancy_is_detected_even_if_data_is_intact() -> Result<()> {
 #[test]
 fn disk_tree_preserves_empty_dirs_and_does_not_overwrite() -> Result<()> {
     let path = std::env::temp_dir().join(format!(
-        "steady-parity-{}",
+        "newlin-parity-{}",
         libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
     ));
     fs::create_dir(&path)?;
@@ -668,7 +668,7 @@ fn transport_faults_and_denied_reads_are_not_silent() -> Result<()> {
 fn disk_protection_costs() -> Result<()> {
     use std::{os::unix::fs::MetadataExt, time::Instant};
     let path = std::env::temp_dir().join(format!(
-        "steady-measure-{}",
+        "newlin-measure-{}",
         libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
     ));
     fs::create_dir(&path)?;
@@ -1046,7 +1046,7 @@ fn seeded_corruption_matrix_respects_group_budget() -> Result<()> {
 #[test]
 fn oversized_disk_object_uses_parity_without_rewriting_it() -> Result<()> {
     let path = std::env::temp_dir().join(format!(
-        "steady-oversized-{}",
+        "newlin-oversized-{}",
         libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
     ));
     fs::create_dir(&path)?;

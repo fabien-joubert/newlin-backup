@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, *};
 use std::io::{self, Result};
-use steady_backup::{access::*, backup::*, *};
 
 #[test]
 fn across_versions() -> Result<()> {

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 log=$(mktemp)
 trap 'rm -f -- "$log"' EXIT
 test_name=backup::scale::two_million_entries
-unset STEADY_NAVIGATION_READ
+unset NEWLIN_NAVIGATION_READ
 if ! cargo test --release --locked --lib "$test_name" -- --ignored --exact --nocapture >"$log" 2>&1; then
     cat "$log"
     exit 1

@@ -1,16 +1,17 @@
 [package]
 autobins = false
 autoexamples = false
-name = "steady-backup"
+name = "newlin"
 version = "0.8.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MPL-2.0"
-repository = "https://github.com/fabien-joubert/steady-backup"
+repository = "https://github.com/fabien-joubert/newlin-backup"
+documentation = "https://fabien-joubert.github.io/newlin-backup/"
 readme = "README.md"
 keywords = ["backup", "deduplication", "encryption", "storage", "snapshots"]
 categories = ["filesystem", "compression", "cryptography"]
-include = ["/src/**", "/tests/**", "/scripts/**", "!/scripts/**/__pycache__/**", "/*.md", "/LICENSE", "/Cargo.lock"]
+include = ["/src/**", "/tests/**", "/scripts/**", "/docs/**", "!/scripts/**/__pycache__/**", "/*.md", "/LICENSE", "/Cargo.lock"]
 # Releases use GitHub Packages and Git tags. Prevent an accidental crates.io upload.
 publish = false
 description = "Append-only encrypted snapshots with scoped reader keys"

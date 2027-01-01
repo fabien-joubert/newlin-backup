@@ -11,7 +11,7 @@ pub use repository::{Repository, RepositoryWriter};
 /// Protocol specification implemented by this library.
 ///
 /// ```
-/// use steady_backup::{PROTOCOL, Snapshot};
+/// use newlin::{PROTOCOL, Snapshot};
 /// assert_eq!(PROTOCOL, 5);
 /// let position = Snapshot { repository: [0; 32], sequence: 1, digest: [0; 32] };
 /// let mut bytes = position.to_bytes();
@@ -48,7 +48,7 @@ mod filesystem;
 mod index;
 mod namespace;
 mod pack;
-#[doc = include_str!("../PREVIEW.md")]
+#[doc = include_str!("../docs/reference/PREVIEW.md")]
 mod preview;
 mod publication;
 #[cfg(test)]

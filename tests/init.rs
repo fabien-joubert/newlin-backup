@@ -2,8 +2,8 @@
 #[allow(dead_code)]
 mod common;
 use common::Memory;
+use newlin::{access::*, store::*, *};
 use std::io::{ErrorKind, Result};
-use steady_backup::{access::*, store::*, *};
 
 const FIRST: &str = "c0000000000000001";
 
@@ -112,7 +112,7 @@ fn first_publication_requires_exact_readback_and_never_replaces_a_winner() -> Re
 #[test]
 fn even_an_empty_shard_blocks_init() -> Result<()> {
     let owner = Owner::generate()?;
-    let path = std::env::temp_dir().join(format!("steady-shard-{:x?}", owner.identity()?));
+    let path = std::env::temp_dir().join(format!("newlin-shard-{:x?}", owner.identity()?));
     std::fs::create_dir(&path)?;
     std::fs::create_dir(path.join("01"))?;
     assert!(Repository::init(Disk::new(&path)?, &owner).is_err());

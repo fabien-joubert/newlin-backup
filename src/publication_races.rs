@@ -221,7 +221,7 @@ pub(crate) const CUTS: [Cut; 5] = [
 fn disk_writers_and_retry() -> Result<()> {
     for cut in CUTS {
         let path = std::env::temp_dir().join(format!(
-            "steady-race-{}",
+            "newlin-race-{}",
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
         ));
         std::fs::create_dir(&path)?;

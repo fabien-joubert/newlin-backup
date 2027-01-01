@@ -1,6 +1,6 @@
 # Storage fixtures
 
-The [V5 fixture](v5.txt) holds one fixed repository with public, disposable keys. Never use these keys for real data. See the [worked examples](../../VECTORS.md) for decoding and expected results. Each line contains a storage name and a hex payload. SHA-256 with LF endings is `1c9db651fce07eb58317655db6d2c8372b9240837452def6498c36bef8ebb68f`. The rejection tests vary the format tag on a valid signed record and check that failed opens leave storage unchanged.
+The [V5 fixture](v5.txt) holds one fixed repository with public, disposable keys. Never use these keys for real data. See the [worked examples](../../docs/reference/VECTORS.md) for decoding and expected results. Each line contains a storage name and a hex payload. SHA-256 with LF endings is `1c9db651fce07eb58317655db6d2c8372b9240837452def6498c36bef8ebb68f`. The rejection tests vary the format tag on a valid signed record and check that failed opens leave storage unchanged.
 
 ## Parity vectors
 

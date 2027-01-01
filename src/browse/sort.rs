@@ -58,7 +58,7 @@ impl Run {
         mut items: impl Iterator<Item = Result<Item>>,
     ) -> Result<Self> {
         let path = dir.join(format!(
-            "steady-{}.run",
+            "newlin-{}.run",
             libsodium_rs::utils::bin2hex(&crypto::random_id())
         ));
         let mut options = fs::OpenOptions::new();

@@ -1,7 +1,7 @@
 //! Companion to alternate.rs. Check the navigation API.
 //! The index-free copy lives inside the disposable multi-process fixture.
+use newlin::{access::*, audit::*, browse::*, *};
 use std::{fs, io::Result};
-use steady_backup::{access::*, audit::*, browse::*, *};
 
 #[test]
 #[ignore = "requires a completed multi-process fixture"]

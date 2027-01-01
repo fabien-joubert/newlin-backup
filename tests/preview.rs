@@ -1,12 +1,12 @@
 #[allow(dead_code)]
 mod common;
 use common::Memory;
+use newlin::{access::*, audit::*, backup::*, recovery::*, restore::*, *};
 use std::{
     fs,
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::{access::*, audit::*, backup::*, recovery::*, restore::*, *};
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[47; 32]).unwrap());
 struct Temp(PathBuf);
@@ -279,7 +279,7 @@ fn byte_limit_and_destination_rechecked_on_resume() -> Result<()> {
 
 #[test]
 fn scratch_cannot_touch_destination() -> Result<()> {
-    const CHILD: &str = "STEADY_PREVIEW_TEST_TEMP";
+    const CHILD: &str = "NEWLIN_PREVIEW_TEST_TEMP";
     if let Some(path) = std::env::var_os(CHILD) {
         let (_, repo, id) = fixture(0)?;
         let dest = PathBuf::from(path);

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 316" role="img" aria-labelledby="title description" fill="#f4f6ed" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Restoring three photo names</title>
+  <desc id="description">Photo.jpg and photo (2).jpg keep their names. The volume rejects photo.jpg as occupied. The next available name is photo (3).jpg.</desc>
+  <rect width="640" height="316" fill="#191c19"/>
+  <g font-size="16" text-anchor="middle" font-weight="bold">
+    <text x="114" y="34">Snapshot</text><text x="320" y="34">First pass</text><text x="526" y="34">Restored folder</text>
+  </g>
+  <g stroke="#819e48" fill="#121512">
+    <rect x="22" y="56" width="184" height="48"/><rect x="22" y="126" width="184" height="48"/><rect x="22" y="196" width="184" height="48"/>
+    <rect x="434" y="56" width="184" height="48"/><rect x="434" y="126" width="184" height="48" fill="#50301e" stroke="#c07639"/><rect x="434" y="196" width="184" height="48"/>
+  </g>
+  <g stroke="#b7e970" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M206 80H434m-8 -5 8 5-8 5M206 220H434m-8 -5 8 5-8 5"/>
+    <path stroke="#ff9e59" d="M206 150H434m-8 -5 8 5-8 5"/>
+  </g>
+  <g text-anchor="middle" font-size="17">
+    <text x="114" y="86">Photo.jpg</text><text x="114" y="156">photo.jpg</text><text x="114" y="226">photo (2).jpg</text>
+    <text x="526" y="86">Photo.jpg</text><text x="526" y="156" font-weight="bold">photo (3).jpg</text><text x="526" y="226">photo (2).jpg</text>
+    <text x="320" y="71">Keep</text><text x="320" y="141" fill="#ff9e59">Name occupied</text><text x="320" y="211">Keep</text>
+    <text x="320" y="284">Second pass picks (3) because (2) already belongs to a file.</text>
+  </g>
+</svg>

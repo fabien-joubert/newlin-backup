@@ -3,7 +3,7 @@
 //! ## Select the recommended policy and observe a restore
 //!
 //! ```rust,no_run
-//! use steady_backup::{parity::*, restore::*, *};
+//! use newlin::{parity::*, restore::*, *};
 //! use std::{io::Result, path::Path};
 //!
 //! fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<SnapshotInfo> {
@@ -54,7 +54,7 @@ use codec::*;
 pub(crate) use read::{genesis_bytes, open_root, opening_genesis, salvage_read};
 pub(crate) use repair::Rescue;
 
-#[doc = include_str!("../../PARITY.md")]
+#[doc = include_str!("../../docs/reference/PARITY.md")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Parity {

@@ -15,7 +15,7 @@ concurrency: release-${{ inputs.tag || github.ref_name }}
 jobs:
   select:
     name: Verify the tagged main build
-    if: github.repository == 'fabien-joubert/steady-backup' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    if: github.repository == 'fabien-joubert/newlin-backup' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -95,12 +95,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${TAG#v}"
-          crate="steady-backup-$version.crate"
+          crate="newlin-$version.crate"
           ref="ghcr.io/$GITHUB_REPOSITORY:$version"
           test -s RELEASE_NOTES.md
-          test "$(head -n 1 RELEASE_NOTES.md)" = "## steady-backup $version"
+          test "$(head -n 1 RELEASE_NOTES.md)" = "## newlin $version"
           test "$(sha256sum "$crate")" = "$(cat SHA256SUMS)"
-          tar -xOzf "$crate" "steady-backup-$version/.cargo_vcs_info.json" |
+          tar -xOzf "$crate" "newlin-$version/.cargo_vcs_info.json" |
             jq -e --arg sha "$REVISION" '.git.sha1 == $sha and (.git.dirty != true)'
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$REVISION"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -123,6 +123,6 @@ jobs:
           cmp SHA256SUMS pulled/SHA256SUMS
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" = "$REVISION"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "steady-backup $version" \
+            --verify-tag --title "newlin $version" \
             --notes-file RELEASE_NOTES.md \
             "$crate" SHA256SUMS

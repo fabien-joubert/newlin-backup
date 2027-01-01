@@ -4,8 +4,8 @@ mod common;
 use common::Memory;
 use libsodium_rs::crypto_aead::xchacha20poly1305 as aead;
 use libsodium_rs::utils::{bin2hex, hex2bin};
+use newlin::{access::*, backup::*, parity::*, store::*, *};
 use std::io::{self, Result};
-use steady_backup::{access::*, backup::*, parity::*, store::*, *};
 
 const SAMPLE: &[u8] = b"Steady\0\xff\n";
 
@@ -25,7 +25,7 @@ fn fixture() -> Result<Memory> {
 // values with the encoder under test.
 fn example(label: &str) -> Vec<u8> {
     let prefix = format!("{label} = ");
-    let mut rows = include_str!("../VECTORS.md")
+    let mut rows = include_str!("../docs/reference/VECTORS.md")
         .lines()
         .filter_map(|line| line.strip_prefix(&prefix));
     let bytes = hex2bin(rows.next().unwrap()).unwrap();

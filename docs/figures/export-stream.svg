@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 252"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="17" fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">A database export goes to S3 and back</title>
+  <desc id="description">The database sends the export in pieces. Newlin encrypts them before upload. For a test restore, the library reads the chosen export from S3, checks and decrypts it, and sends it to a separate database.</desc>
+  <rect width="540" height="252" fill="#191c19"/>
+  <g stroke="#ceff00" stroke-width="1.8" fill="#292f29">
+    <path d="M47 36C47 22 107 22 107 36V75C107 89 47 89 47 75Z"/>
+    <path d="M47 36C47 50 107 50 107 36M47 55C47 69 107 69 107 55" fill="none"/>
+    <path d="M47 152C47 138 107 138 107 152V191C107 205 47 205 47 191Z" fill="#121512"/>
+    <path d="M47 152C47 166 107 166 107 152M47 171C47 185 107 185 107 171" fill="none"/>
+    <path d="M425 80C425 65 509 65 509 80L500 151C500 165 434 165 434 151Z" fill="#ceff00"/>
+    <path d="M425 80C425 95 509 95 509 80" fill="none" stroke="#292f29"/>
+  </g>
+  <g stroke="#b7e970" stroke-width="2" fill="none">
+    <path d="M120 56H396Q409 56 409 69V87H419M413 81L419 87 413 93"/>
+    <path d="M467 169V180Q467 190 457 190H120M126 184L120 190 126 196"/>
+  </g>
+  <g fill="#ceff00" stroke="#191c19" stroke-width="3">
+    <rect x="216" y="44" width="31" height="24"/>
+    <rect x="250" y="44" width="31" height="24"/>
+    <rect x="284" y="44" width="31" height="24"/>
+    <rect x="216" y="178" width="31" height="24"/>
+    <rect x="250" y="178" width="31" height="24"/>
+    <rect x="284" y="178" width="31" height="24"/>
+  </g>
+  <g text-anchor="middle" font-weight="bold">
+    <text x="77" y="111">Database</text>
+    <text x="77" y="228">Test import</text>
+    <text x="467" y="132" font-size="21" fill="#121512">S3</text>
+    <text x="265" y="32">Encrypt and upload</text>
+    <text x="265" y="228">Decrypt and check</text>
+  </g>
+  <rect x="165" y="100" width="200" height="46" fill="#121512" stroke="#5e695b"/>
+  <text x="265" y="129" text-anchor="middle">One piece at a time</text>
+</svg>

@@ -1,6 +1,7 @@
 #[allow(dead_code)]
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, browse::*, diff::*, parity::*, restore::*, store::*, *};
 use std::{
     fs,
     io::{self, Result},
@@ -10,7 +11,6 @@ use std::{
         atomic::{AtomicU8, Ordering},
     },
 };
-use steady_backup::{access::*, backup::*, browse::*, diff::*, parity::*, restore::*, store::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[45; 32]).unwrap());
@@ -98,7 +98,7 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!(
-            "steady-path-{}",
+            "newlin-path-{}",
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
         ));
         fs::create_dir(&path)?;

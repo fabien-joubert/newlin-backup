@@ -6,7 +6,7 @@ use std::{env, fs, path::Path, process::Command};
 pub(crate) fn exercise(configure: impl Fn(&mut Command)) -> Result<()> {
     let owner = Owner::generate()?;
     let path = env::temp_dir().join(format!(
-        "steady-v5-{}",
+        "newlin-v5-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)
     ));
     fs::create_dir(&path)?;
@@ -17,9 +17,9 @@ pub(crate) fn exercise(configure: impl Fn(&mut Command)) -> Result<()> {
             let mut child = Command::new(env::current_exe()?);
             child
                 .args(["--exact", "qualification::fresh_process", "--nocapture"])
-                .env("STEADY_FIXTURE_V5", &path)
-                .env("STEADY_FIXTURE_PHASE", action)
-                .env("STEADY_FIXTURE_BACKEND", "disk");
+                .env("NEWLIN_FIXTURE_V5", &path)
+                .env("NEWLIN_FIXTURE_PHASE", action)
+                .env("NEWLIN_FIXTURE_BACKEND", "disk");
             configure(&mut child);
             let output = child.output()?;
             let expected = match action {
@@ -90,28 +90,28 @@ fn disk_reopen() -> Result<()> {
 
 #[test]
 fn fresh_process() -> Result<()> {
-    let Some(path) = env::var_os("STEADY_FIXTURE_V5") else {
+    let Some(path) = env::var_os("NEWLIN_FIXTURE_V5") else {
         return Ok(());
     };
     let path = Path::new(&path);
     let key = path.join("synthetic-key");
     let seed: Id = fs::read(key)?.try_into().unwrap();
     let owner = &Owner::from_secret(&seed)?;
-    let phase = env::var("STEADY_FIXTURE_PHASE").unwrap();
+    let phase = env::var("NEWLIN_FIXTURE_PHASE").unwrap();
     #[cfg(feature = "s3")]
-    if env::var("STEADY_FIXTURE_BACKEND").as_deref() == Ok("s3") {
+    if env::var("NEWLIN_FIXTURE_BACKEND").as_deref() == Ok("s3") {
         let store = s3::S3::new(
             s3::Config {
-                endpoint: env::var("STEADY_FIXTURE_ENDPOINT").unwrap(),
-                region: env::var("STEADY_FIXTURE_REGION").unwrap(),
-                bucket: env::var("STEADY_FIXTURE_BUCKET").unwrap(),
-                prefix: env::var("STEADY_FIXTURE_PREFIX").unwrap(),
+                endpoint: env::var("NEWLIN_FIXTURE_ENDPOINT").unwrap(),
+                region: env::var("NEWLIN_FIXTURE_REGION").unwrap(),
+                bucket: env::var("NEWLIN_FIXTURE_BUCKET").unwrap(),
+                prefix: env::var("NEWLIN_FIXTURE_PREFIX").unwrap(),
                 style: s3::UrlStyle::Path,
             },
             || {
-                let key = env::var("STEADY_FIXTURE_KEY").unwrap();
-                let secret = env::var("STEADY_FIXTURE_SECRET").unwrap();
-                Ok(match env::var("STEADY_FIXTURE_TOKEN") {
+                let key = env::var("NEWLIN_FIXTURE_KEY").unwrap();
+                let secret = env::var("NEWLIN_FIXTURE_SECRET").unwrap();
+                Ok(match env::var("NEWLIN_FIXTURE_TOKEN") {
                     Ok(token) => s3::Credentials::new_with_token(key, secret, token),
                     Err(_) => s3::Credentials::new(key, secret),
                 })
@@ -206,15 +206,15 @@ fn roundtrip(path: &Path, store: impl WriteStore, owner: &Owner, phase: &str) ->
 
 #[test]
 fn init_child() -> Result<()> {
-    let Some(path) = env::var_os("STEADY_INIT_CHILD") else {
+    let Some(path) = env::var_os("NEWLIN_INIT_CHILD") else {
         return Ok(());
     };
     let store = Disk::new(path)?;
     let owner = &Owner::from_secret(&[17; 32])?;
-    if env::var_os("STEADY_STOP_IN_STAGE").is_some() {
+    if env::var_os("NEWLIN_STOP_IN_STAGE").is_some() {
         Repository::init(store, owner)?;
     } else {
-        let after = env::var_os("STEADY_STOP_AFTER_CREATE").is_some();
+        let after = env::var_os("NEWLIN_STOP_AFTER_CREATE").is_some();
         Repository::init(StopAtRoot { store, after }, owner)?;
     }
     panic!("expected abrupt exit during init");
@@ -225,18 +225,18 @@ fn init_process_cuts() -> Result<()> {
     let owner = &Owner::from_secret(&[17; 32])?;
     for code in [64, 65, 66] {
         let path = env::temp_dir().join(format!(
-            "steady-init-{}",
+            "newlin-init-{}",
             libsodium_rs::utils::bin2hex(&crypto::random_id())
         ));
         fs::create_dir(&path)?;
         let mut cmd = Command::new(env::current_exe()?);
         cmd.args(["--exact", "qualification::init_child"])
-            .env("STEADY_INIT_CHILD", &path);
+            .env("NEWLIN_INIT_CHILD", &path);
         if code == 65 {
-            cmd.env("STEADY_STOP_AFTER_CREATE", "1");
+            cmd.env("NEWLIN_STOP_AFTER_CREATE", "1");
         }
         if code == 66 {
-            cmd.env("STEADY_STOP_IN_STAGE", "1");
+            cmd.env("NEWLIN_STOP_IN_STAGE", "1");
         }
         let output = cmd.output()?;
         assert_eq!(output.status.code(), Some(code), "{output:?}");

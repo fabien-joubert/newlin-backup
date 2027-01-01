@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, store::*, *};
 use std::io::{self, Result};
-use steady_backup::{access::*, backup::*, store::*, *};
 
 struct Fault(Memory, u8);
 impl WriteStore for Fault {

@@ -11,7 +11,7 @@ fn sample() -> Vec<u8> {
 }
 
 pub(super) fn fixture() -> PathBuf {
-    PathBuf::from(env::var_os("STEADY_FIXTURE_V5").expect("disposable fixture directory"))
+    PathBuf::from(env::var_os("NEWLIN_FIXTURE_V5").expect("disposable fixture directory"))
 }
 
 #[test]

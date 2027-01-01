@@ -1,0 +1,201 @@
+/* Console sombre. The offline manual needs no fonts or scripts from the web. */
+:root {
+  color-scheme: dark;
+  --paper: #101210;
+  --panel: #191c19;
+  --ink: #f4f6ed;
+  --muted: #b6bdb2;
+  --rule: #40463c;
+  --acid: #ceff00;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.65 Arial, Helvetica, sans-serif;
+  scroll-padding: 1.5rem;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+::selection { color: var(--paper); background: var(--acid) }
+a, summary { color: var(--acid); text-underline-offset: .21em; text-decoration-thickness: 1px }
+a:hover { color: white }
+:focus-visible { outline: 2px solid #65e9ff; outline-offset: 3px }
+.skip { position: absolute; top: -5rem; left: 1rem; padding: .5rem; background: var(--paper); z-index: 1 }
+.skip:focus { top: .5rem }
+.layout {
+  display: grid;
+  max-width: 91rem;
+  margin: auto;
+  padding: 0 3vw;
+  grid-template-columns: minmax(10rem, 13rem) minmax(0, 47rem) 16.5rem;
+  grid-template-areas: "head head head" "local content chapters";
+  justify-content: center;
+  column-gap: clamp(2rem, 3.8vw, 4rem);
+}
+header {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+  padding: 1.3rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .75rem;
+  font: 1000 1.9rem/1 Arial, sans-serif;
+  letter-spacing: -.075em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+.brand::before {
+  content: "";
+  margin-left: .3rem;
+  width: 1.625rem;
+  height: 1.5rem;
+  background: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 10px);
+  transform: skew(-20deg);
+}
+.motto, .edition, .label, .overline, summary, th, .notice > strong {
+  font: bold .77rem/1.45 var(--mono);
+  letter-spacing: .035em;
+}
+header details { display: none }
+summary { cursor: pointer }
+.rail, aside { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding-block: 2.4rem }
+.rail { grid-area: chapters; border-left: 1px solid var(--rule); padding-left: 1.3rem }
+.label, .overline, th { text-transform: uppercase }
+.label { color: var(--ink); margin: 1.6rem 0 .7rem }
+.label:first-child { margin-top: 0 }
+nav a, .resources a { display: block; text-decoration: none; line-height: 1.45 }
+nav a { color: var(--muted) }
+nav a:hover { color: var(--acid); text-decoration: underline }
+.rail a, header nav a { display: flex; padding: .5rem .4rem; align-items: baseline; gap: .8rem; font: .81rem/1.4 var(--mono) }
+nav span { color: #97a091; font-size: .73rem }
+nav [aria-current], nav [aria-current]:hover { color: var(--paper); background: var(--acid); font-weight: bold }
+nav [aria-current] span { color: inherit }
+nav [aria-current]::after { content: "↵"; margin-left: auto }
+.edition { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-weight: normal }
+aside { grid-area: local; font-size: .88rem; overflow-wrap: anywhere }
+aside a { padding-block: .38rem }
+.resources { margin-top: 1.7rem; border-top: 1px solid var(--rule); padding-top: 1rem; font: bold .79rem var(--mono) }
+.resources:first-child { margin: 0; padding: 0; border: 0 }
+main { grid-area: content; min-width: 0; padding: 2.4rem 0 4rem; overflow-wrap: anywhere }
+.overline { display: flex; align-items: center; gap: .9rem; color: var(--acid) }
+.overline span::before { content: "[ " }
+.overline span::after { content: " ]" }
+.overline::after, .critical > strong::after {
+  content: "";
+  width: 3.6rem;
+  height: .85rem;
+  margin-left: auto;
+  background: repeating-linear-gradient(115deg, currentColor 0 3px, transparent 3px 6px);
+}
+h1, h2 { text-wrap: balance }
+h1 { font: 1000 clamp(2.4rem,4vw,3.8rem)/.98 Arial, sans-serif; text-transform: uppercase; letter-spacing: -.061em; margin: 1.05rem 0 1.45rem }
+h2 { font-size: 1.55rem; line-height: 1.15; letter-spacing: -.035em; margin: 2.6rem 0 1rem }
+h2:target, li::marker { color: var(--acid) }
+article p, article li { margin-bottom: 1rem }
+article > h1 + p { font-size: 1.14rem; line-height: 1.55 }
+figure { margin: 1.65rem auto 2rem; max-width: 40rem; break-inside: avoid }
+figure > a { display: block; cursor: zoom-in }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--rule) }
+figure a:hover img { border-color: var(--acid) }
+figcaption, footer { display: flex; justify-content: space-between; gap: .85rem; font-size: .89rem; line-height: 1.5 }
+figcaption { margin-top: .65rem; color: var(--muted) }
+figcaption a { font: bold .76rem/1.7 var(--mono); white-space: nowrap }
+footer { margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--rule) }
+footer a { font-weight: bold; text-decoration: none }
+ol, ul { padding-left: 1.35rem }
+li { padding-left: .25rem }
+code { font: .87em/1.55 var(--mono); padding: .09em .25em; background: #232822; color: #ccf5ec }
+a code { color: inherit }
+pre, .table { max-width: 100%; overflow-x: auto; margin: 1.3rem 0 1.6rem; border: 1px solid var(--rule) }
+pre { background: var(--panel); padding: 1.25rem; line-height: 1.45; tab-size: 4; border-top: 2px solid var(--acid) }
+pre code { color: inherit; padding: 0; background: transparent; font-size: .84rem }
+table { border-collapse: collapse; width: 100%; font-size: .93rem; line-height: 1.55 }
+th, td { padding: .85rem .75rem; text-align: left; vertical-align: top; min-width: 6rem }
+th { background: var(--panel); font-size: .72rem; color: var(--acid) }
+.numeric { text-align: right; font-variant-numeric: tabular-nums }
+td { border-top: 1px solid var(--rule) }
+td:first-child { font-weight: 600 }
+.evidence { font: bold .81rem var(--mono) }
+.evidence.proved { color: var(--acid) }
+.evidence.conditional { color: #ffc070 }
+.evidence.tested { color: #65e9ff }
+.evidence.outside { color: var(--muted) }
+#guarantee-matrix ~ .table:has(.evidence) td:last-child { min-width: 13rem }
+.guide th, .guide td, .api th, .api td { min-width: 0; overflow-wrap: normal }
+td code, .api td a { overflow-wrap: anywhere }
+#guarantees ~ .table td:first-child { font: bold .85rem var(--mono); color: var(--acid) }
+#guarantees ~ .table td:nth-child(2) { width: 23%; font-weight: 600 }
+#dependencies ~ .table td:last-child { width: 53% }
+.indirect summary { margin-bottom: 1rem }
+.api .table td:first-child { width: 28% }
+.api .table td:last-child a { font: .85rem/1.9 var(--mono) }
+.api h1 { font: bold clamp(1.7rem,3vw,2.7rem)/1.15 var(--mono); text-transform: none; letter-spacing: -.05em }
+.api article:not(:has(table)) h2 { font: bold 1.17rem/1.4 var(--mono) }
+.api pre, .guide pre { white-space: pre-wrap }
+.api pre a { color: #a4efff }
+.notice {
+  margin: 1.4rem 0;
+  padding: .95rem 1.1rem;
+  background: var(--panel);
+  background: color-mix(in srgb, var(--tone) 8%, var(--paper));
+  border-left: 5px solid var(--tone);
+  break-inside: avoid;
+}
+.notice > strong { display: flex; align-items: center; gap: .6rem; color: var(--tone); margin-bottom: .35rem }
+.notice > :last-child { margin-bottom: 0 }
+.note { --tone: #d4d7cf; border-left-style: dotted }
+.info { --tone: #5be6ff; border-left-style: double }
+.warning { --tone: #ff994f }
+.error { --tone: #ff858e; border: 1px solid var(--tone); border-left-width: 6px }
+.critical { --tone: #ff5768; padding-top: 0; border: 2px solid var(--tone) }
+.critical > strong { color: var(--paper); padding: .4rem 1rem; background: var(--tone); margin: 0 -1.1rem .85rem }
+@media (max-width: 74rem) {
+  .layout { grid-template-columns: minmax(0, 47rem) 15rem; grid-template-areas: "head head" "content chapters" "local chapters" }
+  aside { position: static; padding: 0 0 2rem }
+  aside nav { display: none }
+  .resources { margin: 0; display: flex; flex-wrap: wrap; gap: .25rem 1.5rem }
+  main { padding-bottom: 2rem }
+}
+@media (max-width: 54rem) {
+  .layout { display: block; padding: 0 5% }
+  header { padding: 1rem 0 }
+  .brand { font-size: 1.4rem }
+  .brand::before { height: 1.15rem }
+  .rail { display: none }
+  header details { display: block; flex: 1 }
+  header details[open] { flex-basis: 100% }
+  header summary { margin-left: auto; width: fit-content; padding: .5rem 0 .5rem .5rem }
+  main { padding-top: 1.75rem }
+  h1 { font-size: clamp(2rem,8vw,3.3rem) }
+  h2 { margin-top: 2rem; font-size: 1.35rem }
+  article > h1 + p { font-size: 1.04rem }
+  th, td { padding: .65rem .5rem; min-width: 8rem }
+  table { font-size: .87rem }
+  pre { padding: .9rem }
+}
+@media (max-width: 38rem) {
+  .motto { display: none }
+  .guide th, .guide td, .api th, .api td { padding: .6rem .4rem; overflow-wrap: anywhere }
+  .api .table, #dependencies ~ .table { font-size: .83rem }
+  #dependencies ~ .table td:last-child { min-width: 11rem }
+}
+@media print {
+  :root { color-scheme: light; background: white; --ink: black; --acid: black; --muted: black }
+  .layout { display: block; padding: 0 }
+  header, aside, footer, .rail, .skip, figcaption a { display: none }
+  main { padding: 0 }
+  body { font-size: 10pt }
+  h1 { font-size: 25pt }
+  h2 { break-after: avoid }
+  figure { max-width: 30rem }
+  pre, .table { overflow: visible }
+  pre { white-space: pre-wrap }
+  article * { color: black !important; background: none !important; border-color: black !important }
+  tr { break-inside: avoid }
+}

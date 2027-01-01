@@ -445,7 +445,7 @@ impl WriteStore for Disk {
         atomic(&self.path(name, Some(&root))?, |file| {
             file.write_all(bytes)?;
             #[cfg(test)]
-            if name == "c0000000000000001" && std::env::var_os("STEADY_STOP_IN_STAGE").is_some() {
+            if name == "c0000000000000001" && std::env::var_os("NEWLIN_STOP_IN_STAGE").is_some() {
                 file.sync_all()?;
                 std::process::exit(66);
             }
@@ -626,7 +626,7 @@ mod durability_tests {
     fn retry_after_failed_shard_sync() -> Result<()> {
         crypto::init()?;
         let root = std::env::temp_dir().join(format!(
-            "steady-shard-{}",
+            "newlin-shard-{}",
             libsodium_rs::utils::bin2hex(&crypto::random_id())
         ));
         fs::create_dir(&root)?;
@@ -679,14 +679,14 @@ mod tests {
 
     #[test]
     fn exclusive_publication_never_leaves_two_names() -> Result<()> {
-        if let Some(dir) = std::env::var_os("STEADY_LEGACY_LINK_EXIT") {
+        if let Some(dir) = std::env::var_os("NEWLIN_LEGACY_LINK_EXIT") {
             let dir = Path::new(&dir);
             fs::hard_link(dir.join("staged"), dir.join("published"))?;
             std::process::exit(64);
         }
         crypto::init()?;
         let root = std::env::temp_dir().join(format!(
-            "steady-exclusive-{}",
+            "newlin-exclusive-{}",
             libsodium_rs::utils::bin2hex(&crypto::random_id())
         ));
         fs::create_dir(&root)?;
@@ -699,7 +699,7 @@ mod tests {
                 "--exact",
                 "disk::tests::exclusive_publication_never_leaves_two_names",
             ])
-            .env("STEADY_LEGACY_LINK_EXIT", &root)
+            .env("NEWLIN_LEGACY_LINK_EXIT", &root)
             .output()?;
         assert_eq!(child.status.code(), Some(64));
         assert_eq!(fs::metadata(&published)?.nlink(), 2);

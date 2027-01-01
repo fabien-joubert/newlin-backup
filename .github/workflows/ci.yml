@@ -35,19 +35,40 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/manual-env"
           "$RUNNER_TEMP/manual-env/bin/python" -m pip install --require-hashes -r scripts/manual/requirements.txt
-          "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py
+          "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py --pages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: steady-backup-v5
-          path: dist/steady-backup-v5/
+          name: newlin-backup-v5
+          path: dist/newlin-backup-v5/
           if-no-files-found: error
-      - name: Compile the offline restore examples
+      - name: Compile the backup and restore examples
         run: |
           cargo build --release --locked --lib
-          rustdoc --edition 2024 --test NAMING.md -L dependency=target/release/deps \
-            --extern steady_backup=target/release/libsteady_backup.rlib
-          rustdoc --edition 2024 --test RESTORE.md -L dependency=target/release/deps \
-            --extern steady_backup=target/release/libsteady_backup.rlib
+          for chapter in docs/reference/{NAMING,RESTORE}.md docs/guide/{backup,restore}.md; do
+            rustdoc --edition 2024 --test "$chapter" -L dependency=target/release/deps \
+              --extern newlin=target/release/libnewlin.rlib
+          done
+      - name: Stage the validated manual and its ZIP
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/pages
+
+  pages:
+    name: Publish the Newlin manual
+    needs: manual
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: github-pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   proofs:
     name: Verify the V5 proofs and mutation tests
@@ -103,7 +124,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update
           rustc -Vv
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/steady-build" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/newlin-build" >> "$GITHUB_ENV"
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo "CARGO_BUILD_TARGET=x86_64-pc-windows-msvc" >> "$GITHUB_ENV"
           fi
@@ -128,7 +149,7 @@ jobs:
         run: sh scripts/consumer.sh
       - name: Write a synthetic repository
         env:
-          STEADY_FIXTURE_V5: fixture
+          NEWLIN_FIXTURE_V5: fixture
         run: cargo test --release --locked --test portability -- --ignored --exact exchange::write
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -142,18 +163,18 @@ jobs:
           version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[0].version')
           cargo package --locked
           mkdir dist
-          cp "$CARGO_TARGET_DIR/package/steady-backup-$version.crate" dist/
-          sh scripts/release-notes.sh "dist/steady-backup-$version.crate" > dist/RELEASE_NOTES.md
+          cp "$CARGO_TARGET_DIR/package/newlin-$version.crate" dist/
+          sh scripts/release-notes.sh "dist/newlin-$version.crate" > dist/RELEASE_NOTES.md
           cd dist
-          tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
-          for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
-              RESTORE.md NAMING.md DIFF.md ARCHITECTURE.md READER.md ALGORITHMS.md VECTORS.md \
-              scripts/manual/{build.py,requirements.txt,style.css} \
+          tar -tzf "newlin-$version.crate" > "$RUNNER_TEMP/crate-files"
+          for file in LICENSE Cargo.lock README.md CHANGELOG.md \
+              docs/reference/{FORMAT,GUARANTEES,PARITY,RESTORE,NAMING,DIFF,ARCHITECTURE,READER,ALGORITHMS,VECTORS}.md \
+              scripts/manual/{build.py,reference.py,requirements.txt} docs/{style.css,guide/faq.md,figures/backup.svg} \
               scripts/release-notes.sh scripts/check-minio.sh \
               tests/fixtures/{v5.txt,rs8-v1.bin,README.md}; do
-            grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
+            grep -Fx "newlin-$version/$file" "$RUNNER_TEMP/crate-files"
           done
-          sha256sum "steady-backup-$version.crate" > SHA256SUMS
+          sha256sum "newlin-$version.crate" > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Linux'
         with:
@@ -188,7 +209,7 @@ jobs:
           fi
           for origin in Linux macOS Windows; do
             if [[ "$origin" == "$RUNNER_OS" ]]; then continue; fi
-            export STEADY_FIXTURE_V5="foreign/synthetic-$origin"
+            export NEWLIN_FIXTURE_V5="foreign/synthetic-$origin"
             cargo test --release --locked --test portability -- --ignored --exact exchange::read
             cargo test --release --locked --test portability -- --ignored --exact compare
           done

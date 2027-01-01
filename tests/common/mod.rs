@@ -1,9 +1,9 @@
+use newlin::{backup::*, store::*, *};
 use std::{
     collections::BTreeMap,
     io::{ErrorKind, Result},
     sync::{Arc, Mutex},
 };
-use steady_backup::{backup::*, store::*, *};
 #[derive(Clone, Default)]
 pub struct Memory(pub Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
 impl WriteStore for Memory {

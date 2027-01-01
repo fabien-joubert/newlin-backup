@@ -4,12 +4,12 @@ use AuditLevel::*;
 use AuditStatus::*;
 use AuditTarget as T;
 use common::Memory;
+use newlin::{access::*, audit::*, backup::*, parity::*, store::*, *};
 use std::{
     fs,
     io::{ErrorKind, Result},
     path::PathBuf,
 };
-use steady_backup::{access::*, audit::*, backup::*, parity::*, store::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[45; 32]).unwrap());
@@ -391,7 +391,7 @@ fn sample_resumes_without_replacing_failed_draws() -> Result<()> {
 
 #[test]
 fn fresh_process_resumes_with_no_network_prefix() -> Result<()> {
-    if let Some(dir) = std::env::var_os("STEADY_AUDIT_RESTART_TEST") {
+    if let Some(dir) = std::env::var_os("NEWLIN_AUDIT_RESTART_TEST") {
         let path = PathBuf::from(dir);
         let repo = Repository::open_read_only(Disk::new(path.join("objects"))?, &KEY)?;
         let version = repo.entries(repo.latest()?.unwrap().id)?[0].version;
@@ -438,7 +438,7 @@ fn fresh_process_resumes_with_no_network_prefix() -> Result<()> {
             "fresh_process_resumes_with_no_network_prefix",
             "--nocapture",
         ])
-        .env("STEADY_AUDIT_RESTART_TEST", &dir.0)
+        .env("NEWLIN_AUDIT_RESTART_TEST", &dir.0)
         .output()?;
     assert!(
         output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),

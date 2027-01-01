@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 396"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="18" fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Two ways to obtain the same manifest capability</title>
+  <desc id="description">The owner reaches a manifest capability through a signed journal and private tables. The recipient checks a delivery against its signed decision. Both then verify the same manifest, references and file bytes.</desc>
+  <rect width="520" height="396" fill="#191c19"/>
+  <path d="M260 22V190" stroke="#5e695b" stroke-dasharray="4 6"/>
+  <g stroke="#f4f6ed" stroke-width="2" fill="#121512">
+    <path d="M105 30h43v38h-43z" fill="#536d31"/>
+    <path d="M111 24h43v38h-43z"/>
+    <path d="M121 35h23m-23 8h23m-23 8h13"/>
+    <rect x="362" y="25" width="56" height="40" fill="#50301e"/>
+    <path d="M363 28l27 21 27-21m-54 34 19-19m35 19-19-19" fill="none"/>
+  </g>
+  <g text-anchor="middle">
+    <g font-size="19" font-weight="bold">
+      <text x="130" y="95">Owner or view key</text>
+      <text x="390" y="95">Restricted key</text>
+    </g>
+    <text x="130" y="125">Signed journal</text>
+    <text x="130" y="150">Private directory</text>
+    <text x="130" y="175">Catalog + version index</text>
+    <text x="390" y="125">Recipient descriptor</text>
+    <text x="390" y="150">Mailbox delivery</text>
+    <text x="390" y="175">Signed decision</text>
+  </g>
+  <g fill="none" stroke-width="2">
+    <path d="M130 188V196Q130 208 142 208H260" stroke="#ceff00"/>
+    <path d="M390 188V196Q390 208 378 208H260" stroke="#ff9e59"/>
+    <path d="M260 208V226M254 220l6 6 6-6M260 275v17m-6-6 6 6 6-6" stroke="#f4f6ed"/>
+  </g>
+  <circle cx="260" cy="208" r="4" fill="#f4f6ed"/>
+  <rect x="105" y="232" width="310" height="42" fill="#f4f6ed"/>
+  <text x="260" y="259" font-weight="bold" fill="#121512" text-anchor="middle">112-byte manifest capability</text>
+  <g text-anchor="middle">
+    <text x="260" y="317">Manifest + ordered references</text>
+    <path d="M140 329h60v13h-60zM205 329h93v13h-93zM303 329h77v13h-77z" fill="#b7e970"/>
+    <text x="260" y="374" font-weight="bold">Check every block, then length and digest</text>
+  </g>
+</svg>

@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, diff::*, parity::*, recovery::*, *};
 use std::io::{self, Result};
-use steady_backup::{access::*, backup::*, diff::*, parity::*, recovery::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[21; 32]).unwrap());

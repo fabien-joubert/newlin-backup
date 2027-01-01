@@ -6,7 +6,7 @@ struct Lab(PathBuf);
 impl Lab {
     fn new() -> Result<Self> {
         let path = env::temp_dir().join(format!(
-            "steady-names-{}",
+            "newlin-names-{}",
             libsodium_rs::utils::bin2hex(&Owner::generate()?.identity()?)
         ));
         fs::create_dir(&path)?;
@@ -256,17 +256,17 @@ fn invalid_catalog_before_output() -> Result<()> {
 }
 #[test]
 fn crash_at_report_boundary() -> Result<()> {
-    if let Ok(path) = env::var("STEADY_RENAME_CRASH_PATH") {
+    if let Ok(path) = env::var("NEWLIN_RENAME_CRASH_PATH") {
         let root = Path::new(&path);
         let repo = Repository::open_read_only(
             Disk::new(root.join("objects"))?,
             &Owner::from_secret(&[21; 32])?,
         )?;
         let id = repo.latest()?.unwrap().id;
-        let cut = env::var("STEADY_RENAME_CUT").unwrap();
+        let cut = env::var("NEWLIN_RENAME_CUT").unwrap();
         filesystem::fault::CUT.set(Box::leak(cut.into_boxed_str()));
         filesystem::fault::SIMULATE.set(true);
-        repo.restore(id, root.join(env::var("STEADY_RENAME_CUT").unwrap()))?;
+        repo.restore(id, root.join(env::var("NEWLIN_RENAME_CUT").unwrap()))?;
         panic!("missing cut");
     }
     let lab = Lab::new()?;
@@ -283,8 +283,8 @@ fn crash_at_report_boundary() -> Result<()> {
     {
         let result = Command::new(env::current_exe()?)
             .args(["--exact", "backup::tree_tests::crash_at_report_boundary"])
-            .env("STEADY_RENAME_CRASH_PATH", &lab.0)
-            .env("STEADY_RENAME_CUT", step)
+            .env("NEWLIN_RENAME_CRASH_PATH", &lab.0)
+            .env("NEWLIN_RENAME_CUT", step)
             .output()?;
         assert_eq!(result.status.code(), Some(83), "{result:?}");
         let dir = lab.0.join(step);

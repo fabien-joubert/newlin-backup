@@ -29,7 +29,7 @@
 //! | Keep selected backups under a fresh owner key | `repo.compact_snapshots(target, &owner, retention, parity)` | Selected trees and streams, ordering, contents, metadata and times. New repository identity and new IDs. Reissue grants explicitly. Standalone low-level versions, original journal and operation IDs stay only in the source. |
 //!
 //! ```rust,no_run
-//! use steady_backup::{parity::*, recovery::*, *};
+//! use newlin::{parity::*, recovery::*, *};
 //! fn keep_last(repo: &Repository<Disk>, empty: Disk, fresh_key: &Owner)
 //!     -> std::io::Result<CompactionReport> {
 //!     let (copy, report) = repo.compact_snapshots(

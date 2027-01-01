@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 286"
+     role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     font-size="18" fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">The 1,075-byte reference pack</title>
+  <desc id="description">The log and copy manifests both refer to bytes 0 through 63. Empty has no block. The runs manifest points to bytes 737 through 810. The six segments touch without gaps.</desc>
+  <rect width="520" height="286" fill="#191c19"/>
+  <text x="23" y="33" font-weight="bold">Ciphertext offsets</text>
+  <g font-size="16">
+    <rect x="257" y="19" width="15" height="15" fill="#ceff00"/>
+    <text x="279" y="32">Block</text>
+    <rect x="364" y="19" width="15" height="15" fill="#292f29" stroke="#b7e970"/>
+    <text x="386" y="32">Manifest</text>
+  </g>
+  <!-- Scale the complete ciphertext interval but keep labels readable. -->
+  <g transform="translate(23 104) scale(0.44 1)">
+    <path d="M0 0h64v55H0ZM737 0h74v55h-74Z" fill="#ceff00"/>
+    <path d="M64 0H737V55H64ZM811 0H1075V55H811Z" fill="#292f29"/>
+    <path d="M329 0v55M593 0v55" stroke="#b7e970" stroke-width="3"/>
+  </g>
+  <g fill="none" stroke="#b7e970" stroke-width="1.5">
+    <path d="M23 104V88M51.16 104V68M167.76 104V88M283.92 104V88M347.28 104V68M379.84 104V88M496 104V88"/>
+  </g>
+  <g font-size="16" text-anchor="middle">
+    <text x="23" y="81">0</text><text x="51" y="61">64</text>
+    <text x="168" y="81">329</text><text x="284" y="81">593</text>
+    <text x="347" y="61">737</text><text x="380" y="81">811</text>
+    <text x="496" y="81" text-anchor="end">1075</text>
+  </g>
+  <g text-anchor="middle" font-weight="bold" font-size="17">
+    <text x="109" y="138">log</text><text x="226" y="138">copy</text>
+    <text x="316" y="138" font-size="16">empty</text><text x="438" y="138">runs</text>
+  </g>
+  <g fill="none" stroke-width="2" stroke="#ff9e59">
+    <path d="M109 159V176Q109 186 99 186H37M226 159V201Q226 211 216 211H47Q37 211 37 201V165M31 171l6-6 6 6"/>
+    <path d="M438 159V201Q438 211 428 211H374Q364 211 364 201V165M358 171l6-6 6 6"/>
+  </g>
+  <circle cx="37" cy="186" r="3.5" fill="#ff9e59"/>
+  <g text-anchor="middle">
+    <text x="131" y="242" font-weight="bold">One shared block</text>
+    <text x="131" y="264" font-size="16">9 bytes per stream</text>
+    <text x="399" y="242" font-weight="bold">Zstandard</text>
+    <text x="399" y="264" font-size="16">1,024 decoded bytes</text>
+  </g>
+</svg>

@@ -256,7 +256,7 @@ def campaign(verus, module, mutations):
     faults = FAULTS[module]
     outside = TEST_ONLY.get(module, [])
     control = CONTROL[module]
-    with tempfile.TemporaryDirectory(prefix="steady-entries-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="newlin-entries-") as tmp:
         work = Path(tmp)
         tests = path.with_name(f"{module}_tests.rs")
         shutil.copyfile(tests, work / tests.name)

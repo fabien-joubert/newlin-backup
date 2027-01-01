@@ -1,4 +1,5 @@
 """Build the portable V5 manual. Only the files below enter the archive."""
+import argparse
 import html
 from hashlib import sha256
 import posixpath
@@ -15,58 +16,58 @@ import reference
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-NAME = "steady-backup-v5"
+NAME = "newlin-backup-v5"
 OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
-    "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
-    "scripts/manual/guide/features.md": ("Guide", "Features"),
-    "scripts/manual/guide/how-it-works.md": ("Guide", "How it works"),
-    "scripts/manual/guide/use-cases.md": ("Guide", "Use cases"),
-    "scripts/manual/guide/choosing-your-settings.md": ("Guide", "Choosing your settings"),
-    "scripts/manual/guide/backup.md": ("Guide", "Backup"),
-    "scripts/manual/guide/restore.md": ("Guide", "Restore"),
-    "scripts/manual/guide/what-if.md": ("Guide", "What if…?"),
-    "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),
-    "scripts/manual/guide/backends.md": ("Guide", "Backends"),
-    "scripts/manual/guide/performance-and-storage.md": ("Guide", "Performance & storage"),
-    "scripts/manual/guide/faq.md": ("Guide", "FAQ"),
-    "DEPENDENCIES.md": ("Guide", "Dependencies"),
-    "PROOFS.md": ("Reference", "Mathematical proofs"),
-    "API.md": ("Reference", "API Reference"),
+    "docs/guide/introduction.md": ("Guide", "Introduction"),
+    "docs/guide/features.md": ("Guide", "Features"),
+    "docs/guide/how-it-works.md": ("Guide", "How it works"),
+    "docs/guide/use-cases.md": ("Guide", "Use cases"),
+    "docs/guide/choosing-your-settings.md": ("Guide", "Choosing your settings"),
+    "docs/guide/backup.md": ("Guide", "Backup"),
+    "docs/guide/restore.md": ("Guide", "Restore"),
+    "docs/guide/what-if.md": ("Guide", "What if…?"),
+    "docs/guide/guarantees.md": ("Guide", "Guarantees"),
+    "docs/guide/backends.md": ("Guide", "Backends"),
+    "docs/guide/performance-and-storage.md": ("Guide", "Performance & storage"),
+    "docs/guide/faq.md": ("Guide", "FAQ"),
+    "docs/reference/DEPENDENCIES.md": ("Guide", "Dependencies"),
+    "docs/reference/PROOFS.md": ("Reference", "Mathematical proofs"),
+    "docs/reference/API.md": ("Reference", "API Reference"),
 }
 TECHNICAL = {
-    "PREVIEW.md": ("Guide", "Preview a restore"),
-    "RESTORE.md": ("Guide", "Restore a backup"),
-    "NAVIGATION.md": ("Guide", "Browse a snapshot"),
-    "DIFF.md": ("Guide", "Compare backups"),
-    "SALVAGE.md": ("Guide", "Salvage files"),
-    "INTEGRITY.md": ("Guide", "Verify integrity"),
-    "PARITY.md": ("Guide", "Protection & inspection"),
-    "ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
-    "GUARANTEES.md": ("Guide", "Threats & guarantees"),
-    "FORMAT.md": ("Specification", "Storage format"),
-    "READER.md": ("Specification", "Implementing a reader"),
-    "ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
-    "PROOFS.md": ("Reference", "Mathematical proofs"),
-    "PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
-    "AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
-    "NAMING.md": ("Reference", "Restored names & proof"),
-    "PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
-    "VECTORS.md": ("Reference", "Test vectors"),
+    "docs/reference/PREVIEW.md": ("Guide", "Preview a restore"),
+    "docs/reference/RESTORE.md": ("Guide", "Restore a backup"),
+    "docs/reference/NAVIGATION.md": ("Guide", "Browse a snapshot"),
+    "docs/reference/DIFF.md": ("Guide", "Compare backups"),
+    "docs/reference/SALVAGE.md": ("Guide", "Salvage files"),
+    "docs/reference/INTEGRITY.md": ("Guide", "Verify integrity"),
+    "docs/reference/PARITY.md": ("Guide", "Protection & inspection"),
+    "docs/reference/ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
+    "docs/reference/GUARANTEES.md": ("Guide", "Threats & guarantees"),
+    "docs/reference/FORMAT.md": ("Specification", "Storage format"),
+    "docs/reference/READER.md": ("Specification", "Implementing a reader"),
+    "docs/reference/ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
+    "docs/reference/PROOFS.md": ("Reference", "Mathematical proofs"),
+    "docs/reference/PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
+    "docs/reference/AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
+    "docs/reference/NAMING.md": ("Reference", "Restored names & proof"),
+    "docs/reference/PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
+    "docs/reference/VECTORS.md": ("Reference", "Test vectors"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
-    "src/preview/gates.rs", "src/preview/gates_tests.rs", "scripts/manual/preview-run.txt",
-    "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "scripts/manual/naming-run.txt",
+    "src/preview/gates.rs", "src/preview/gates_tests.rs", "docs/evidence/preview-run.txt",
+    "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "docs/evidence/naming-run.txt",
     "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",
-    "scripts/manual/publication-run.txt",
-    "src/disk.rs", "src/durability.rs", "src/durability_tests.rs", "scripts/manual/durability-run.txt",
+    "docs/evidence/publication-run.txt",
+    "src/disk.rs", "src/durability.rs", "src/durability_tests.rs", "docs/evidence/durability-run.txt",
     "src/audit/decision.rs", "src/audit/decision_tests.rs", "src/audit/resume_tests.rs",
-    "src/audit/sampling.rs", "src/audit/sampling_tests.rs", "scripts/manual/audit-run.txt",
+    "src/audit/sampling.rs", "src/audit/sampling_tests.rs", "docs/evidence/audit-run.txt",
     "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",
     "src/parity/weights.rs", "src/parity/weights_tests.rs", "src/parity/codec.rs",
     "src/parity/positions.rs", "src/parity/positions_tests.rs",
-    "src/parity/erasure_tests.rs", "scripts/manual/proof-run.txt", "scripts/manual/parity-run.txt",
+    "src/parity/erasure_tests.rs", "docs/evidence/proof-run.txt", "docs/evidence/parity-run.txt",
 )
 FIXTURES = {
     "tests/fixtures/v5.txt": "1c9db651fce07eb58317655db6d2c8372b9240837452def6498c36bef8ebb68f",
@@ -77,8 +78,8 @@ FIXTURES = {
 def page(source):
     if source == next(iter(GUIDE)):
         return "index.html"
-    if source in ("RESTORE.md", "GUARANTEES.md"):
-        return source[:-3].lower() + "-details.html"
+    if source in ("docs/reference/RESTORE.md", "docs/reference/GUARANTEES.md"):
+        return Path(source).stem.lower() + "-details.html"
     return Path(source).stem.lower() + ".html"
 
 
@@ -99,7 +100,7 @@ def diagrams(source):
         names = (Path(source).stem.lower(),)
     else:
         names = GUIDE_DIAGRAMS.get(Path(source).stem, ())
-    return tuple(f"scripts/manual/figures/{name}.svg" for name in names)
+    return tuple(f"docs/figures/{name}.svg" for name in names)
 
 
 def relative(source, link):
@@ -125,6 +126,9 @@ def check_svg(data):
                 raise ValueError(f"unexpected SVG attribute {key}")
 
 
+NOTICES = {"NOTE": "▪", "INFO": "ⓘ", "WARNING": "▲", "ERROR": "×", "CRITICAL": "!!"}
+
+
 class Chapter(mistune.HTMLRenderer):
     def __init__(self, source, api_types):
         super().__init__(escape=True)
@@ -132,6 +136,18 @@ class Chapter(mistune.HTMLRenderer):
         self.source = source
         self.api_types = api_types
         self.pending_diagrams = set(diagrams(source))
+
+    def block_quote(self, text):
+        # Only the marker is special. Mistune still escapes and renders the body.
+        marker = re.match(r"<p>\[!([A-Z]+)\]\n", text)
+        if not marker:
+            return super().block_quote(text)
+        label = marker[1]
+        if label not in NOTICES:
+            raise ValueError(f"{self.source}: unknown notice {label}")
+        return (f'<div class="notice {label.lower()}" role="note">'
+                f'<strong><span aria-hidden="true">{NOTICES[label]}</span> {label}</strong>'
+                f'<p>{text[marker.end():]}</div>\n')
 
     def image(self, text, url, title=None):
         url = relative(self.source, url)
@@ -147,12 +163,12 @@ class Chapter(mistune.HTMLRenderer):
 
     def block_code(self, code, info=None):
         marked = super().block_code(code, info)
-        if not self.source.startswith("API-"):
+        if not self.source.startswith("docs/reference/API-"):
             return marked
 
         def link_type(match):
             name = match[0]
-            key = "s3-" + name if self.source.startswith("API-s3-") else name
+            key = "s3-" + name if self.source.startswith("docs/reference/API-s3-") else name
             target = self.api_types.get(key, self.api_types.get(name))
             if not target or target == self.source:
                 return name
@@ -177,7 +193,7 @@ class Chapter(mistune.HTMLRenderer):
         path, marker, fragment = url.partition("#")
         if path:
             path = relative(self.source, path)
-        if path in CHAPTERS or path.startswith("API-"):
+        if path in CHAPTERS or path.startswith("docs/reference/API-"):
             path = page(path)
         elif path in FIXTURES or path in PROOF_FILES:
             path = "text/" + path
@@ -236,7 +252,7 @@ def guarantee_matrix(body):
     """Keep the technical matrix in sync with the numbered short guide."""
     before, heading, rest = body.partition('<h2 id="guarantee-matrix">')
     table, end, after = rest.partition("</table>")
-    guide = (HERE / "guide/guarantees.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/guide/guarantees.md").read_text(encoding="utf-8")
     numbers = set(re.findall(r"^\| (\d+) \|", guide, re.M))
     if not heading or not end or not numbers or set(re.findall(r"<td>(\d+) · ", table)) != numbers:
         raise ValueError("guarantee matrix and short guide must cover the same numbers")
@@ -249,7 +265,7 @@ def guarantee_matrix(body):
     return before + heading + table + end + after
 
 
-def render(source, markdown, api_types):
+def render(source, markdown, api_types, *, download=""):
     renderer = Chapter(source, api_types)
     convert = mistune.create_markdown(renderer=renderer, plugins=["table"])
     # Mistune emits inline styles for aligned table cells. Keep the offline
@@ -257,9 +273,9 @@ def render(source, markdown, api_types):
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
     if renderer.pending_diagrams:
         raise ValueError(f"{source}: missing diagrams {sorted(renderer.pending_diagrams)}")
-    if source == "GUARANTEES.md":
+    if source == "docs/reference/GUARANTEES.md":
         body = guarantee_matrix(body)
-    if source == "DEPENDENCIES.md":
+    if source == "docs/reference/DEPENDENCIES.md":
         anchor, label = renderer.sections.pop()
         overview, heading, tail = body.partition(f'<h2 id="{anchor}">{label}</h2>')
         if not heading:
@@ -272,43 +288,42 @@ def render(source, markdown, api_types):
     contents = "".join(f'<a href="#{key}">{text}</a>' for key, text in renderer.sections)
     technical = source in TECHNICAL
     sections = TECHNICAL if technical else GUIDE
-    current = "API.md" if source.startswith("API-") else source
+    current = "docs/reference/API.md" if source.startswith("docs/reference/API-") else source
     index = list(sections).index(current)
     group, title = sections[current]
     next_page = list(sections)[(index + 1) % len(sections)]
     if current != source:
         title = markdown.splitlines()[0].removeprefix("# ")
         group = '<a href="api.html">API Reference</a>'
-        next_page = "API.md"
+        next_page = "docs/reference/API.md"
     next_title = html.escape(sections[next_page][1])
     nav = navigation(current, sections)
     more = ('<a href="index.html">← Simple guide</a>' if technical else
             '<a href="restore-details.html">Technical manual ↗</a>')
     toc = (f'<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>'
            if contents else "")
-    kind = "technical" if technical else "api" if current == "API.md" else "guide"
+    kind = "technical" if technical else "api" if current == "docs/reference/API.md" else "guide"
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'">
-<title>{html.escape(title)} · Steady Backup</title>
+<title>{html.escape(title)} · Newlin</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="{kind}">
 <a class="skip" href="#main">Skip to content</a>
 <div class="layout">
 <header>
-<a class="brand" href="index.html">
-<svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true">
-<path fill="currentColor" d="M1 22l18 9 18-9v6l-18 9-18-9zm0-9 18 9 18-9v6l-18 9-18-9z"/>
-<path fill="#d55b2a" d="M1 10l18-9 18 9-18 9z"/>
-</svg>Steady Backup</a>
-<nav class="chapters" aria-label="Chapters">{nav}</nav>
-<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}</nav></details>
-<div class="edition"><b>Offline manual</b><br>Protocol V5 · Review candidate</div>
+<a class="brand" href="index.html">Newlin</a>
+<span class="motto">Continuity by design.</span>
+<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}{more}{download}</nav></details>
 </header>
+<div class="rail">
+<nav class="chapters" aria-label="Chapters">{nav}</nav>
+<div class="edition">Protocol V5 · Under review</div>
+</div>
 <main id="main">
 <div class="overline"><span>{index + 1:02} / {len(sections):02}</span> {group}</div>
 <article>{body}</article>
@@ -317,7 +332,7 @@ def render(source, markdown, api_types):
 <aside>
 {toc}
 <div class="resources">
-{more}
+{download}{more}
 <a href="text/{source}">Markdown source ↗</a>
 <a href="text/LICENSE.txt">MPL-2.0 ↗</a>
 </div>
@@ -328,8 +343,8 @@ def render(source, markdown, api_types):
 """.encode()
 
 
-def build():
-    files = {"style.css": (HERE / "style.css").read_bytes(),
+def build(pages=False):
+    files = {"style.css": (ROOT / "docs/style.css").read_bytes(),
              "text/LICENSE.txt": (ROOT / "LICENSE").read_bytes()}
     for path in PROOF_FILES:
         files["text/" + path] = (ROOT / path).read_bytes()
@@ -338,11 +353,13 @@ def build():
         if sha256(data).hexdigest() != digest:
             raise ValueError(f"{name}: reference bytes have changed")
         files["text/" + name] = data
-    generated = reference.generate()
+    generated = {"docs/reference/" + key: value for key, value in reference.generate().items()}
     # Resolve short type names in Rust signatures.
-    api_types = {name[4:-3]: name for name in generated if name.startswith("API-")}
+    api_types = {Path(name).stem.removeprefix("API-"): name for name in generated
+                 if name.startswith("docs/reference/API-")}
     for qualified, target in list(api_types.items()):
         api_types.setdefault(qualified.rsplit("-", 1)[-1], target)
+    web_pages = {}
     for source in dict.fromkeys([*CHAPTERS, *generated]):
         # Keep historical qualification logs and repository-only links in Git.
         markdown = generated.get(source) or (ROOT / source).read_text(encoding="utf-8")
@@ -356,6 +373,9 @@ def build():
         if page(source) in files:
             raise ValueError(f"duplicate page for {source}")
         files[page(source)] = render(source, chapter, api_types)
+        if pages:
+            download = f'<a href="{NAME}.zip" download>Download ZIP ↓</a>'
+            web_pages[page(source)] = render(source, chapter, api_types, download=download)
     validate(files)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     # Write only the manifest, even if a previous local build left other files.
@@ -365,8 +385,20 @@ def build():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+    if pages:
+        # The download belongs only on the website. Keep every ZIP link local.
+        site = ROOT / "dist/pages"
+        files.update(web_pages)
+        files[NAME + ".zip"] = OUTPUT.with_suffix(".zip").read_bytes()
+        validate(files)
+        for name, data in files.items():
+            target = site / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     print(f"Checked the guide, {len(generated) - 2} API items and {len(TECHNICAL)} technical chapters. Open {OUTPUT / 'index.html'}")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pages", action="store_true", help="also stage the site with a ZIP download")
+    build(parser.parse_args().pages)

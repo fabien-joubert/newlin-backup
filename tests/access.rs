@@ -1,7 +1,7 @@
 mod common;
 use common::Memory;
+use newlin::{access::*, store::*, *};
 use std::io::{self, Result};
-use steady_backup::{access::*, store::*, *};
 
 #[test]
 fn offline_scope() -> Result<()> {

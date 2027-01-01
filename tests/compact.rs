@@ -1,11 +1,11 @@
 #[allow(dead_code)]
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 use std::{
     fs,
     io::{self, Result},
 };
-use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[50; 32]).unwrap());
@@ -206,7 +206,7 @@ fn fail_closed_on_invalid_target_selection_or_interruption() -> Result<()> {
 #[test]
 fn disk_retention_preserves_empty_dirs_and_timestamps() -> Result<()> {
     let root = std::env::temp_dir().join(format!(
-        "steady-compact-{}",
+        "newlin-compact-{}",
         libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
     ));
     fs::create_dir(&root)?;

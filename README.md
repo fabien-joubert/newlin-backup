@@ -1,14 +1,18 @@
-# steady-backup
+# Newlin
 
-[![CI](https://github.com/fabien-joubert/steady-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/steady-backup/actions/workflows/ci.yml)
+**Continuity by design.**
+
+[![CI](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml)
 
 A Rust library for encrypted, self-contained backups on disk or S3-compatible storage. Keep the repository and the original secret. You can restore or append from a fresh machine without a local database.
 
-See [Features](scripts/manual/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](scripts/manual/guide/how-it-works.md) follows a file from its first backup to recovery after damage.
+[Read the manual](https://fabien-joubert.github.io/newlin-backup/) · [Download the offline ZIP](https://fabien-joubert.github.io/newlin-backup/newlin-backup-v5.zip) · [Rust API](https://fabien-joubert.github.io/newlin-backup/api.html)
 
-CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
+See [Features](docs/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](docs/guide/how-it-works.md) follows a file from its first backup to recovery after damage. [Why Newlin?](docs/guide/faq.md#why-is-it-called-newlin) explains the name.
 
-**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](GUARANTEES.md) and [project scope](WONTDO.md).
+CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](docs/reference/GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
+
+**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](docs/reference/GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](docs/reference/GUARANTEES.md) and [project scope](docs/reference/WONTDO.md).
 
 ## Installation
 
@@ -16,15 +20,17 @@ Rust 1.90 or later and a native C toolchain for libsodium are required. For a ch
 
 ```toml
 [dependencies]
-steady-backup = { path = "../steady-backup" }
+newlin = { path = "../newlin-backup" }
 ```
+
+Upgrading from Steady Backup on V5? Change the dependency name to `newlin` and replace `steady_backup::` with `newlin::` in your imports. Keep your existing owner key and repository. No data conversion is needed for this rename.
 
 ## Everyday API
 
 Create a private empty directory for the store. Call `Repository::init` once, then `Repository::open` to append or `Repository::open_read_only` to read. A writer also supports all read operations.
 
 ```rust,no_run
-use steady_backup::{backup::*, *};
+use newlin::{backup::*, *};
 use std::path::Path;
 fn save(repo: &mut RepositoryWriter<Disk>, source: &Path) -> Result<BackupReceipt, BackupError> {
     repo.backup(source)
@@ -48,16 +54,16 @@ The crate root exposes `Owner`, repository handles, local storage, IDs and snaps
 
 | Module | Purpose |
 | --- | --- |
-| `backup` | [Diagnose sources](scripts/manual/guide/backup.md), publish trees and named streams, manage retries and compression |
-| `browse` | [Look up paths](NAVIGATION.md), page through folders and stream entries |
-| `restore` | [Preview](PREVIEW.md), [restore, resume and verify](RESTORE.md) files and trees |
-| `diff` | [Compare files, snapshots or histories](DIFF.md) |
-| `audit` | [Check integrity](INTEGRITY.md), sample data and issue verification receipts |
-| `parity` | [Configure and inspect protection](PARITY.md) and report reconstruction |
-| `recovery` | [Salvage files](SALVAGE.md), repair a copy or compact into a fresh store |
-| `access` | [Manage keys and reader grants](GUARANTEES.md#authority-and-access) |
+| `backup` | [Diagnose sources](docs/guide/backup.md), publish trees and named streams, manage retries and compression |
+| `browse` | [Look up paths](docs/reference/NAVIGATION.md), page through folders and stream entries |
+| `restore` | [Preview](docs/reference/PREVIEW.md), [restore, resume and verify](docs/reference/RESTORE.md) files and trees |
+| `diff` | [Compare files, snapshots or histories](docs/reference/DIFF.md) |
+| `audit` | [Check integrity](docs/reference/INTEGRITY.md), sample data and issue verification receipts |
+| `parity` | [Configure and inspect protection](docs/reference/PARITY.md) and report reconstruction |
+| `recovery` | [Salvage files](docs/reference/SALVAGE.md), repair a copy or compact into a fresh store |
+| `access` | [Manage keys and reader grants](docs/reference/GUARANTEES.md#authority-and-access) |
 | `store` | Storage traits, bounds and optional external anchors |
-| `s3` | [S3-compatible storage](scripts/manual/guide/backends.md) with the optional `s3` feature |
+| `s3` | [S3-compatible storage](docs/guide/backends.md) with the optional `s3` feature |
 
 Use `repo.restore(id, directory)` for a tree, `repo.restore((id, name), writer)` for a named stream, or `repo.restore(version, writer)` for a version. Use `restore_reported` for integrity events. For one file in a large indexed snapshot, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`.
 
@@ -66,7 +72,7 @@ Use `repo.restore(id, directory)` for a tree, `repo.restore((id, name), writer)`
 Generate an `Owner` once per repository. Persist its 32-byte seed securely **before** calling `init`. An application can restore the same authority with `Owner::from_secret`. This example takes an already saved owner key. The test harness uses an ephemeral key for disposable data.
 
 ```rust
-use steady_backup::{Owner, Disk, Repository, backup::Stream};
+use newlin::{Owner, Disk, Repository, backup::Stream};
 use std::{io::Result, path::Path};
 
 fn example(base: &Path, owner: &Owner) -> Result<()> {
@@ -93,7 +99,7 @@ fn example(base: &Path, owner: &Owner) -> Result<()> {
     Ok(())
 }
 # fn main() -> Result<()> {
-# let dir = std::env::temp_dir().join(format!("steady-doc-{}", std::process::id()));
+# let dir = std::env::temp_dir().join(format!("newlin-doc-{}", std::process::id()));
 # std::fs::create_dir(&dir)?;
 # std::fs::create_dir(dir.join("objects"))?;
 # std::fs::create_dir(dir.join("documents"))?;
@@ -104,7 +110,7 @@ fn example(base: &Path, owner: &Owner) -> Result<()> {
 # }
 ```
 
-**After an interrupted `init`**, try `open` with the saved key. If it succeeds, use that repository. Only retry `init` in a confirmed empty directory or S3 prefix. Preserve any partial destination for inspection. A failed read cannot establish emptiness. See [initialization and recovery](GUARANTEES.md#initialization-and-recovery).
+**After an interrupted `init`**, try `open` with the saved key. If it succeeds, use that repository. Only retry `init` in a confirmed empty directory or S3 prefix. Preserve any partial destination for inspection. A failed read cannot establish emptiness. See [initialization and recovery](docs/reference/GUARANTEES.md#initialization-and-recovery).
 
 ### Using S3 directly
 
@@ -113,7 +119,7 @@ With the `s3` feature, supply the endpoint, region, bucket, prefix and URL style
 ```rust,no_run
 # #[cfg(feature = "s3")]
 # mod example {
-use steady_backup::{Owner, Repository, SnapshotInfo, s3};
+use newlin::{Owner, Repository, SnapshotInfo, s3};
 use std::{io::Result, path::Path};
 
 fn append(
@@ -130,11 +136,11 @@ fn append(
 # fn main() {}
 ```
 
-Use a dedicated prefix with conditional creates, readback and ordered listing. Keep credentials and signed URLs private. See [storage requirements](GUARANTEES.md#durability-and-recovery).
+Use a dedicated prefix with conditional creates, readback and ordered listing. Keep credentials and signed URLs private. See [storage requirements](docs/reference/GUARANTEES.md#durability-and-recovery).
 
 ## Offline V5 manual
 
-Open `index.html` in the extracted `steady-backup-v5` CI artifact. It includes the [guide](scripts/manual/guide/introduction.md), [format](FORMAT.md), [reader specification](READER.md), [complexities](ALGORITHMS.md), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
+Open `index.html` in the extracted `newlin-backup-v5` CI artifact. It includes the [guide](docs/guide/introduction.md), [format](docs/reference/FORMAT.md), [reader specification](docs/reference/READER.md), [complexities](docs/reference/ALGORITHMS.md), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
 
 Build with Rust 1.95.0 and Python 3.10 or later. On Windows use `Scripts/python.exe` in the virtual environment.
 
@@ -144,9 +150,11 @@ target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/r
 target/manual-env/bin/python scripts/manual/build.py
 ```
 
-Open `dist/steady-backup-v5/index.html` or extract `dist/steady-backup-v5.zip`. The builder checks local links, section anchors and the standalone diagrams.
+Open `dist/newlin-backup-v5/index.html` or extract `dist/newlin-backup-v5.zip`. The builder checks local links, section anchors and the standalone diagrams.
 
-- `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](scripts/manual/dependencies.json) to explain a package. A missing reason leaves the cell empty.
+The [documentation sources](docs/README.md) serve both editions. Add `--pages` to the build command to stage the public site in `dist/pages/`, including the ZIP. GitHub Actions deploys that edition after the manual checks pass on a push to `main`.
+
+- `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](docs/dependencies.json) to explain a package. A missing reason leaves the cell empty.
 - `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](scripts/manual/reference.py) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
 
 ## Rehearse a restore on your storage
@@ -154,11 +162,11 @@ Open `dist/steady-backup-v5/index.html` or extract `dist/steady-backup-v5.zip`. 
 Use a frozen, representative copy of a supported tree and a **separate private scratch directory**. Both directories must already exist and must be disjoint. Give the test exclusive use of the tree and scratch location. Allow space for two complete protected stores and one plaintext restore. Use an encrypted scratch volume for sensitive inputs. The test creates a random private subdirectory and an ephemeral key. It checks the source repository, copies it with `repair`, reopens the copy and compares every restored file, directory and byte with the input. It never uses an existing backup or its keys.
 
 ```sh
-STEADY_TRIAL_SOURCE=/path/to/frozen-copy STEADY_TRIAL_SCRATCH=/private/scratch \
+NEWLIN_TRIAL_SOURCE=/path/to/frozen-copy NEWLIN_TRIAL_SCRATCH=/private/scratch \
   cargo test --locked --release --test field representative_tree -- --ignored --exact --nocapture
 ```
 
-The test removes its own subdirectory on normal completion, including returned errors. An abrupt stop may leave plaintext files under `steady-trial-*`. Errors can include source paths. Keep logs private. The printed stored size counts object payloads in the primary copy. This exercise cannot validate crash durability, hardware behavior or long-term retention.
+The test removes its own subdirectory on normal completion, including returned errors. An abrupt stop may leave plaintext files under `newlin-trial-*`. Errors can include source paths. Keep logs private. The printed stored size counts object payloads in the primary copy. This exercise cannot validate crash durability, hardware behavior or long-term retention.
 
 ## Reproduce
 
@@ -173,12 +181,12 @@ cargo test --locked --release --test scale read_latency -- --ignored --nocapture
 cargo test --locked --release --test scale levels -- --ignored --nocapture
 cargo test --locked --release --test scale million -- --ignored --exact --nocapture
 cargo test --locked --release --test scale two_million_protected_files -- --ignored --exact --nocapture
-STEADY_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- --ignored --nocapture
+NEWLIN_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- --ignored --nocapture
 ```
 
 ### Mathematical proofs and mutation tests
 
-The [proofs](PROOFS.md) cover V5 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](PARITY-PROOF.md) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V5 parity. The [audit proofs](AUDIT-PROOF.md) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](PUBLICATION-PROOF.md) covers initialization, journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
+The [proofs](docs/reference/PROOFS.md) cover V5 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](docs/reference/PARITY-PROOF.md) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V5 parity. The [audit proofs](docs/reference/AUDIT-PROOF.md) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](docs/reference/PUBLICATION-PROOF.md) covers initialization, journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
 
 ```sh
 cargo test --locked --release --lib pack::

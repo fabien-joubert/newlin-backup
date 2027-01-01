@@ -24,8 +24,8 @@ def generate():
     subprocess.run(["cargo", "doc", "--locked", "--all-features", "--no-deps", "--lib"],
                    check=True, cwd=ROOT)
     target = Path(metadata["target_directory"]) / os.environ.get("CARGO_BUILD_TARGET", "")
-    pages = api(target / "doc" / "steady_backup")
-    reasons = json.loads((HERE / "dependencies.json").read_text(encoding="utf-8"))
+    pages = api(target / "doc" / "newlin")
+    reasons = json.loads((ROOT / "docs/dependencies.json").read_text(encoding="utf-8"))
     pages["DEPENDENCIES.md"] = dependencies(metadata, reasons)
     return pages
 
@@ -56,7 +56,7 @@ def dependencies(metadata, reasons):
 
     return "\n".join([
         "# Dependencies", "",
-        f"Steady Backup {package['version']} uses {len(primary)} direct Rust dependencies across "
+        f"Newlin {package['version']} uses {len(primary)} direct Rust dependencies across "
         "all platforms, optional S3 support and tests. Cargo supplies the versions from `Cargo.lock`.",
         "", "| Package | Version | Used for | Why |", "| --- | --- | --- | --- |", *primary,
         "", f"## Indirect dependencies ({len(indirect)})", "",
@@ -135,7 +135,7 @@ class Rustdoc(HTMLParser):
         elif tag == "a" and self.current and "src" in classes:
             # Derive expansions point at a single attribute line. Handwritten
             # methods have their own source range in this crate.
-            self.current.local = bool(re.search(r"/src/steady_backup/.*#\d+-\d+$", a["href"]))
+            self.current.local = bool(re.search(r"/src/newlin/.*#\d+-\d+$", a["href"]))
         elif tag == "h4" and self.current and "code-header" in classes:
             self.start_capture(tag, "signature")
         elif tag == "div" and "docblock" in classes and self.current and not self.current.summary:
@@ -256,8 +256,8 @@ def api(directory):
         groups.setdefault(group, []).append(f"| [`{name}`]({target}) | {description} |")
 
     lines = ["# API Reference", "",
-             "Public Rust API of `steady_backup`, generated with all features. Select a name to see "
-             "its signature, guarantees and costs. Names are relative to `steady_backup`. "
+             "Public Rust API of `newlin`, generated with all features. Select a name to see "
+             "its signature, guarantees and costs. Names are relative to `newlin`. "
              "Enable the `s3` feature for remote storage.", "",
              "[Create a repository](API-Repository.md#init) · "
              "[Diagnose](API-Repository.md#diagnose_tree) · [Back up](API-RepositoryWriter.md#backup) · "

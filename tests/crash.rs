@@ -1,9 +1,9 @@
+use newlin::{access::*, backup::*, parity::*, store::*, *};
 use std::{
     fs,
     io::{Cursor, Result},
     process::Command,
 };
-use steady_backup::{access::*, backup::*, parity::*, store::*, *};
 
 struct Cut(Disk, u8, bool);
 impl WriteStore for Cut {
@@ -35,13 +35,13 @@ const INPUT: &[u8] = b"only disposable test data";
 
 #[test]
 fn crash_writer() -> Result<()> {
-    let Some(path) = std::env::var_os("STEADY_FIXTURE_CHILD") else {
+    let Some(path) = std::env::var_os("NEWLIN_FIXTURE_CHILD") else {
         return Ok(());
     };
     let path = std::path::PathBuf::from(path);
     let owner = Owner::from_secret(&fs::read(path.join("test.seed"))?.try_into().unwrap())?;
 
-    let cut = std::env::var("STEADY_CUT").unwrap();
+    let cut = std::env::var("NEWLIN_CUT").unwrap();
     let mut r = RepositoryWriter::open(
         Cut(
             Disk::new(path.join("objects"))?,
@@ -73,8 +73,8 @@ fn process_restart() -> Result<()> {
         fs::write(root.join("test.seed"), key)?;
         let outcome = Command::new(std::env::current_exe()?)
             .args(["--exact", "crash_writer"])
-            .env("STEADY_FIXTURE_CHILD", &root)
-            .env("STEADY_CUT", cut)
+            .env("NEWLIN_FIXTURE_CHILD", &root)
+            .env("NEWLIN_CUT", cut)
             .output()?;
         assert_eq!(
             outcome.status.code(),
@@ -147,12 +147,12 @@ fn publish_three(repo: &mut RepositoryWriter<impl WriteStore>) -> Result<Snapsho
 
 #[test]
 fn crash_snapshot_child() -> Result<()> {
-    let Some(path) = std::env::var_os("STEADY_CUT_SNAPSHOT") else {
+    let Some(path) = std::env::var_os("NEWLIN_CUT_SNAPSHOT") else {
         return Ok(());
     };
     let store = CrashStore {
         disk: Disk::new(path)?,
-        cut: std::env::var("STEADY_CUT").unwrap(),
+        cut: std::env::var("NEWLIN_CUT").unwrap(),
         pages: Default::default(),
     };
     let parity = matches!(
@@ -176,7 +176,7 @@ fn observe_before_retry() -> Result<()> {
         let parity = matches!(cut.as_bytes()[0], b'y' | b'k' | b'b' | b'q' | b'j' | b'i');
         let committed = parity || cut == "c1";
         let root = std::env::temp_dir().join(format!(
-            "steady-cut-{}",
+            "newlin-cut-{}",
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
         ));
         fs::create_dir(&root)?;
@@ -186,8 +186,8 @@ fn observe_before_retry() -> Result<()> {
         drop(repo);
         let outcome = Command::new(std::env::current_exe()?)
             .args(["--exact", "crash_snapshot_child"])
-            .env("STEADY_CUT_SNAPSHOT", &root)
-            .env("STEADY_CUT", cut)
+            .env("NEWLIN_CUT_SNAPSHOT", &root)
+            .env("NEWLIN_CUT", cut)
             .output()?;
         assert_eq!(
             outcome.status.code(),

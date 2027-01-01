@@ -1,5 +1,5 @@
+use newlin::{access::*, backup::*, browse::*, diff::*, store::*, *};
 use std::fs;
-use steady_backup::{access::*, backup::*, browse::*, diff::*, store::*, *};
 struct Lab(std::path::PathBuf);
 impl Lab {
     fn new() -> Self {

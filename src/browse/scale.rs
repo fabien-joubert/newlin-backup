@@ -220,14 +220,14 @@ fn audit(path: &Path, n: u64) -> Result<()> {
     Ok(())
 }
 fn run(test: &str, n: u64, children: u64) -> Result<()> {
-    if let Some(path) = env::var_os("STEADY_NAVIGATION_READ") {
-        if env::var_os("STEADY_AUDIT_CHILD").is_some() {
+    if let Some(path) = env::var_os("NEWLIN_NAVIGATION_READ") {
+        if env::var_os("NEWLIN_AUDIT_CHILD").is_some() {
             return audit(Path::new(&path), n);
         }
         return read(Path::new(&path), n, n - children);
     }
     let dir = Scratch(env::temp_dir().join(format!(
-        "steady-nav-{}",
+        "newlin-nav-{}",
         libsodium_rs::utils::bin2hex(&Owner::generate()?.identity()?)
     )));
     fs::create_dir(&dir.0)?;
@@ -247,13 +247,13 @@ fn run(test: &str, n: u64, children: u64) -> Result<()> {
             child.arg("-l").arg(env::current_exe()?);
         }
         if integrity {
-            child.env("STEADY_AUDIT_CHILD", "1");
+            child.env("NEWLIN_AUDIT_CHILD", "1");
         } else {
-            child.env_remove("STEADY_AUDIT_CHILD");
+            child.env_remove("NEWLIN_AUDIT_CHILD");
         }
         let result = child
             .args(["--include-ignored", "--exact", test, "--nocapture"])
-            .env("STEADY_NAVIGATION_READ", &dir.0)
+            .env("NEWLIN_NAVIGATION_READ", &dir.0)
             .output()?;
         let stdout = String::from_utf8_lossy(&result.stdout);
         println!("{stdout}{}", String::from_utf8_lossy(&result.stderr));

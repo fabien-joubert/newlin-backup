@@ -3,8 +3,8 @@ mod alternate;
 mod exchange;
 mod navigation;
 
+use newlin::{access::*, backup::*, diff::*, parity::*, store::*, *};
 use std::{fs, io::Result};
-use steady_backup::{access::*, backup::*, diff::*, parity::*, store::*, *};
 
 #[test]
 #[ignore = "requires a fixture after exchange::read"]

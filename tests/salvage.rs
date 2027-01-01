@@ -1,12 +1,12 @@
 #[allow(dead_code)]
 mod common;
 use common::Memory;
+use newlin::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 use std::{
     fs,
     io::{self, Result},
     path::PathBuf,
 };
-use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 static KEY: std::sync::LazyLock<Owner> =
     std::sync::LazyLock::new(|| Owner::from_secret(&[36; 32]).unwrap());
 fn save(w: &mut RepositoryWriter<impl WriteStore>, name: &str, mut bytes: &[u8]) -> Result<Id> {
@@ -25,7 +25,7 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Result<Self> {
         let dir = std::env::temp_dir().join(format!(
-            "steady-rescue-{}-{:?}",
+            "newlin-rescue-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

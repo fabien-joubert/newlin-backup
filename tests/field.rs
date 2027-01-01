@@ -1,5 +1,6 @@
 //! Opt-in rehearsal for a frozen, representative tree on a private volume.
 //! No application keys or existing backup repository are used.
+use newlin::{access::*, backup::*, parity::*, *};
 use std::{
     env,
     fs::{self, File},
@@ -7,11 +8,10 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use steady_backup::{access::*, backup::*, parity::*, *};
 
 fn private_child(parent: &Path) -> Result<PathBuf> {
     let path = parent.join(format!(
-        "steady-trial-{}",
+        "newlin-trial-{}",
         libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
     ));
     #[cfg(unix)]
@@ -138,7 +138,7 @@ fn rehearse(source: &Path, scratch: &Path) -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires STEADY_TRIAL_SOURCE and STEADY_TRIAL_SCRATCH on private storage"]
+#[ignore = "requires NEWLIN_TRIAL_SOURCE and NEWLIN_TRIAL_SCRATCH on private storage"]
 fn representative_tree() -> Result<()> {
     let path = |var| {
         env::var_os(var)
@@ -147,8 +147,8 @@ fn representative_tree() -> Result<()> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing trial directory"))
     };
     rehearse(
-        &path("STEADY_TRIAL_SOURCE")?,
-        &path("STEADY_TRIAL_SCRATCH")?,
+        &path("NEWLIN_TRIAL_SOURCE")?,
+        &path("NEWLIN_TRIAL_SCRATCH")?,
     )
 }
 

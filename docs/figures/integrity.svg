@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 410" role="img"
+     aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif"
+     fill="#f4f6ed" stroke-linecap="round" stroke-linejoin="round">
+  <title id="title">Checking one three-block file with a missing middle block</title>
+  <desc id="description">Structure checks the authenticated manifest. Integrity reads the blocks and detects the missing B. Recoverability reconstructs B with parity and checks all three blocks in order against the original length and digest. The source remains damaged.</desc>
+  <rect width="640" height="410" fill="#191c19"/>
+  <g font-size="12" font-weight="bold" letter-spacing="1.2">
+    <text x="24" y="33">01   STRUCTURE</text>
+    <text x="24" y="137">02   INTEGRITY</text>
+    <text x="24" y="256">03   RECOVERABILITY</text>
+  </g>
+  <g fill="none" stroke="#b7c3b4" stroke-width="1.5">
+    <path d="M22 104H618M22 222H618" stroke-dasharray="3 5"/>
+    <path d="M405 79V108H270V146M405 108V146M405 108H540V146"/>
+    <path d="M266 141L270 146L274 141M401 141L405 146L409 141M536 141L540 146L544 141"/>
+    <path d="M270 187V278M540 187V278M270 313V329H540V313M405 313V346"/>
+    <path d="M401 341L405 346L409 341"/>
+  </g>
+  <rect x="216" y="25" width="378" height="54" fill="#ceff00"/>
+  <g text-anchor="middle" fill="#121512">
+    <text x="405" y="47" font-size="15" font-weight="bold">Authenticated manifest</text>
+    <text x="405" y="65" font-size="13">A, B, C   ·   length   ·   file digest</text>
+  </g>
+  <g font-size="14">
+    <text x="24" y="59">References and</text><text x="24" y="77">bounds agree.</text>
+    <text x="24" y="163">The source is</text><text x="24" y="181" fill="#ff9e59" font-weight="bold">damaged.</text>
+    <text x="24" y="283">Use the surviving</text><text x="24" y="301">units and parity.</text>
+    <text x="24" y="363">The source still</text><text x="24" y="381">needs attention.</text>
+  </g>
+  <g fill="#292f29" stroke="#819e48">
+    <rect x="216" y="149" width="108" height="38"/>
+    <rect x="486" y="149" width="108" height="38"/>
+    <rect x="216" y="278" width="108" height="35"/>
+    <rect x="486" y="278" width="108" height="35"/>
+  </g>
+  <rect x="351" y="149" width="108" height="38" fill="#50301e" stroke="#ff9e59" stroke-dasharray="4 3"/>
+  <rect x="346" y="235" width="118" height="26" fill="#50301e"/>
+  <path d="M405 261V275M401 271L405 275L409 271" fill="none" stroke="#ff9e59" stroke-width="1.8"/>
+  <rect x="351" y="278" width="108" height="35" fill="#50301e" stroke="#c07639"/>
+  <rect x="216" y="348" width="378" height="45" fill="#ceff00"/>
+  <g text-anchor="middle" font-weight="bold" font-size="14">
+    <text x="270" y="173">A</text><text x="405" y="173" fill="#ff9e59">B missing</text><text x="540" y="173">C</text>
+    <text x="405" y="253" fill="#ff9e59">Decode</text>
+    <text x="270" y="301">A</text><text x="405" y="301" fill="#ff9e59">B rebuilt</text><text x="540" y="301">C</text>
+    <text x="405" y="376" fill="#121512">Ordered length and digest match</text>
+  </g>
+</svg>
