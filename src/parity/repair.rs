@@ -11,25 +11,123 @@ pub(crate) struct Rescue<'a> {
 }
 impl<'a> Rescue<'a> {
     pub fn new(sources: &'a [&'a dyn ReadStore], owner: &'a ViewKey, head: Snapshot) -> Self {
-        let mut catalogs = Vec::new();
-        let mut observer = Observer::new(head, CheckScope::Repository, None);
-        for (i, s) in sources.iter().enumerate() {
-            match Catalog::find(*s, owner, head) {
-                Ok(Some(c)) => catalogs.push((i, c)),
-                Ok(None) => {}
-                Err(_) => {
-                    let _ = observer.damage("q", Damage::Unreadable);
-                }
-            }
-        }
-        catalogs.sort_by_key(|(_, c)| std::cmp::Reverse((c.dir.head.sequence, c.dir.level)));
-        Self {
+        let mut rescue = Self {
             sources,
-            catalogs,
+            catalogs: Vec::new(),
             owner,
             head,
-            observer: Mutex::new(observer),
+            observer: Mutex::new(Observer::new(head, CheckScope::Repository, None)),
+        };
+        for (i, source) in sources.iter().enumerate() {
+            let mut failed = BTreeSet::new();
+            let catalog = match rescue.latest(*source, &mut failed) {
+                Ok(c) => c,
+                Err(_) => {
+                    let observer = rescue.observer.get_mut().expect("new observer");
+                    let _ = observer.damage("q", Damage::Unreadable);
+                    rescue.fallback(*source, None, &mut failed, Some)
+                }
+            };
+            if let Some(c) = catalog {
+                rescue.catalogs.push((i, c));
+            }
         }
+        rescue
+            .catalogs
+            .sort_by_key(|(_, c)| std::cmp::Reverse((c.dir.head.sequence, c.dir.level)));
+        rescue
+    }
+
+    // Only authenticated journal links may move the pin back. A directory
+    // signed by the same owner can still belong to a different branch.
+    fn history<T>(&self, floor: u64, mut visit: impl FnMut(Snapshot) -> Option<T>) -> Option<T> {
+        let mut pin = self.head;
+        positions::descend(floor, pin.sequence, &mut |n| {
+            if n != pin.sequence {
+                let (_, root) = self
+                    .sources
+                    .iter()
+                    .find_map(|s| {
+                        read::open_root(
+                            *s,
+                            self.owner,
+                            pin.sequence,
+                            self.head.sequence,
+                            Some(pin),
+                            &mut Vec::new(),
+                        )
+                        .ok()
+                    })
+                    .ok_or(())?;
+                pin.digest = root.previous;
+                pin.sequence = n;
+            }
+            Ok::<_, ()>(visit(pin))
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn latest(
+        &self,
+        source: &dyn ReadStore,
+        failed: &mut BTreeSet<(Parity, Id)>,
+    ) -> Result<Option<Catalog>> {
+        let Some(dir) = Directory::find(source, self.owner, self.head)? else {
+            return Ok(None);
+        };
+        let expected = self.history(dir.head.sequence - 1, |pin| {
+            (pin.sequence == dir.head.sequence).then_some(pin)
+        });
+        if expected != Some(dir.head) {
+            return Err(invalid("unrelated protection history"));
+        }
+        Catalog::load_skipping(source, self.owner, dir, failed).map(Some)
+    }
+
+    // On a failed load keep the best intact catalog for copying. On a
+    // failed reconstruction try one alternative at a time for bytes only.
+    fn fallback<T>(
+        &self,
+        source: &dyn ReadStore,
+        tried: Option<&Catalog>,
+        failed: &mut BTreeSet<(Parity, Id)>,
+        mut accept: impl FnMut(Catalog) -> Option<T>,
+    ) -> Option<T> {
+        let mut seen = BTreeSet::new();
+        if let Some(c) = tried {
+            seen.extend(c.pages.iter().map(|p| p.0));
+        }
+        // A stale listing may have selected a valid but older catalog. Search
+        // from the requested head so no intermediate protection is skipped.
+        self.history(0, |pin| {
+            for level in LEVELS {
+                if tried.is_some_and(|c| c.dir.head == pin && level > c.dir.level) {
+                    continue;
+                }
+                // One copy may be authentic but belong to another branch.
+                let mut tails = BTreeSet::new();
+                for i in 0..COPIES {
+                    let name = root_name(pin.sequence, level, i);
+                    if let Ok((Some(raw), _)) = read::candidate(source, &name)
+                        && let Ok(dir) = Directory::parse(self.owner, pin.sequence, level, &raw)
+                        && dir.head == pin
+                        && tails.insert(dir.tail)
+                        // Immutable suffixes contain exactly the groups already tried.
+                        && !seen.contains(&dir.tail)
+                        && let Ok(c) = Catalog::load_skipping(source, self.owner, dir, failed)
+                    {
+                        if tried.is_some() {
+                            seen.extend(c.pages.iter().map(|p| p.0));
+                        }
+                        if let Some(value) = accept(c) {
+                            return Some(value);
+                        }
+                    }
+                }
+            }
+            None
+        })
     }
     pub fn replica(&self, name: &str, damage: Damage) -> Result<()> {
         let mut obs = self
@@ -73,6 +171,15 @@ impl<'a> Rescue<'a> {
         };
         for (_, catalog) in &self.catalogs {
             if let Some(raw) = recover(catalog) {
+                return Ok(Some(raw));
+            }
+        }
+        for (i, catalog) in &self.catalogs {
+            if let Some(raw) =
+                self.fallback(self.sources[*i], Some(catalog), &mut BTreeSet::new(), |c| {
+                    recover(&c)
+                })
+            {
                 return Ok(Some(raw));
             }
         }

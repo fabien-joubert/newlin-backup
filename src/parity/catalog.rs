@@ -288,12 +288,32 @@ pub(super) fn read_page(
 }
 impl Catalog {
     pub fn load(store: &dyn ReadStore, owner: &ViewKey, dir: Directory) -> Result<Self> {
+        Self::load_skipping(store, owner, dir, &mut BTreeSet::new())
+    }
+    // When many directories share an unreadable page, each linked prefix
+    // leading to it also fails at this rate. Only memoize page failures:
+    // duplicate members and head bindings depend on the complete directory.
+    pub fn load_skipping(
+        store: &dyn ReadStore,
+        owner: &ViewKey,
+        dir: Directory,
+        failed: &mut BTreeSet<(Parity, Id)>,
+    ) -> Result<Self> {
         let mut pages = Vec::new();
         let mut offsets = Vec::new();
         let mut groups = Vec::new();
         let mut members = BTreeMap::new();
-        for page in dir.pages(store, owner) {
-            let page = page?;
+        let mut cursor = dir.pages(store, owner);
+        while cursor.next_id() != [0; 32] {
+            let id = cursor.next_id();
+            let page = if failed.contains(&(dir.level, id)) {
+                Err(invalid("unreadable protection suffix"))
+            } else {
+                cursor.decode(None)
+            }
+            .inspect_err(|_| {
+                failed.extend(cursor.seen.iter().map(|&id| (dir.level, id)));
+            })?;
             pages.push((page.id, page.size));
             offsets.push(groups.len());
             for group in page.groups {

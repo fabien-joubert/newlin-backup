@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check reference pages, restore assembly, parity coefficients and byte operations, audit decisions, sampling, publication and tree naming.
+"""Check length bounds, reference pages, restore assembly, parity operations, audit decisions, sampling, publication and tree naming.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -16,6 +16,7 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "length": SRC / "length.rs",
     "durability": SRC / "durability.rs",
     "gates": SRC / "preview" / "gates.rs",
     "naming": SRC / "filesystem" / "naming.rs",
@@ -28,6 +29,7 @@ MODULES = {
     "positions": SRC / "parity" / "positions.rs",
 }
 REQUIRED = {
+    "length": {"limit", "advance"},
     "durability": {"prepare"},
     "gates": {"allows", "release", "ready"},
     "naming": {"retry", "permitted", "publish", "retained", "distinct", "complete"},
@@ -155,6 +157,12 @@ GATES = [
     ("allow strict drift", "if !strict", "if strict"),
     ("miss final byte", "while i < planned.len()", "while i + 1 < planned.len()"),
 ]
+LENGTH = [
+    ("omit excess probe", "remaining as usize + 1", "remaining as usize"),
+    ("allow early EOF", " || (n == 0 && remaining != 0)", ""),
+    ("reject exact size", "n > remaining", "n >= remaining"),
+    ("forget consumed bytes", "Some(remaining - n)", "Some(remaining)"),
+]
 POSITIONS = [
     ("omit nearest position", "while at > floor", "while at > floor && at - floor > 1"),
     ("skip intermediate", "Ok(None) => at -= 1,", "Ok(None) => at -= 2,"),
@@ -162,7 +170,7 @@ POSITIONS = [
     ("exceed search budget", "if used >= max", "if used > max"),
     ("reject last visit", "if used == u64::MAX", "if used >= u64::MAX - 1"),
 ]
-FAULTS = {"positions": POSITIONS, "gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+FAULTS = {"length": LENGTH, "positions": POSITIONS, "gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
           "decision": DECISION, "sampling": SAMPLING, "durability": DURABILITY}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
@@ -170,6 +178,7 @@ TEST_ONLY = {
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "length": ("equivalent bound", "n > remaining", "remaining < n"),
     "positions": ("equivalent order", "while at > floor", "while floor < at"),
     "gates": ("equivalent equality", "seen == expected", "expected == seen"),
     "naming": ("equivalent bound", "n == 0 || n > limit", "n == 0 || limit < n"),

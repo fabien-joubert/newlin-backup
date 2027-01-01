@@ -912,6 +912,228 @@ fn intermediate_protection_recovers_only_pinned_history() -> Result<()> {
 }
 
 #[test]
+fn intermediate_protection_repairs_through_a_missing_tail_page() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), &KEY)?;
+    save(&mut w, b"first")?;
+    let a = w.snapshot();
+    let pack = keys(&s, 'p').remove(0);
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"second")?;
+    let b = w.snapshot();
+    let pages = keys(&s, 'k');
+    let roots = keys(&s, 'q');
+    save(&mut w, b"third")?;
+    let c = w.snapshot();
+
+    // C still has five authentic roots. Only its new page and A's pack are lost.
+    let added: Vec<_> = keys(&s, 'k')
+        .into_iter()
+        .filter(|k| !pages.contains(k))
+        .collect();
+    assert_eq!(added.len(), 5);
+    for key in added {
+        lose(&s, &key);
+    }
+    lose(&s, &pack);
+    assert_eq!(s.last_protection()?, c.sequence);
+    let before = s.0.lock().unwrap().clone();
+    for (pin, coverage) in [(a, None), (b, Some(b)), (c, Some(b))] {
+        let view = Repository::open_at(s.clone(), w.view_key()?, pin)?;
+        let repaired = Memory::default();
+        let full = Memory::default();
+        let snapshot = Memory::default();
+        let (r, repair_report) = view.repair(repaired.clone())?;
+        let f = recover_to(&[&s], full.clone(), w.view_key()?, pin)?;
+        let (v, view_report) = recover_with_options(
+            &[&s],
+            snapshot.clone(),
+            w.view_key()?,
+            pin,
+            RecoveryMode::Snapshot,
+        )?;
+        for report in [repair_report, view_report] {
+            assert_eq!(report.protected_through, coverage);
+            assert!(report.unavailable_views.is_empty());
+            assert!(
+                report
+                    .incidents
+                    .iter()
+                    .any(|i| i.object == pack && i.resolution == Resolution::Reconstructed)
+            );
+        }
+        for (copy, target) in [(r, repaired), (f, full), (v, snapshot)] {
+            assert_eq!(copy.snapshot(), pin);
+            assert_eq!(copy.verify()?, pin.sequence - 1);
+            if coverage.is_some() {
+                assert_eq!(keys(&target, 'q'), roots);
+                assert_eq!(keys(&target, 'k'), pages);
+            } else {
+                assert!(keys(&target, 'q').is_empty());
+                assert!(keys(&target, 'k').is_empty());
+            }
+        }
+    }
+    assert_eq!(*s.0.lock().unwrap(), before);
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_finds_a_catalog_above_a_stale_hint() -> Result<()> {
+    struct Stale(Memory, u64);
+    impl ReadStore for Stale {
+        fn location(&self) -> Result<Id> {
+            self.0.location()
+        }
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+            self.0.get(name)
+        }
+        fn last_protection(&self) -> Result<u64> {
+            Ok(self.1)
+        }
+    }
+
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), &KEY)?;
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"old")?;
+    let hint = w.snapshot().sequence;
+    let packs = keys(&s, 'p');
+    let saved = save(&mut w, b"intermediate")?;
+    let pack = keys(&s, 'p')
+        .into_iter()
+        .find(|p| !packs.contains(p))
+        .unwrap();
+    w.set_parity(Parity::Off);
+    save(&mut w, b"unprotected tip")?;
+    lose(&s, &pack);
+
+    let view = Repository::open_at(Stale(s, hint), w.view_key()?, w.snapshot())?;
+    let (copy, _) = view.repair(Memory::default())?;
+    assert_eq!(copy.snapshot(), w.snapshot());
+    assert_eq!(copy.verify()?, 3);
+    let mut bytes = Vec::new();
+    copy.restore((saved.id, "one"), &mut bytes)?;
+    assert_eq!(bytes, b"intermediate");
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_does_not_rescan_a_broken_shared_suffix() -> Result<()> {
+    struct CountPages(Memory, AtomicUsize);
+    impl ReadStore for CountPages {
+        fn location(&self) -> Result<Id> {
+            self.0.location()
+        }
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+            if name.starts_with('k') {
+                self.1.fetch_add(1, Ordering::Relaxed);
+            }
+            self.0.get(name)
+        }
+    }
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), &KEY)?;
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"first")?;
+    let first = w.snapshot();
+    let pages = keys(&s, 'k');
+    let pack = keys(&s, 'p').remove(0);
+    save(&mut w, b"lost page")?;
+    let lost: Vec<_> = keys(&s, 'k')
+        .into_iter()
+        .filter(|k| !pages.contains(k))
+        .collect();
+    for i in 0..10u8 {
+        save(&mut w, &[i])?;
+    }
+    for key in lost {
+        lose(&s, &key);
+    }
+    lose(&s, &pack);
+    let source = CountPages(s, AtomicUsize::new(0));
+    let (_, report) = recover_with_options(
+        &[&source],
+        Memory::default(),
+        w.view_key()?,
+        w.snapshot(),
+        RecoveryMode::FullHistory,
+    )?;
+    assert_eq!(report.protected_through, Some(first));
+    // The failed load reads ten pages and five missing copies just once.
+    // Only the intact first page is then loaded and read again for the copy.
+    assert!(source.1.load(Ordering::Relaxed) <= 10 + 5 + 2);
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_retries_after_failed_reconstruction() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), &KEY)?;
+    save(&mut w, b"first")?;
+    let pack = keys(&s, 'p').remove(0);
+    // Protect the same history independently. A groups its pack alone,
+    // while B groups it with another pack and has lost its checks.
+    let other = Memory::default();
+    *other.0.lock().unwrap() = s.0.lock().unwrap().clone();
+    Repository::open(other.clone(), &KEY)?.protect(Parity::Ten)?;
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"second")?;
+    for key in keys(&s, 'y') {
+        lose(&s, &key);
+    }
+    for (name, value) in other.0.lock().unwrap().iter() {
+        if matches!(name.as_bytes()[0], b'q' | b'k' | b'y') {
+            s.create(name, value)?;
+        }
+    }
+    lose(&s, &pack);
+    let (copy, report) = w.repair(Memory::default())?;
+    // A supplies the bytes. B's intact catalog lets us regenerate its checks.
+    assert_eq!(report.protected_through, Some(w.snapshot()));
+    assert_eq!(copy.verify()?, 2);
+    assert!(copy.check_integrity(None).unwrap().healthy());
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_skips_a_signed_fork_at_an_earlier_position() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), &KEY)?;
+    save(&mut w, b"common")?;
+    let a = w.snapshot();
+    let pack = keys(&s, 'p').remove(0);
+    w.protect(Parity::Ten)?;
+    let other = Memory::default();
+    *other.0.lock().unwrap() = s.0.lock().unwrap().clone();
+    save(&mut w, b"selected")?;
+    let b = w.snapshot();
+    w.protect(Parity::Ten)?;
+    let last = keys(&s, 'q').pop().unwrap();
+    let authentic = s.get(&last)?.unwrap();
+    save(&mut w, b"tip")?;
+    let mut branch = Repository::open(other.clone(), &KEY)?;
+    branch.set_parity(Parity::Ten);
+    save(&mut branch, b"other")?;
+    for (name, value) in other.0.lock().unwrap().iter() {
+        if matches!(name.as_bytes()[0], b'q' | b'k' | b'y') {
+            s.0.lock().unwrap().insert(name.clone(), value.clone());
+        }
+    }
+    lose(&s, &pack);
+    let (copy, report) = w.repair(Memory::default())?;
+    assert_eq!(report.protected_through, Some(a));
+    assert_eq!(copy.snapshot(), w.snapshot());
+    assert_eq!(copy.verify()?, 3);
+    // A single correct copy behind four authentic but unrelated roots suffices.
+    s.0.lock().unwrap().insert(last, authentic);
+    let (copy, report) = w.repair(Memory::default())?;
+    assert_eq!(report.protected_through, Some(b));
+    assert_eq!(copy.verify()?, 3);
+    Ok(())
+}
+
+#[test]
 fn intermediate_protection_excludes_unrelated_signed_branch() -> Result<()> {
     let s = Memory::default();
     let mut w = Repository::init(s.clone(), &KEY)?;

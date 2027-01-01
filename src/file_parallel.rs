@@ -131,6 +131,7 @@ pub struct ParallelInput<'a> {
     pub operation: OperationId,
     pub input: &'a mut (dyn Read + Send),
     pub metadata: &'a [u8],
+    /// Exact length. Each producer stops on the first excess byte.
     pub size: u64,
     pub digest: Digest,
 }
@@ -167,6 +168,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
                     }
                     let (tx, rx) = mpsc::sync_channel(0);
                     let key = dedup.as_ref();
+                    let input = CheckedInput::new(input, *size);
                     let handle = thread::Builder::new().spawn_scoped(scope, move || {
                         codec::split(input, seed, |data| {
                             let id = hash(&data, Some(key))?;

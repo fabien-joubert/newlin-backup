@@ -46,6 +46,7 @@ mod disk;
 mod file;
 mod filesystem;
 mod index;
+mod length;
 mod namespace;
 mod pack;
 #[doc = include_str!("../docs/reference/PREVIEW.md")]

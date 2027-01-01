@@ -157,42 +157,6 @@ struct Frame {
     bytes: Option<usize>,
 }
 
-// Capture the source error before a chunker can translate it. Backend and
-// observer failures must propagate immediately, even in diagnostic mode.
-struct Source<R> {
-    file: R,
-    remaining: u64,
-    issue: Option<BackupIssueKind>,
-}
-impl<R: Read> Read for Source<R> {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        let limit = self.remaining.saturating_add(1).min(buf.len() as u64) as usize;
-        loop {
-            match self.file.read(&mut buf[..limit]) {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    self.issue = Some(BackupIssueKind::Unreadable {
-                        operation: SourceOperation::Read,
-                        error: e.kind(),
-                    });
-                    return Err(e);
-                }
-                Ok(n) if n as u64 > self.remaining || (n == 0 && self.remaining != 0) => {
-                    self.issue = Some(BackupIssueKind::Changed);
-                    return Err(invalid("source length changed during read"));
-                }
-                Ok(n) => {
-                    self.remaining -= n as u64;
-                    return Ok(n);
-                }
-            }
-        }
-    }
-}
-
 impl Scanner<'_, '_> {
     fn issue(&mut self, path: &Path, kind: BackupIssueKind) -> Result<()> {
         self.report.issues += 1;
@@ -265,11 +229,7 @@ impl Scanner<'_, '_> {
             }
             Err(e) => return self.error(path, SourceOperation::Open, e),
         };
-        let mut input = Source {
-            file: &mut file,
-            remaining: before.len(),
-            issue: None,
-        };
+        let mut input = CheckedInput::new(&mut file, before.len());
         let result = if let Some((add, name, stamp)) = send {
             let mut stream = Stream::new(name, &mut input);
             stream.size = Some(before.len());
@@ -492,11 +452,7 @@ mod tests {
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         }
-        let mut input = Source {
-            file: io::repeat(7).take(300_000).chain(Broken),
-            remaining: 500_000,
-            issue: None,
-        };
+        let mut input = CheckedInput::new(io::repeat(7).take(300_000).chain(Broken), 500_000);
         assert!(codec::split(&mut input, 0, |_| Ok(())).is_err());
         assert_eq!(input.remaining, 200_000);
         assert_eq!(
@@ -507,19 +463,11 @@ mod tests {
             })
         );
         for size in [2, 4] {
-            let mut unstable = Source {
-                file: &b"abc"[..],
-                remaining: size,
-                issue: None,
-            };
+            let mut unstable = CheckedInput::new(&b"abc"[..], size);
             assert!(io::copy(&mut unstable, &mut io::sink()).is_err());
             assert_eq!(unstable.issue, Some(BackupIssueKind::Changed));
         }
-        let mut good = Source {
-            file: &b"abc"[..],
-            remaining: 3,
-            issue: None,
-        };
+        let mut good = CheckedInput::new(&b"abc"[..], 3);
         assert!(codec::split(&mut good, 0, |_| Err(io::Error::other("backend failure"))).is_err());
         assert_eq!(good.issue, None);
         Ok(())

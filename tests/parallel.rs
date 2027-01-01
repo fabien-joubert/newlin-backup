@@ -62,6 +62,31 @@ fn exclusive_commit() -> Result<()> {
 }
 
 #[test]
+fn checked_length_aborts_the_whole_batch() -> Result<()> {
+    let mut repo = Repository::init(Memory::default(), &Owner::generate()?)?;
+    let before = repo.snapshot();
+    let bytes = b"valid";
+    let digest = Digest::of(bytes)?;
+    for (mut input, size) in [
+        (&b"valid and more"[..], 0),
+        (&b"valid and more"[..], 5),
+        (&b"val"[..], 5),
+        (&b"wrong"[..], 5),
+    ] {
+        let len = input.len();
+        let result = repo.batch(Compression::Raw, |tx| {
+            tx.add_checked(&bytes[..], b"", 5, digest)?;
+            assert!(tx.add_checked(&mut input, b"", size, digest).is_err());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(len - input.len(), len.min(size as usize + 1));
+        assert_eq!(before, repo.snapshot());
+    }
+    Ok(())
+}
+
+#[test]
 fn ordered_parallel_publications_and_retries() -> Result<()> {
     let mem = Memory::default();
     let mut repo =
@@ -73,7 +98,7 @@ fn ordered_parallel_publications_and_retries() -> Result<()> {
         let mut b = data.as_slice();
         let mut c = data.as_slice();
         let size = data.len() as u64;
-        repo.add_parallel(
+        let result = repo.add_parallel(
             &mut [
                 ParallelInput {
                     operation: OperationId([1; 32]),
@@ -93,13 +118,17 @@ fn ordered_parallel_publications_and_retries() -> Result<()> {
                     operation: OperationId([3; 32]),
                     input: &mut c,
                     metadata: b"c",
-                    size: if bad { size - 1 } else { size },
+                    size: if bad { size - 100 } else { size },
                     digest,
                 },
             ],
             Compression::Zstd(1),
             Parallelism::default(),
-        )
+        );
+        if bad {
+            assert_eq!(c.len(), 99);
+        }
+        result
     };
     assert!(run(true).is_err());
     let versions = run(true);

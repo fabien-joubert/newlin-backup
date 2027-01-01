@@ -137,6 +137,53 @@ fn roundtrip() -> std::io::Result<()> {
     Ok(())
 }
 #[test]
+fn file_restores_keep_plaintext_outside_the_repository() -> std::io::Result<()> {
+    let lab = Lab::new();
+    let src = lab.0.join("src");
+    fs::create_dir(&src)?;
+    fs::write(src.join("file"), b"shared")?;
+    let mut repo = Repository::init(lab.disk(), &Owner::generate()?)?;
+    let snapshot = repo.backup_tree(&src)?.id;
+    let version = repo.entries(snapshot)?[0].version;
+    let key = ReaderKey::generate(repo.snapshot().repository)?;
+    let grant = repo.grant(&key.recipient()?, &[version])?;
+    grant.delivery?;
+    let reader = Reader::open(lab.disk(), key)?;
+    let view = reader.browse(snapshot, &[grant.ordinal], Default::default())?;
+    let before = repo.usage()?;
+
+    let root = lab.0.join("data");
+    let shard = fs::read_dir(&root)?.next().unwrap()?.file_name();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&root, lab.0.join("alias"))?;
+    for parent in [
+        root.clone(),
+        root.join(&shard),
+        src.join("../data"),
+        #[cfg(unix)]
+        lab.0.join("alias").join(&shard),
+    ] {
+        let dest = parent.join("copy.txt");
+        assert!(reader.restore_file(grant.ordinal, version, &dest).is_err());
+        assert!(repo.restore_file(version, &dest).is_err());
+        assert!(view.restore_file("file", &dest).is_err());
+        assert!(!dest.try_exists()?);
+    }
+    assert_eq!(repo.usage()?, before);
+    let outside = lab.0.join("copy.txt");
+    reader.restore_file(grant.ordinal, version, &outside)?;
+    assert!(
+        reader
+            .restore_file(grant.ordinal, version, &outside)
+            .is_err()
+    );
+    assert_eq!(fs::read(&outside)?, b"shared");
+    let browsed = lab.0.join("browsed.txt");
+    view.restore_file("file", &browsed)?;
+    assert_eq!(fs::read(browsed)?, b"shared");
+    Ok(())
+}
+#[test]
 fn damaged_manifest_is_not_published() -> std::io::Result<()> {
     let lab = Lab::new();
     let mut r = RepositoryWriter::create(lab.disk(), Owner::generate()?, lab.anchor())?;

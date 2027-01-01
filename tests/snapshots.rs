@@ -102,6 +102,50 @@ fn failure_of_last_stream_does_not_publish() -> Result<()> {
 }
 
 #[test]
+fn stream_length_bounds_ingestion_and_replay() -> Result<()> {
+    let mem = Memory::default();
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
+    // Include the replay buffer, FastCDC prefix and maximum block boundaries.
+    let data = vec![7; 4 * 1024 * 1024 + 128];
+    for size in [0, 1, 65536, 256 * 1024 - 1, 256 * 1024, 4 * 1024 * 1024] {
+        let op = OperationId::generate()?;
+        let bytes = &data[..size];
+        let digest = Digest::of(bytes)?;
+        let before = repo.snapshot();
+        let objects = mem.0.lock().unwrap().len();
+        let mut run = |input: &[u8], declared, expected| {
+            let mut cursor = Cursor::new(input);
+            let mut stream = Stream::new("dump", &mut cursor);
+            stream.size = Some(declared);
+            stream.digest = expected;
+            let result = repo.backup_once(op, BackupSource::Streams(&mut [stream]));
+            assert_eq!(
+                cursor.position(),
+                declared.saturating_add(1).min(input.len() as u64)
+            );
+            result
+        };
+        let size = size as u64;
+        assert!(run(&data, size, None).is_err());
+        if size <= 1 {
+            assert_eq!(mem.0.lock().unwrap().len(), objects);
+        }
+        assert!(run(bytes, u64::MAX, None).is_err());
+        let saved = run(bytes, size, Some(digest))?;
+        assert!(run(&data, size, Some(digest)).is_err());
+        assert!(run(bytes, u64::MAX, None).is_err());
+        assert!(run(bytes, size, Some(Digest::of(b"wrong")?)).is_err());
+        assert_eq!(run(bytes, size, Some(digest))?, saved);
+        assert_eq!(repo.snapshot().sequence, before.sequence + 1);
+        let mut out = Vec::new();
+        repo.restore((saved.id, "dump"), &mut out)?;
+        assert_eq!(out, bytes);
+    }
+    assert_eq!(repo.verify()?, 6);
+    Ok(())
+}
+
+#[test]
 fn replay_binds_order_names_metadata_bytes_and_compression() -> Result<()> {
     let mem = Memory::default();
     let mut repo = Repository::init(mem.clone(), &KEY)?;

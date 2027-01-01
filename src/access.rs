@@ -448,15 +448,17 @@ impl<S: ReadStore> Reader<S> {
             _ => error,
         })
     }
-    /// Verify a granted version before exclusive installation. O(g + bytes) work for g
-    /// capabilities, O(g) memory plus block buffers and one staged file.
+    /// Stage a granted version outside the repository and install exclusively after verification.
+    /// O(g + bytes) work for g capabilities, O(g) memory plus block buffers and one staged file.
     pub fn restore_file(
         &self,
         ordinal: u64,
         version: Id,
         path: impl AsRef<Path>,
     ) -> Result<FileInfo> {
-        disk::atomic(path.as_ref(), |f| self.restore(ordinal, version, f))
+        disk::restore_file(&self.store, path.as_ref(), |f| {
+            self.restore(ordinal, version, f)
+        })
     }
 }
 fn revocation(to: &Recipient) -> Result<Id> {

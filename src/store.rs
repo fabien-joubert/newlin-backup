@@ -8,6 +8,19 @@ pub use crate::compact::StoreUsage;
 /// Upper bound for an individual storage request.
 pub const MAX_OBJECT: usize = 16 * 1024 * 1024;
 
+// Check containment independently of location IDs. A recovery source can be
+// offline and still expose a root or prefix that the target must not touch.
+pub(crate) fn namespaces_overlap(source: &dyn ReadStore, target: &dyn ReadStore) -> bool {
+    source
+        .local_root()
+        .zip(target.local_root())
+        .is_some_and(|(a, b)| a.starts_with(b) || b.starts_with(a))
+        || source
+            .remote_namespace()
+            .zip(target.remote_namespace())
+            .is_some_and(|((a, x), (b, y))| a == b && (x.starts_with(y) || y.starts_with(x)))
+}
+
 /// A single namespace. Implementations must reject objects over MAX_OBJECT.
 /// A missing key is distinct from a denied or inconclusive read.
 /// The hidden `repair_range` hook is internal. Its default returns the original error in O(1).

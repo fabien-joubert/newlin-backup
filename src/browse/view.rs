@@ -642,17 +642,7 @@ impl<S: ReadStore> SnapshotView<'_, S> {
             Source::Owner(repo, _) => &repo.store,
             Source::Grants(reader, _) => &reader.store,
         };
-        let dest = destination.as_ref();
-        if let Some(root) = store.local_root()
-            && std::path::absolute(dest)?
-                .parent()
-                .ok_or_else(|| invalid("missing destination parent"))?
-                .canonicalize()?
-                .starts_with(root)
-        {
-            return Err(invalid("cannot restore into the repository"));
-        }
-        disk::atomic(dest, |file| {
+        disk::restore_file(store, destination.as_ref(), |file| {
             let info = self.restore_path(path, &mut *file)?;
             if let Some(t) = info.entry.as_ref().and_then(|e| e.modified) {
                 file.set_modified(t)?;

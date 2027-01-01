@@ -67,6 +67,11 @@ protection directory. If C is still listed but unreadable, stopping at C can
 miss the usable directory at B. The [search](PARITY.md#search-older-protection)
 can use B to recover an object while keeping A as the selected publication.
 
+The same traversal also checks earlier protections during repository repair.
+When the initial catalog cannot supply the requested bytes, the search starts
+at the requested head, even if a listing suggested an older catalog. It follows
+authenticated predecessor links and stops if a link cannot be established.
+
 Verus checks two functions in the [production traversal](../../src/parity/positions.rs).
 For a selected sequence `floor` and an advertised upper bound `upper`,
 `descend` visits a prefix of `upper, upper − 1, …, floor + 1`. Returning

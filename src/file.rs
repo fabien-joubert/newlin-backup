@@ -325,7 +325,8 @@ impl<'a, S: WriteStore> Batch<'a, S> {
     pub fn add(&mut self, input: impl Read, metadata: &[u8]) -> Result<Id> {
         self.add_cancellable(input, metadata, &AtomicBool::new(false))
     }
-    /// Compare final length and digest to caller-supplied values. A mismatch aborts the batch.
+    /// Reject the first excess byte and compare final length and digest to caller-supplied
+    /// values. A mismatch aborts the batch.
     /// O(bytes) hashing plus chunk and index work with bounded buffers.
     pub fn add_checked(
         &mut self,
@@ -335,7 +336,7 @@ impl<'a, S: WriteStore> Batch<'a, S> {
         digest: Digest,
     ) -> Result<Id> {
         self.expected = Some((size, digest));
-        self.add(input, metadata)
+        self.add(CheckedInput::new(input, size), metadata)
     }
     /// Cooperatively cancel at chunk boundaries. Always aborts the whole batch on error.
     /// Check the flag during the O(bytes) FastCDC pass. Add index work and bounded block buffers.

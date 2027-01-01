@@ -39,12 +39,58 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+// Capture the source error before a chunker can translate it. Backend and
+// observer failures must propagate immediately, even in diagnostic mode.
+pub(crate) struct CheckedInput<R> {
+    input: R,
+    pub(crate) remaining: u64,
+    pub(crate) issue: Option<BackupIssueKind>,
+}
+impl<R> CheckedInput<R> {
+    pub(crate) fn new(input: R, remaining: u64) -> Self {
+        Self {
+            input,
+            remaining,
+            issue: None,
+        }
+    }
+}
+impl<R: Read> Read for CheckedInput<R> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let limit = crate::length::limit(self.remaining, buf.len());
+        loop {
+            match self.input.read(&mut buf[..limit]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    self.issue = Some(BackupIssueKind::Unreadable {
+                        operation: SourceOperation::Read,
+                        error: e.kind(),
+                    });
+                    return Err(e);
+                }
+                Ok(n) => {
+                    let Some(remaining) = crate::length::advance(self.remaining, n) else {
+                        self.issue = Some(BackupIssueKind::Changed);
+                        return Err(invalid("source length changed during read"));
+                    };
+                    self.remaining = remaining;
+                    return Ok(n);
+                }
+            }
+        }
+    }
+}
+
 /// An application stream need not implement Seek. Supply independent bounds
 /// when an early EOF must be distinguished from a valid shorter stream.
 pub struct Stream<'a> {
     pub name: &'a str,
     pub input: &'a mut dyn Read,
     pub metadata: &'a [u8],
+    /// Exact length. A longer input is rejected on the first excess byte.
     pub size: Option<u64>,
     pub digest: Option<Digest>,
 }
@@ -201,6 +247,16 @@ impl<S: WriteStore> Transaction<'_, '_, S> {
             .entries
             .checked_add(1)
             .ok_or_else(|| invalid("too many entries"))?;
+        // Bound streams before ingestion or identified replay can read ahead.
+        // The filesystem scanner already wraps files to collect diagnostics.
+        // Keep the independent final length check for every entry below.
+        let mut checked;
+        let input: &mut dyn Read = if let (EntryKind::Stream, Some(size)) = (kind, size) {
+            checked = CheckedInput::new(input, size);
+            &mut checked
+        } else {
+            input
+        };
         let (actual, len) = if let Some(batch) = &mut self.batch {
             let context = Zeroizing::new(encode(40, &[&self.info.id.0, &details]));
             let (version, len, actual) =

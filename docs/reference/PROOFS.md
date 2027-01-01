@@ -12,6 +12,17 @@ This chapter covers assembling decoded blocks into a file. The [parity proof](PA
 
 ![Eight bytes span two pages. The first and third blocks refer to the same stored content at different offsets.](../figures/proofs.svg "A is stored once and appears twice. Offset 5 starts the second page and the second occurrence of A.")
 
+## Checking a known input length
+
+For a stream of declared length `L`, let `r` be the bytes still expected. Initially `r = L`. Verus checks two [functions used by the readers](../../src/length.rs).
+
+- `limit` requests at most `min(buffer capacity, r + 1)` bytes without overflowing, even at the largest `u64` length.
+- For a nonempty buffer, `advance` accepts a read of `n` bytes exactly when `n ≤ r` and either `n > 0` or `r = 0`. It returns a new remainder satisfying `r′ + n = r`.
+
+After each accepted read, the total accepted is therefore `L − r`. The next read can reach at most `L + 1` bytes in total. The extra byte exposes an overlong input and is never accepted. An early end fails, and a successful end requires exactly `L` bytes.
+
+This reasoning assumes the input honors the Rust `Read` contract and the adapter stops on a length error. It bounds bytes returned to Newlin. A buffered source may fetch more bytes internally. The [boundary tests](../../src/length_tests.rs) accompany the proof. To check both and run the mutations, use `python3 scripts/check-entries.py --module length --mutations` with `VERUS` configured.
+
 ## A file with eight bytes
 
 An interval `[a, b)` begins at byte `a` and stops just before `b`. In the example, the first page supplies five bytes and the second supplies three. Blocks A and B have already written `00 FF 41 42 43` when the next A arrives. The cursor is at 5. The second A must cover `[5, 7)`. Writing it again at offset 0, skipping it or inserting a gap would violate the cursor check.

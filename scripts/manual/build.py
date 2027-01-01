@@ -58,6 +58,7 @@ TECHNICAL = {
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
+    "src/length.rs", "src/length_tests.rs",
     "src/preview/gates.rs", "src/preview/gates_tests.rs", "docs/evidence/preview-run.txt",
     "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "docs/evidence/naming-run.txt",
     "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",

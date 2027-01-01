@@ -105,17 +105,9 @@ impl<S: ReadStore> Repository<S> {
         self.store.usage()
     }
     pub(crate) fn distinct_target(&self, target: &impl ReadStore) -> Result<()> {
-        let local = self
-            .store
-            .local_root()
-            .zip(target.local_root())
-            .is_some_and(|(a, b)| a.starts_with(b) || b.starts_with(a));
-        let remote = self
-            .store
-            .remote_namespace()
-            .zip(target.remote_namespace())
-            .is_some_and(|((a, x), (b, y))| a == b && (x.starts_with(y) || y.starts_with(x)));
-        if local || remote || self.store.location()? == target.location()? {
+        if store::namespaces_overlap(&self.store, target)
+            || self.store.location()? == target.location()?
+        {
             return Err(invalid("source and destination overlap"));
         }
         Ok(())

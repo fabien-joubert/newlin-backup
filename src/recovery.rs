@@ -11,7 +11,7 @@
 //! | Resume an interrupted recovery | Use `recover_resumable(sources, target, owner, head, mode, &mut state)` from the first attempt. Supply the same external state, destination, owner view key, pin and mode on retry. |
 //! | Advance an existing backup | Use `copy_since` with its last acknowledged pin. Repeating a partially acknowledged transfer is safe. Verify the destination before acceptance. |
 //!
-//! Supply read-only sources from the same history. `RecoveryMode::default()` selects `Snapshot`. Both modes require the entire signed journal, the pinned indexes and all recorded packs. The report contains a fresh destination `receipt` and ascending inclusive ranges in `unavailable_views` for older views missing superseded search indexes.
+//! Supply read-only sources from the same history. The destination must be separate from every source, with no overlapping directories or S3 prefixes. `RecoveryMode::default()` selects `Snapshot`. Both modes require the entire signed journal, the pinned indexes and all recorded packs. The report contains a fresh destination `receipt` and ascending inclusive ranges in `unavailable_views` for older views missing superseded search indexes.
 //!
 //! Give each resumable recovery its own private, exclusive `AnchorStore`. For example, pass a separate, existing directory to `FileAnchor::new`. Never supply the publisher's anchor. Retain the record through success. A partial target without its matching record and marker requires a fresh destination. The transfer returns a read-only handle. A completed copy can be reopened independently. Writing to divergent copies creates separate histories.
 //!
@@ -373,12 +373,13 @@ fn recover<T: WriteStore>(
         None
     };
     let location = target.location()?;
-    if sources.is_empty()
-        || owner.repository() != head.repository
-        || head.sequence == 0
-        || sources.iter().any(|s| s.location().ok() == Some(location))
-    {
+    if sources.is_empty() || owner.repository() != head.repository || head.sequence == 0 {
         return Err(invalid("invalid recovery identity"));
+    }
+    if sources.iter().any(|&source| {
+        store::namespaces_overlap(source, &target) || source.location().ok() == Some(location)
+    }) {
+        return Err(invalid("source and destination overlap"));
     }
     let genesis = repository::probe(&target)?;
     let empty = genesis.is_none() && target.is_empty()?;

@@ -149,6 +149,91 @@ fn retry_ignores_broken_staging() -> Result<()> {
 }
 
 #[test]
+fn recovery_rejects_nested_disk_before_claiming_the_destination() -> Result<()> {
+    use std::fs;
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let owner = Owner::generate()?;
+    let path = std::env::temp_dir().join(format!(
+        "recovery-{}",
+        libsodium_rs::utils::bin2hex(&owner.identity()?)
+    ));
+    fs::create_dir(&path)?;
+    let root = Temp(path);
+    let mut repo = Repository::init(Disk::new(&root.0)?, &owner)?;
+    repo.add(&b"data"[..], b"")?;
+    let before = repo.usage()?;
+    // An empty shard is legal and must remain empty.
+    let nested = (0..=255)
+        .map(|n| root.0.join(format!("{n:02x}")))
+        .find(|path| !path.exists())
+        .unwrap();
+    fs::create_dir(&nested)?;
+    let sources: &[&dyn ReadStore] = &[repo.storage()];
+    let pin = repo.snapshot();
+    let target = || Disk::new(&nested);
+    assert!(recover_to(sources, target()?, repo.view_key()?, pin).is_err());
+    let mode = RecoveryMode::Snapshot;
+    assert!(recover_with_options(sources, target()?, repo.view_key()?, pin, mode).is_err());
+    let mut state = common::TestAnchor::default();
+    assert!(
+        recover_resumable(sources, target()?, repo.view_key()?, pin, mode, &mut state).is_err()
+    );
+    assert!(state.load()?.is_none());
+    assert!(target()?.is_empty()?);
+    assert_eq!(repo.usage()?, before);
+    assert_eq!(repo.verify()?, 1);
+    Ok(())
+}
+
+#[test]
+fn recovery_checks_remote_prefixes_of_every_source() -> Result<()> {
+    struct Remote(&'static str, &'static str, Memory);
+    impl ReadStore for Remote {
+        fn remote_namespace(&self) -> Option<(&str, &str)> {
+            Some((self.0, self.1))
+        }
+        fn location(&self) -> Result<Id> {
+            self.2.location()
+        }
+        fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+            self.2.get(key)
+        }
+    }
+    impl WriteStore for Remote {
+        fn is_empty(&self) -> Result<bool> {
+            self.2.is_empty()
+        }
+        fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
+            self.2.create(key, bytes)
+        }
+    }
+    let repo = Repository::init(Memory::default(), &Owner::generate()?)?;
+    let second = Remote("bucket", "backup/data/", Memory::default());
+    let copy = |bucket, prefix, target| {
+        recover_to(
+            &[repo.storage(), &second],
+            Remote(bucket, prefix, target),
+            repo.view_key()?,
+            repo.snapshot(),
+        )
+    };
+    for prefix in ["", "backup/", "backup/data/", "backup/data/copy/"] {
+        let target = Memory::default();
+        assert!(copy("bucket", prefix, target.clone()).is_err());
+        assert!(target.is_empty()?);
+    }
+    copy("bucket", "backup/data-copy/", Memory::default())?;
+    copy("other", "backup/data/copy/", Memory::default())?;
+    Ok(())
+}
+
+#[test]
 fn recover_from_complementary_copies() -> Result<()> {
     let first = Memory::default();
     let second = Memory::default();
@@ -367,7 +452,7 @@ fn recovery_errors_identify_sources_without_transport_details() -> Result<()> {
     struct Denied(io::ErrorKind);
     impl ReadStore for Denied {
         fn location(&self) -> Result<Id> {
-            Ok([0; 32])
+            Err(self.0.into())
         }
         fn get(&self, _: &str) -> Result<Option<Vec<u8>>> {
             Err(io::Error::new(self.0, "secret signed URL"))

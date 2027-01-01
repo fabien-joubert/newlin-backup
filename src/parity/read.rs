@@ -449,16 +449,7 @@ impl<S: ReadStore> Repository<S> {
         callback: IntegrityCallback<'_>,
     ) -> IntegrityResult<FileInfo> {
         self.with_recovery(CheckScope::File, callback, |repo| {
-            if let Some(root) = self.store.local_root()
-                && std::path::absolute(path.as_ref())?
-                    .parent()
-                    .ok_or_else(|| invalid("missing destination parent"))?
-                    .canonicalize()?
-                    .starts_with(root)
-            {
-                return Err(invalid("cannot restore into the repository"));
-            }
-            disk::atomic(path.as_ref(), |f| {
+            disk::restore_file(&self.store, path.as_ref(), |f| {
                 repo.restore_raw(version, f, Parallelism::default())
             })
         })

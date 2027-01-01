@@ -51,6 +51,8 @@ The directory contains five tables. Versions resolve handles to manifests. Block
 
 Within V5 limits, `Stream` accepts a non-seekable Rust `Read` with no known length. The writer processes blocks incrementally and uploads packs of at most 16 MiB. Supply an expected size or digest when an early end of input must be detected.
 
+When you set `Stream::size`, Newlin checks for an early end and stops at the first excess byte, including when it rereads a snapshot for an identified retry. The [read bound](PROOFS.md#checking-a-known-input-length) also applies to `Batch::add_checked` and parallel inputs. A failure prevents publication of the affected input. Packs already staged for a valid prefix can remain in storage.
+
 Given a version ID, `Repository::restore` sends verified blocks in order to a `Write` destination. On healthy S3 storage the reader fetches metadata and byte ranges for the selected version. Neither direction requires a local repository mirror or a whole-file staging buffer. Accept the complete output only after success, since the final length and digest checks can fail after bytes have been emitted.
 
 For a [snapshot walk](NAVIGATION.md), the writer signs a separate ordered index. Its root binds the original publication and the complete snapshot ID. A reader can authenticate a branch without reading other manifests. The signed V5 catalog, the authorized version and its content checks remain essential to a targeted restore. A restricted reader derives its visible names from grants alone. A missing index cannot invalidate a committed backup.

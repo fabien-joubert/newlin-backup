@@ -171,6 +171,8 @@ Full inspection retains catalog descriptions and a map of covered objects. A tar
 
 [File salvage](SALVAGE.md) and repository recovery have different acceptance rules. Salvage checks a signed reference and all bytes of each selected version. It allows unrelated gaps and records provenance. A partial inventory cannot make a repository writable or justify discarding a source. Separate outputs by version ID even if two branches reuse a name or ordinal.
 
+Keep the recovery destination separate from every source. Before claiming a destination, recovery checks storage identities, canonical directories and S3 prefixes for overlap using the information the adapters expose. Custom stores should report their local root or remote namespace when applicable.
+
 `recover_to` remains strict. Like `recover_with_options`, it starts with an empty destination. All modes require the signed chain to genesis, every journal delta, the pinned search indexes, the recorded packs and the information needed to reconstruct deliveries. Conflicting destination bytes and invalid authenticated structures abort recovery. The final verification reads the reconstructed copy independently.
 
 - `RecoveryMode::Snapshot` is the default mode value. Only a superseded derived search index in an older view can be unavailable. If no source supplies an authentic copy, the report lists the affected sequences as inclusive ranges. This can include a temporary source outage. The requested snapshot still has to pass full verification.

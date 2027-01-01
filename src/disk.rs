@@ -296,10 +296,27 @@ pub(crate) fn atomic<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>)
     atomic_status(path, &mut false, write)
 }
 
+pub(crate) fn restore_file<T>(
+    store: &dyn ReadStore,
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    atomic_outside(path, store.local_root(), &mut false, write)
+}
+
 // Only the final exclusive create can report a name collision. An identical
 // error from the writer, staging, or a later sync must never trigger a retry.
 pub(crate) fn atomic_status<T>(
     path: &Path,
+    refused: &mut bool,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    atomic_outside(path, None, refused, write)
+}
+
+fn atomic_outside<T>(
+    path: &Path,
+    repository: Option<&Path>,
     refused: &mut bool,
     write: impl FnOnce(&mut File) -> Result<T>,
 ) -> Result<T> {
@@ -310,7 +327,11 @@ pub(crate) fn atomic_status<T>(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     dir(parent)?;
-    let _pinned = directory(&parent.canonicalize()?)?;
+    let canonical = parent.canonicalize()?;
+    if repository.is_some_and(|root| canonical.starts_with(root)) {
+        return Err(invalid("cannot restore into the repository"));
+    }
+    let _pinned = directory(&canonical)?;
     #[cfg(target_os = "macos")]
     {
         atomic_in(refused, &_pinned, path, write)

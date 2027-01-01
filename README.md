@@ -206,6 +206,7 @@ cargo test --locked --release --lib assembly::
 cargo test --locked --release --lib parity::
 cargo test --locked --release --lib parity::codec::erasure_tests:: -- --ignored --nocapture
 export VERUS=/path/to/verus
+"$VERUS" --crate-type=lib src/length.rs
 "$VERUS" --crate-type=lib src/pack/layout.rs
 "$VERUS" --crate-type=lib src/assembly.rs
 "$VERUS" --crate-type=lib src/parity/weights.rs
@@ -215,7 +216,7 @@ export VERUS=/path/to/verus
 python3 scripts/check-entries.py --mutations
 ```
 
-The script compiles temporary copies of the production modules and tests. It checks the unmodified code first and injects one fault per copy. A `FAIL` in a mutation row means the corresponding check rejected that edit. The command succeeds only for the expected outcomes, including one adapter fault outside the proof and six equivalent controls. Compilation failures, timeouts and missing proof tasks abort the experiment.
+The script compiles temporary copies of the production modules and tests. It checks the unmodified code first and injects one fault per copy. A `FAIL` in a mutation row means the corresponding check rejected that edit. The command succeeds only for the expected outcomes, including one adapter fault outside the proof and an equivalent control per module. Compilation failures, timeouts and missing proof tasks abort the experiment.
 
 ## License
 
