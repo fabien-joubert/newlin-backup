@@ -16,8 +16,10 @@ Rust 1.90 or later and a native C toolchain for libsodium are required. Pin the 
 
 ```toml
 [dependencies]
-steady-backup = { git = "https://github.com/fabien-joubert/steady-backup", tag = "v0.7.0" }
+steady-backup = { git = "https://github.com/fabien-joubert/steady-backup", tag = "v0.7.1" }
 ```
+
+Upgrading from 0.7.0? The [grant methods now return a receipt](CHANGELOG.md#071). Check delivery separately from the grant decision.
 
 For a sibling checkout use a path dependency.
 

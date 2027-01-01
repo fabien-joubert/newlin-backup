@@ -33,7 +33,11 @@ fn check_indexes() -> Result<()> {
         assert!(bytes.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
         assert_eq!(v.stream(None, |_, _| Ok(true))?.accepted, 2);
     }
-    assert!(indexed > 0 && indexed < snapshots.len());
+    match std::env::var("STEADY_FROZEN_INDEXED").as_deref() {
+        Ok("0") => assert!(indexed > 0 && indexed < snapshots.len()),
+        Ok("1") => assert_eq!(indexed, snapshots.len()),
+        _ => panic!("missing frozen release index expectation"),
+    }
     assert_eq!(position, repo.snapshot());
     let reader = Reader::open(
         Disk::new(&objects)?,

@@ -19,7 +19,7 @@ fn frozen_read_append() -> std::io::Result<()> {
     )?;
     let mut repo = Repository::open(store, Credentials::Key(&[48; 32]))?;
     let mut out = Vec::new();
-    repo.restore_stream(repo.latest()?.unwrap().id, "indexed", &mut out)?;
+    repo.restore((repo.latest()?.unwrap().id, "indexed"), &mut out)?;
     assert_eq!(out, b"current");
     repo.backup_streams(&mut [Stream::new("legacy", &mut &b"older"[..])])?;
     Ok(())

@@ -7,9 +7,11 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 # Append the exact commit of every supported release to this list.
-releases="ca5246c76d0ba52f13f8c73ee9067db9c251460f" # v0.6.0
+v060=ca5246c76d0ba52f13f8c73ee9067db9c251460f
+v070=90088621faef8dbcf9ae5bb4431296befc5ef52d
+releases="$v060 $v070"
 for base in $releases; do
-    echo "Checking V3 release $base against $(git rev-parse HEAD)"
+    echo "Checking release $base against $(git rev-parse HEAD)"
     if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
         echo "Missing $base. Fetch the full release history before running this check." >&2
         exit 1
@@ -21,7 +23,14 @@ for base in $releases; do
     # Compile only the shared test cases against the frozen public API.
     mkdir -p "$root/base/tests/portability"
     cp tests/portability/exchange.rs tests/portability/alternate.rs "$root/base/tests/portability/"
-    printf '%s\n' 'use steady_backup::*;' 'mod alternate;' 'mod exchange;' > "$root/base/tests/portability/main.rs"
+    if [ "$base" = "$v060" ]; then
+        imports='use steady_backup::*;'
+        export STEADY_FROZEN_INDEXED=0
+    else
+        imports='use steady_backup::{access::*, backup::*, parity::*, store::*, *};'
+        export STEADY_FROZEN_INDEXED=1
+    fi
+    printf '%s\n' "$imports" 'mod alternate;' 'mod exchange;' > "$root/base/tests/portability/main.rs"
     run() (
         # Keep the reference binary isolated even with a shared Cargo target.
         if [ "$1" = "$root/base" ]; then

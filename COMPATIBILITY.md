@@ -1,6 +1,6 @@
 # Protocol V4 compatibility
 
-**V4 is the first protocol proposed for stabilization through human review.** Library 0.7.0 implements this specification. Independent security review and production durability qualification remain outstanding.
+**V4 is the first protocol proposed for stabilization through human review.** Library versions 0.7.0 and 0.7.1 implement this specification. Independent security review and production durability qualification remain outstanding.
 
 ## One encoding
 
@@ -29,7 +29,7 @@ The commitment is to valid records. Rejecting invalid encodings remains required
 ## How to check a change
 
 1. Keep the original [reference examples](VECTORS.md) immutable. Compare decoded values and the exact deterministic encodings. For randomly sealed objects, reuse frozen ciphertext and compare restored bytes.
-2. Run `cargo test --locked --release --test v3`, then `sh scripts/check-v3.sh` in a checkout with the v0.6.0 commit available. The script extracts each pinned release and compiles the same disposable test driver against both libraries. It runs the original tree and stream checks and alternates A → B → A → B → A → B on a single store. It repeats with reversed roles and both unlock methods. Each process checks existing IDs, bytes, metadata, access and saved policy. The final process also reads through a simulated pack loss.
+2. Run `cargo test --locked --release --test v3`, then `sh scripts/check-v3.sh` in a checkout containing the v0.6.0 and v0.7.0 commits. The script extracts each pinned release and compiles the same disposable test driver against both libraries. It runs the original tree and stream checks and alternates A → B → A → B → A → B on a single store. It repeats with reversed roles and both unlock methods. Each process checks existing IDs, bytes, metadata, access and saved policy. The final process also reads through a simulated pack loss. The suite expects unindexed snapshots from 0.6.0 and indexed snapshots from 0.7.0 on both disk and loopback S3.
 3. Keep the historical Windows fixture and original parity vectors. Exercise each supported rate and size, failure beyond the group's budget, malformed data and unauthorized reads. Maintain cross-platform restores for supported filesystems.
 4. Review any new write path against the grammar even if the tests pass. A finite set of repositories cannot prove compatibility for every input or a future implementation.
 

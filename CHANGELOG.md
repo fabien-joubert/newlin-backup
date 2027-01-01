@@ -2,9 +2,16 @@
 
 Headings name package versions. The release workflow takes the matching section directly from the tested source package.
 
-## Unreleased
+## 0.7.1
 
-- **Rust API change.** `grant`, `grant_delegable` and `accept` now return `Result<GrantReceipt>`, like their `_once` variants. Replace `let ordinal = repo.grant(to, versions)?` with `let receipt = repo.grant(to, versions)?`. Keep `receipt.ordinal` and `receipt.snapshot` even if `receipt.delivery` fails. [Retry delivery](GUARANTEES.md#authority-and-access) with `deliver_pending`. Grant records and V4 repository bytes are unchanged.
+**Breaking Rust API change for callers upgrading from 0.7.0.** `grant`, `grant_delegable` and `accept` now return `Result<GrantReceipt>`, like their `_once` variants. Replace `let ordinal = repo.grant(to, versions)?` with `let receipt = repo.grant(to, versions)?`. A grant can be committed even when mailbox delivery fails. Keep `receipt.ordinal` and `receipt.snapshot`, check `receipt.delivery` and [retry pending deliveries](https://github.com/fabien-joubert/steady-backup/blob/v0.7.1/GUARANTEES.md#authority-and-access) with `deliver_pending()`.
+
+The V4 storage format is unchanged. Repositories remain readable and writable in both directions with 0.6.0 and 0.7.0. No migration is required.
+
+- Restoring an older snapshot or recovering it to a copy now considers intermediate parity protection when the latest protection is unusable. Sparse protection can increase S3 requests. Use `restore_with_search` to limit the search.
+- On Unix, a failed root directory sync now stops the write even on retry while the new subdirectory is visible. Each `Disk` instance confirms the directory before reuse.
+- The reader specification clarifies that a restricted reader may receive a child file without its parent directory or siblings.
+- The offline manual documents the new Verus checks for protection traversal and directory synchronization, including their assumptions.
 
 ## 0.7.0
 

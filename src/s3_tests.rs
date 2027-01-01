@@ -1037,8 +1037,13 @@ fn navigation_request_bounds() -> Result<()> {
 }
 
 #[test]
-#[ignore = "scripts/check-v3.sh supplies the unmodified V3 binary"]
+#[ignore = "scripts/check-v3.sh supplies the frozen release binary"]
 fn frozen_s3_interop() -> Result<()> {
+    let indexed = match std::env::var("STEADY_FROZEN_INDEXED").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => panic!("missing frozen release index expectation"),
+    };
     let server = Server::new(true)?;
     let creds = crate::Credentials::Key(&[48; 32]);
     let mut repo = Repository::init(server.store()?, creds)?;
@@ -1058,7 +1063,7 @@ fn frozen_s3_interop() -> Result<()> {
         let legacy = repo.latest()?.unwrap().id;
         assert!(repo.browse(info.id, Default::default())?.indexed());
         let view = repo.browse(legacy, Default::default())?;
-        assert!(!view.indexed());
+        assert_eq!(view.indexed(), indexed);
         let mut bytes = Vec::new();
         view.restore_named("legacy", &mut bytes)?;
         assert_eq!(bytes, b"older");
@@ -1068,7 +1073,9 @@ fn frozen_s3_interop() -> Result<()> {
         )?;
         assert_eq!(audit.status, crate::AuditStatus::Complete);
         assert_eq!(audit.versions, repo.verify_all(16, |_| Ok(()))?.versions());
-        repo.build_path_index(legacy, Default::default())?;
+        if !indexed {
+            repo.build_path_index(legacy, Default::default())?;
+        }
         assert!(repo.browse(legacy, Default::default())?.indexed());
     }
     Ok(())
