@@ -1,5 +1,7 @@
 = Reference vectors
 
+The link:../../spec/v5/spec.adoc#evidence[interoperability report] covers the two historical releases. The link:../../spec/v5/spec.adoc#history[frozen two-snapshot repository] is embedded in the same specification.
+
 These examples use **public, disposable keys**. Never reuse them with real data. The link:../../tests/fixtures/v5.txt[text fixture] contains all 43 objects of a V5 repository. It includes the randomness of that run. Compare an independent decoder with these values before attempting a real restore.
 
 [[load-the-example]]

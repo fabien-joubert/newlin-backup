@@ -1,4 +1,6 @@
-= Protocol V5 storage specification
+= V5 storage guide
+
+The link:../../spec/v5/spec.adoc[V5 repository specification] is the single-file reference for implementations. This guide summarizes the layouts. For exact field order and validation, see the link:../../spec/v5/spec.adoc#register[field register] and link:../../spec/v5/spec.adoc#acceptance[conformance decisions].
 
 For a worked example with disk paths, S3 keys and pack offsets, start with link:../guide/repository-layout.adoc[Inside a V5 repository].
 

@@ -14,6 +14,8 @@ Newlin is a **Rust backup library** that lets your application save, compare and
 
 **link:backup.adoc[Add Newlin to your Rust app →]**
 
+Building a compatible tool? The link:../../spec/v5/spec.adoc[V5 repository specification] describes the stored bytes, publication rules and recovery procedures. It includes the full reference repositories.
+
 **Continuity by design.** With the repository and its owner key, your app can restore files and keep making backups on a new machine, even if the original computer is gone. link:faq.adoc#why-is-it-called-newlin[See the philosophy behind Newlin →]
 
 [IMPORTANT,caption=CRITICAL]

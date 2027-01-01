@@ -1,4 +1,4 @@
-<!-- Generated from docs/reference/PARITY.adoc by scripts/manual/asciidoc.py -->
+<!-- Generated from docs/reference/PARITY.adoc by scripts/manual/asciidoc.mjs -->
 # Repairing damaged backups with optional parity
 
 Newlin can reconstruct missing, truncated or corrupt objects in a V5 repository. Enable `Parity::RECOMMENDED` (10%) especially when the filesystem does not checksum file contents end to end. Metadata-only checksums do not cover the bytes in a pack.
@@ -59,9 +59,9 @@ The unit of repair is a stored object or a bundle of small metadata objects. A p
 
 For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil(n × p / 100)` parity objects. It never waits for a future backup. Each parity object is as long as the longest unit in its group. Shorter inputs are zero-padded in memory. Different groups have independent loss budgets. In a 20 + 2 group, one missing pack and one corrupt parity object exhaust the budget. A third loss in that group may prevent recovery even if every other group is healthy.
 
-![Of 20 data units and two checks, one unit and one check are missing. The remaining check can recover that unit with zero margin left.](../figures/parity.svg "A 10% group after two losses.")
+![Of 20 data units and two checks, one unit and one check are missing. The remaining check can recover that unit with zero margin left.](https://fabien-joubert.github.io/newlin-backup/text/docs/figures/parity.svg "A 10% group after two losses.")
 
-See [how reconstruction works](PARITY-PROOF.adoc) for a three-byte example, the Verus proof and exhaustive tests of loss positions at every V5 rate.
+See [how reconstruction works](https://fabien-joubert.github.io/newlin-backup/parity-proof.html) for a three-byte example, the Verus proof and exhaustive tests of loss positions at every V5 rate.
 
 | Equal-size units at 10% | Parity now | Raw extra bytes as a percentage of data |
 | ---: | ---: | ---: |
@@ -142,7 +142,7 @@ A zero margin is possible with fully readable data. An uninspected group has an 
 
 Consider a block shared by A and B. Both the original pack and all five copies of B's newest protection page disappear. A's directory still covers the pack. Restoring B uses A's protection to reconstruct the pack and B's manifest to verify the file. The report retains B's position and records the recovery source.
 
-After confirmed damage, the default search continues until verified recovery or exhaustion of eligible protection. A normal restore checks ancestry. If a gap prevents this, use [salvage](SALVAGE.adoc) to examine independently attested versions. For an optional position budget use `restore_with_search(version, output, Some(100), callback)`. A callback can cancel on `IntegrityEvent::Searching`. Check `searched_positions` and `search_incomplete`. An interrupted search cannot establish permanent loss.
+After confirmed damage, the default search continues until verified recovery or exhaustion of eligible protection. A normal restore checks ancestry. If a gap prevents this, use [salvage](https://fabien-joubert.github.io/newlin-backup/salvage.html) to examine independently attested versions. For an optional position budget use `restore_with_search(version, output, Some(100), callback)`. A callback can cancel on `IntegrityEvent::Searching`. Check `searched_positions` and `search_incomplete`. An interrupted search cannot establish permanent loss.
 
 Suppose A was saved without parity, B protected A, and the newest protection C is still listed but all its root copies are corrupt. A file restore pinned to A tries A first. It then searches from C down through B before walking ancestors of A. If A's journal entry itself is damaged, `open_at` checks from C down to A. In both paths, each later directory must bind the exact signed position A. A successful recovery from B keeps A as the selected view.
 
@@ -150,7 +150,7 @@ Suppose A was saved without parity, B protected A, and the newest protection C i
 
 When the protection maps at or before A cannot supply an object, recovery searches later directories on demand, one source at a time. It loads one later catalog at a time, rejects duplicate members, checks both the catalog head and the pin, and matches the recovered object to its expected digest from A's history. A later directory can supply bytes without importing its snapshots or its parity policy.
 
-For an advertised upper bound U, the [later-position loop](PARITY-PROOF.adoc#searching-later-protection) visits at most `max(0, U − A)` positions per search, with constant cursor space. An absent position can cost 20 object lookups across four rates and five copies. Large gaps can therefore be expensive on S3. Direct searches stream catalog pages and retain visited page IDs, incidents and reconstruction buffers. Recovery to a copy also needs space for the largest later catalog it examines. Separate objects can require repeated lookups. A hidden suffix or a backend that cannot advertise later positions limits what can be recovered.
+For an advertised upper bound U, the [later-position loop](https://fabien-joubert.github.io/newlin-backup/parity-proof.html#searching-later-protection) visits at most `max(0, U − A)` positions per search, with constant cursor space. An absent position can cost 20 object lookups across four rates and five copies. Large gaps can therefore be expensive on S3. Direct searches stream catalog pages and retain visited page IDs, incidents and reconstruction buffers. Recovery to a copy also needs space for the largest later catalog it examines. Separate objects can require repeated lookups. A hidden suffix or a backend that cannot advertise later positions limits what can be recovered.
 
 The explicit file budget counts position visits, including nested journal searches during that restore. A repeated position counts again. It does not limit the preceding repository open, separate copy operations, listings, HTTP requests or transferred bytes.
 
@@ -194,7 +194,7 @@ An open writer defaults to a 64 MiB limit on the object index. To change it, cal
 
 To opt into persistence, pass `Some(private_directory)` for an existing private directory outside the repository. It holds encrypted descriptor pages bound to the repository, location and page identity. A fresh writer can rebuild the index from these pages after checking the signed directory and its tail. Delete the cache independently when no writer is using it. Missing, stale or corrupt entries fall back to repository reads.
 
-Use `protection_cache_stats()` for index allocation, saturation and cumulative counters for historical pages on the stable-rate append path. Cache hits do not verify older media. A missing historical page can go undetected until an inspection. See [the precise cost model](ALGORITHMS.adoc#incremental-protection).
+Use `protection_cache_stats()` for index allocation, saturation and cumulative counters for historical pages on the stable-rate append path. Cache hits do not verify older media. A missing historical page can go undetected until an inspection. See [the precise cost model](https://fabien-joubert.github.io/newlin-backup/algorithms.html#incremental-protection).
 
 ## Repair a separate copy
 

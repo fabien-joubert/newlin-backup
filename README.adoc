@@ -178,15 +178,17 @@ Use a dedicated prefix with conditional creates, readback and ordered listing. K
 [[offline-v5-manual]]
 == Offline V5 manual
 
-Open `index.html` in the extracted `newlin-backup-v5` CI artifact. It includes the link:docs/guide/introduction.adoc[guide], link:docs/reference/FORMAT.adoc[format], link:docs/reference/READER.adoc[reader specification], link:docs/reference/ALGORITHMS.adoc[complexities], diagrams, test vectors and the generated API and dependency reference. The manual works offline.
+Open `index.html` in the extracted `newlin-backup-v5` CI artifact. It includes the link:docs/guide/introduction.adoc[guide], link:docs/reference/FORMAT.adoc[storage guide], link:docs/reference/READER.adoc[reader walkthrough], link:docs/reference/ALGORITHMS.adoc[complexities], diagrams, test vectors and the generated API and dependency reference. The manual works offline.
 
-Build with Rust 1.95.0 and Python 3.10 or later. On Windows use `Scripts/python.exe` in the virtual environment.
+The link:spec/v5/spec.adoc[V5 repository specification] is a self-contained candidate for external review. The site and offline manual include its field register, procedures and frozen repositories.
+To render this file alone, run `asciidoctor -S safe -o v5.html spec/v5/spec.adoc` with Asciidoctor on your PATH. This needs neither Python nor the rest of the repository.
+
+Build the complete manual with Rust 1.95.0 and Node.js 22.12 or later with npm. Neither is needed to read the finished manual.
 
 [source,sh]
 ----
-python3 -m venv target/manual-env
-target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/requirements.txt
-target/manual-env/bin/python scripts/manual/build.py
+npm ci --prefix scripts/manual --ignore-scripts
+node scripts/manual/build.mjs
 ----
 
 Open `dist/newlin-backup-v5/index.html` or extract `dist/newlin-backup-v5.zip`. The builder checks local links, section anchors and the standalone diagrams.
@@ -194,7 +196,7 @@ Open `dist/newlin-backup-v5/index.html` or extract `dist/newlin-backup-v5.zip`. 
 The link:docs/README.adoc[documentation sources] serve both editions. Add `--pages` to the build command to stage the public site in `dist/pages/`, including the ZIP. GitHub Actions deploys that edition after the manual checks pass on a push to `main`.
 
 - `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only link:docs/dependencies.json[the reasons] to explain a package. A missing reason leaves the cell empty.
-- `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The link:scripts/manual/reference.py[generator] adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
+- `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The link:scripts/manual/reference.mjs[generator] adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
 
 [[rehearse-a-restore-on-your-storage]]
 == Rehearse a restore on your storage

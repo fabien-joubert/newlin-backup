@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'">
+<title>{title} · Newlin</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="{kind}">
+<a class="skip" href="#main">Skip to content</a>
+<div class="layout">
+<header>
+<a class="brand" href="index.html">Newlin</a>
+<span class="motto">Rust library for encrypted backups</span>
+<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}{download}</nav></details>
+</header>
+<div class="rail">
+<nav class="chapters" aria-label="Chapters">{nav}</nav>
+<div class="edition">Protocol V5 · Under review</div>
+</div>
+<main id="main">
+<div class="overline"><span>{number} / {total}</span> {group}</div>
+<article>{body}</article>
+<footer>{back}<a href="#main">Back to top ↑</a>{onward}</footer>
+</main>
+<aside>
+{toc}
+<div class="resources">
+{download}
+<a href="text/{source}">AsciiDoc source ↗</a>
+<a href="text/LICENSE.txt">MPL-2.0 ↗</a>
+</div>
+</aside>
+</div>
+</body>
+</html>

@@ -1,5 +1,7 @@
 = Implementing a reader
 
+For the full protocol, including publication and recovery, use the link:../../spec/v5/spec.adoc[V5 repository specification].
+
 Start with read-only access to the objects. This procedure uses the link:FORMAT.adoc[wire layouts and key contexts] and the link:VECTORS.adoc[public example]. It requires CBOR, libsodium-compatible primitives and Zstandard. An owner can restore with the owner key. A recipient holding a scoped secret starts at link:#read-a-restricted-grant[Read a restricted grant]. Both paths end at the same manifest decoder.
 
 .Two access paths converge at the manifest capability.

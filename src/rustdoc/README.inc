@@ -1,31 +1,31 @@
-<!-- Generated from README.adoc by scripts/manual/asciidoc.py -->
+<!-- Generated from README.adoc by scripts/manual/asciidoc.mjs -->
 # Newlin
 
 Newlin is a **Rust backup library** that lets your application save, compare and restore versions of files and folders.
 
 **Git-like history for encrypted backups, built into your Rust app.**
 
-- **Linux, macOS and Windows.** We [test restores across platforms](docs/guide/introduction.adoc#what-has-been-tested) by having each system restore backups made on the other two.
-- **Local or remote storage.** Use the same backup and restore API for a [local drive](docs/guide/backends.adoc#local-disk) or an [S3-compatible service](docs/guide/backends.adoc#s3-compatible-storage).
-- **Runs inside your app.** Call the [Rust API](docs/guide/backup.adoc) directly. Local backups need no separate server or database.
-- **Deduplication by default.** Newlin [reuses unchanged blocks](docs/guide/how-it-works.adoc#saving-a-second-version) even within large files. It [rereads the source](docs/guide/performance-and-storage.adoc) on each backup.
-- **Encryption and access control.** [Authenticated encryption](docs/guide/how-it-works.adoc#who-can-read-the-book) protects file contents and paths by default. You can [share selected snapshots](docs/reference/GUARANTEES.adoc#authority-and-access) without revealing the owner key.
-- **Verifiable restores.** [Check a file or the entire repository](docs/reference/INTEGRITY.adoc) for damage, then [compare a restored folder](docs/guide/restore.adoc#check-the-restored-folder) with its snapshot. Our [mathematical proofs](docs/reference/PROOFS.adoc) explain when a restore reproduces every byte.
+- **Linux, macOS and Windows.** We [test restores across platforms](https://fabien-joubert.github.io/newlin-backup/index.html#what-has-been-tested) by having each system restore backups made on the other two.
+- **Local or remote storage.** Use the same backup and restore API for a [local drive](https://fabien-joubert.github.io/newlin-backup/backends.html#local-disk) or an [S3-compatible service](https://fabien-joubert.github.io/newlin-backup/backends.html#s3-compatible-storage).
+- **Runs inside your app.** Call the [Rust API](https://fabien-joubert.github.io/newlin-backup/backup.html) directly. Local backups need no separate server or database.
+- **Deduplication by default.** Newlin [reuses unchanged blocks](https://fabien-joubert.github.io/newlin-backup/how-it-works.html#saving-a-second-version) even within large files. It [rereads the source](https://fabien-joubert.github.io/newlin-backup/performance-and-storage.html) on each backup.
+- **Encryption and access control.** [Authenticated encryption](https://fabien-joubert.github.io/newlin-backup/how-it-works.html#who-can-read-the-book) protects file contents and paths by default. You can [share selected snapshots](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#authority-and-access) without revealing the owner key.
+- **Verifiable restores.** [Check a file or the entire repository](https://fabien-joubert.github.io/newlin-backup/integrity.html) for damage, then [compare a restored folder](https://fabien-joubert.github.io/newlin-backup/restore.html#check-the-restored-folder) with its snapshot. Our [mathematical proofs](https://fabien-joubert.github.io/newlin-backup/proofs.html) explain when a restore reproduces every byte.
 - **Free and open source.** Newlin is available under the [Mozilla Public License 2.0](https://github.com/fabien-joubert/newlin-backup/blob/main/LICENSE).
 
 **[Add Newlin to your Rust app →](#installation)**
 
-**Continuity by design.** With the repository and its owner key, your app can restore files and keep making backups on a new machine, even if the original computer is gone. [See the philosophy behind Newlin →](docs/guide/faq.adoc#why-is-it-called-newlin)
+**Continuity by design.** With the repository and its owner key, your app can restore files and keep making backups on a new machine, even if the original computer is gone. [See the philosophy behind Newlin →](https://fabien-joubert.github.io/newlin-backup/faq.html#why-is-it-called-newlin)
 
 [Read the manual](https://fabien-joubert.github.io/newlin-backup/) · [Download the offline ZIP](https://fabien-joubert.github.io/newlin-backup/newlin-backup-v5.zip) · [Rust API](https://fabien-joubert.github.io/newlin-backup/api.html)
 
-See [Features](docs/guide/features.adoc) for a quick overview of what you can back up, restore and verify. [Inside a V5 repository](docs/guide/repository-layout.adoc) shows where snapshots, keys and file contents live. [How it works](docs/guide/how-it-works.adoc) follows a file from its first backup to recovery after damage.
+See [Features](https://fabien-joubert.github.io/newlin-backup/features.html) for a quick overview of what you can back up, restore and verify. [Inside a V5 repository](https://fabien-joubert.github.io/newlin-backup/repository-layout.html) shows where snapshots, keys and file contents live. [How it works](https://fabien-joubert.github.io/newlin-backup/how-it-works.html) follows a file from its first backup to recovery after damage.
 
 [![CI](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml)
 
-Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](docs/reference/GUARANTEES.adoc#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
+Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
-**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](docs/reference/GUARANTEES.adoc#caller-responsibilities), test a restore and keep an independent copy. See the [limits](docs/reference/GUARANTEES.adoc) and [what Newlin won’t do](docs/reference/WONTDO.adoc).
+**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#caller-responsibilities), test a restore and keep an independent copy. See the [limits](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html) and [what Newlin won’t do](https://fabien-joubert.github.io/newlin-backup/wontdo.html).
 
 ## Installation
 
@@ -81,16 +81,16 @@ These read-only scans can require many remote reads. An unreadable required obje
 
 | Module | Purpose |
 | --- | --- |
-| `backup` | [Diagnose sources](docs/guide/backup.adoc), publish trees and named streams, manage retries and compression |
-| `browse` | [Look up paths](docs/reference/NAVIGATION.adoc), page through folders and stream entries |
-| `restore` | [Preview](docs/reference/PREVIEW.adoc), [restore, resume and verify](docs/reference/RESTORE.adoc) files and trees |
-| `diff` | [Compare files, snapshots or histories](docs/reference/DIFF.adoc) |
-| `audit` | [Check integrity](docs/reference/INTEGRITY.adoc), sample data and issue verification receipts |
-| `parity` | [Configure and inspect protection](docs/reference/PARITY.adoc) and report reconstruction |
-| `recovery` | [Salvage files](docs/reference/SALVAGE.adoc), repair a copy or compact into a fresh store |
-| `access` | [Manage keys and reader grants](docs/reference/GUARANTEES.adoc#authority-and-access) |
+| `backup` | [Diagnose sources](https://fabien-joubert.github.io/newlin-backup/backup.html), publish trees and named streams, manage retries and compression |
+| `browse` | [Look up paths](https://fabien-joubert.github.io/newlin-backup/navigation.html), page through folders and stream entries |
+| `restore` | [Preview](https://fabien-joubert.github.io/newlin-backup/preview.html), [restore, resume and verify](https://fabien-joubert.github.io/newlin-backup/restore-details.html) files and trees |
+| `diff` | [Compare files, snapshots or histories](https://fabien-joubert.github.io/newlin-backup/diff.html) |
+| `audit` | [Check integrity](https://fabien-joubert.github.io/newlin-backup/integrity.html), sample data and issue verification receipts |
+| `parity` | [Configure and inspect protection](https://fabien-joubert.github.io/newlin-backup/parity.html) and report reconstruction |
+| `recovery` | [Salvage files](https://fabien-joubert.github.io/newlin-backup/salvage.html), repair a copy or compact into a fresh store |
+| `access` | [Manage keys and reader grants](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#authority-and-access) |
 | `store` | Storage traits, bounds and optional external anchors |
-| `s3` | [S3-compatible storage](docs/guide/backends.adoc) with the optional `s3` feature |
+| `s3` | [S3-compatible storage](https://fabien-joubert.github.io/newlin-backup/backends.html) with the optional `s3` feature |
 
 Use `repo.restore(id, directory)` for a tree, `repo.restore((id, name), writer)` for a named stream, or `repo.restore(version, writer)` for a version. Use `restore_reported` for integrity events. For one file in a large indexed snapshot, use `repo.browse(id, Default::default())?.restore_file("photos/a.jpg", "recovered.jpg")?`.
 
@@ -137,7 +137,7 @@ fn example(base: &Path, owner: &Owner) -> Result<()> {
 # }
 ```
 
-**After an interrupted `init`**, try `open` with the saved key. If it succeeds, use that repository. Only retry `init` in a confirmed empty directory or S3 prefix. Preserve any partial destination for inspection. A failed read cannot establish emptiness. See [initialization and recovery](docs/reference/GUARANTEES.adoc#initialization-and-recovery).
+**After an interrupted `init`**, try `open` with the saved key. If it succeeds, use that repository. Only retry `init` in a confirmed empty directory or S3 prefix. Preserve any partial destination for inspection. A failed read cannot establish emptiness. See [initialization and recovery](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#initialization-and-recovery).
 
 ### Using S3 directly
 
@@ -163,26 +163,28 @@ fn append(
 # fn main() {}
 ```
 
-Use a dedicated prefix with conditional creates, readback and ordered listing. Keep credentials and signed URLs private. See [storage requirements](docs/reference/GUARANTEES.adoc#durability-and-recovery).
+Use a dedicated prefix with conditional creates, readback and ordered listing. Keep credentials and signed URLs private. See [storage requirements](https://fabien-joubert.github.io/newlin-backup/guarantees-details.html#durability-and-recovery).
 
 ## Offline V5 manual
 
-Open `index.html` in the extracted `newlin-backup-v5` CI artifact. It includes the [guide](docs/guide/introduction.adoc), [format](docs/reference/FORMAT.adoc), [reader specification](docs/reference/READER.adoc), [complexities](docs/reference/ALGORITHMS.adoc), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
+Open `index.html` in the extracted `newlin-backup-v5` CI artifact. It includes the [guide](https://fabien-joubert.github.io/newlin-backup/index.html), [storage guide](https://fabien-joubert.github.io/newlin-backup/format.html), [reader walkthrough](https://fabien-joubert.github.io/newlin-backup/reader.html), [complexities](https://fabien-joubert.github.io/newlin-backup/algorithms.html), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
 
-Build with Rust 1.95.0 and Python 3.10 or later. On Windows use `Scripts/python.exe` in the virtual environment.
+The [V5 repository specification](https://fabien-joubert.github.io/newlin-backup/spec-v5.html) is a self-contained candidate for external review. The site and offline manual include its field register, procedures and frozen repositories.
+To render this file alone, run `asciidoctor -S safe -o v5.html spec/v5/spec.adoc` with Asciidoctor on your PATH. This needs neither Python nor the rest of the repository.
+
+Build the complete manual with Rust 1.95.0 and Node.js 22.12 or later with npm. Neither is needed to read the finished manual.
 
 ```sh
-python3 -m venv target/manual-env
-target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/requirements.txt
-target/manual-env/bin/python scripts/manual/build.py
+npm ci --prefix scripts/manual --ignore-scripts
+node scripts/manual/build.mjs
 ```
 
 Open `dist/newlin-backup-v5/index.html` or extract `dist/newlin-backup-v5.zip`. The builder checks local links, section anchors and the standalone diagrams.
 
-The [documentation sources](docs/README.adoc) serve both editions. Add `--pages` to the build command to stage the public site in `dist/pages/`, including the ZIP. GitHub Actions deploys that edition after the manual checks pass on a push to `main`.
+The [documentation sources](https://github.com/fabien-joubert/newlin-backup/blob/main/docs/README.adoc) serve both editions. Add `--pages` to the build command to stage the public site in `dist/pages/`, including the ZIP. GitHub Actions deploys that edition after the manual checks pass on a push to `main`.
 
-- `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](docs/dependencies.json) to explain a package. A missing reason leaves the cell empty.
-- `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](scripts/manual/reference.py) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
+- `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](https://github.com/fabien-joubert/newlin-backup/blob/main/docs/dependencies.json) to explain a package. A missing reason leaves the cell empty.
+- `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](https://github.com/fabien-joubert/newlin-backup/blob/main/scripts/manual/reference.mjs) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
 
 ## Rehearse a restore on your storage
 
@@ -213,7 +215,7 @@ NEWLIN_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- -
 
 ### Mathematical proofs and mutation tests
 
-The [proofs](docs/reference/PROOFS.adoc) cover V5 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](docs/reference/PARITY-PROOF.adoc) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V5 parity. The [audit proofs](docs/reference/AUDIT-PROOF.adoc) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](docs/reference/PUBLICATION-PROOF.adoc) covers initialization, journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
+The [proofs](https://fabien-joubert.github.io/newlin-backup/proofs.html) cover V5 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](https://fabien-joubert.github.io/newlin-backup/parity-proof.html) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V5 parity. The [audit proofs](https://fabien-joubert.github.io/newlin-backup/audit-proof.html) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](https://fabien-joubert.github.io/newlin-backup/publication-proof.html) covers initialization, journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
 
 ```sh
 cargo test --locked --release --lib pack::
@@ -237,4 +239,4 @@ The script compiles temporary copies of the production modules and tests. It che
 
 This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at <https://mozilla.org/MPL/2.0/>.
 
-The [MPL-2.0 license](./LICENSE) covers the original source files, tests, scripts and documentation in this repository. Dependencies retain their own licenses.
+The [MPL-2.0 license](https://github.com/fabien-joubert/newlin-backup/blob/main/LICENSE) covers the original source files, tests, scripts and documentation in this repository. Dependencies retain their own licenses.

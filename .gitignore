@@ -2,4 +2,6 @@
 /fixture/
 /foreign/
 /dist/
+/scripts/manual/node_modules/
+/scripts/v5/node_modules/
 __pycache__/

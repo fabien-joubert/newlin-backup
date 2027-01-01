@@ -11,7 +11,12 @@ documentation = "https://fabien-joubert.github.io/newlin-backup/"
 readme = "README.adoc"
 keywords = ["backup", "deduplication", "encryption", "storage", "snapshots"]
 categories = ["filesystem", "compression", "cryptography"]
-include = ["/src/**", "/tests/**", "/scripts/**", "/docs/**", "!/scripts/**/__pycache__/**", "/*.adoc", "/LICENSE", "/Cargo.lock"]
+include = [
+    "/src/**", "/tests/**", "/scripts/**", "/docs/**", "!/scripts/**/__pycache__/**",
+    "!/scripts/manual/node_modules/**", "!/scripts/v5/node_modules/**",
+    "/spec/v5/spec.adoc", "/tools/v5-reader/*.py", "/tools/v5-reader/requirements.txt",
+    "/*.adoc", "/LICENSE", "/Cargo.lock",
+]
 # Releases use GitHub Packages and Git tags. Prevent an accidental crates.io upload.
 publish = false
 description = "Append-only encrypted snapshots with scoped reader keys"

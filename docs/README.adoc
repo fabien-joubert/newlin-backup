@@ -5,18 +5,20 @@ Start with the link:guide/introduction.adoc[introduction], link:guide/features.a
 [[source-map]]
 == Source map
 
+The link:../spec/v5/spec.adoc[V5 repository specification] is the standalone reference for implementers. Its chapter uses Asciidoctor directly. The website and offline ZIP include the same source and examples.
+
 - link:guide/[Guide] contains the introductory chapters and link:guide/faq.adoc[FAQ]. link:reference/WONTDO.adoc[Won’t do] explains the project’s boundaries.
 - link:reference/[Reference] covers the link:reference/FORMAT.adoc[V5 format], link:reference/READER.adoc[reader], link:reference/GUARANTEES.adoc[guarantees] and link:reference/PROOFS.adoc[proofs].
 - link:figures/[Figures] contains standalone SVG diagrams. Each needs a title, description, AsciiDoc alt text and caption.
 - link:evidence/[Evidence] preserves verification records. Keep historical outputs unchanged.
-- link:style.css[Styles] and link:dependencies.json[dependency notes] feed the link:../scripts/manual/build.py[manual builder]. See the link:../README.adoc#offline-v5-manual[build instructions].
+- link:style.css[Styles] and link:dependencies.json[dependency notes] feed the link:../scripts/manual/build.mjs[manual builder]. See the link:../README.adoc#offline-v5-manual[build instructions].
 
 [[editing]]
 == Editing the manual
 
 Use the AsciiDoc conventions in the existing chapters. Give each section an explicit anchor matching the lowercase heading with punctuation removed and spaces replaced by hyphens. Use `link:` macros for relative links, a block title above each image for its caption, and header tables with one row per line. The manual builder adapts this subset to the existing HTML renderer.
 
-After editing the root README, PREVIEW or PARITY, run `python scripts/manual/asciidoc.py` and commit the regenerated files under `src/rustdoc/`. Rustdoc consumes these Markdown fragments. The manual build checks that they match their AsciiDoc sources.
+After editing the root README, PREVIEW or PARITY, run `node scripts/manual/asciidoc.mjs` and commit the regenerated files under `src/rustdoc/`. Rustdoc consumes these Markdown fragments. Links in the fragments point to the published manual or repository. The manual build checks that the fragments match their AsciiDoc sources. The `--pages` build also verifies their manual links against the staged website. Links in the offline edition stay local.
 
 [[notices]]
 == Notices

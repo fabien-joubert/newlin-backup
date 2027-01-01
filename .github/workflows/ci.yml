@@ -35,11 +35,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install the locked manual dependencies
+        run: npm ci --prefix scripts/manual --ignore-scripts --no-audit --no-fund
       - name: Build and check the offline manual
-        run: |
-          python3 -m venv "$RUNNER_TEMP/manual-env"
-          "$RUNNER_TEMP/manual-env/bin/python" -m pip install --require-hashes -r scripts/manual/requirements.txt
-          "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py --pages
+        run: node scripts/manual/build.mjs --pages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: newlin-backup-v5
@@ -50,7 +49,7 @@ jobs:
           cargo build --release --locked --lib
           for chapter in docs/reference/{NAMING,RESTORE}.adoc docs/guide/{backup,restore}.adoc; do
             target_doc="$RUNNER_TEMP/$(basename "$chapter").md"
-            python3 scripts/manual/asciidoc.py "$chapter" > "$target_doc"
+            node scripts/manual/asciidoc.mjs "$chapter" > "$target_doc"
             rustdoc --edition 2024 --test "$target_doc" -L dependency=target/release/deps \
               --extern newlin=target/release/libnewlin.rlib
           done
@@ -180,9 +179,10 @@ jobs:
           tar -tzf "newlin-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.adoc CHANGELOG.adoc \
               docs/reference/{FORMAT,GUARANTEES,PARITY,RESTORE,NAMING,DIFF,ARCHITECTURE,READER,ALGORITHMS,VECTORS}.adoc \
-              scripts/manual/{build.py,reference.py,asciidoc.py,requirements.txt} docs/{style.css,guide/faq.adoc,figures/backup.svg} \
+              scripts/manual/{build.mjs,reference.mjs,asciidoc.mjs,config.mjs,spec.mjs,layout.html,package.json,package-lock.json} docs/{style.css,guide/faq.adoc,figures/backup.svg} \
               scripts/release-notes.sh scripts/check-minio.sh \
-              tests/fixtures/{v5.txt,rs8-v1.bin,README.adoc}; do
+              spec/v5/spec.adoc tools/v5-reader/{reader.py,v5wire.py,v5parity.py,v5store.py,requirements.txt} \
+              tests/fixtures/{v5.txt,rs8-v1.bin,v5-history.json,README.adoc}; do
             grep -Fx "newlin-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "newlin-$version.crate" > SHA256SUMS

@@ -1,9 +1,9 @@
-<!-- Generated from docs/reference/PREVIEW.adoc by scripts/manual/asciidoc.py -->
+<!-- Generated from docs/reference/PREVIEW.adoc by scripts/manual/asciidoc.mjs -->
 # Preview a restore
 
 A dry run answers three questions. Which files would be restored? How much space might they take? Which paths might fail? The default preview leaves the destination untouched. It reads the repository and may use encrypted local scratch space elsewhere. It never writes a V5 object.
 
-![The index or manifests feed a catalog check before paths are shown. Installation requires a separate decision.](../figures/preview.svg "Review the list first. Execution checks the source and destination again.")
+![The index or manifests feed a catalog check before paths are shown. Installation requires a separate decision.](https://fabien-joubert.github.io/newlin-backup/text/docs/figures/preview.svg "Review the list first. Execution checks the source and destination again.")
 
 ## List files without restoring them
 
@@ -46,13 +46,13 @@ Treat the list as provisional until the pass finishes. Check `status`, `failure`
 | Reader | `dry_run_file(ordinal, version, dest, options)` or `dry_run_stream(ordinal, version, options)` | A delivered version within the reader's rights |
 | Salvage | `dry_run_extract(Some(&ids), dest, options)` or `dry_run_extract(None, dest, options)` | Selected versions or all candidates except known directories, named by version ID |
 
-A restricted view checks its own deliveries. It cannot consult the owner's private index. A salvage inventory may have gaps. A missing size is different from zero. Even with unreadable candidates, a usable selection can proceed to [salvage](SALVAGE.adoc). Check every individual extraction result. A stream preview never writes to the caller's writer or predicts its capacity.
+A restricted view checks its own deliveries. It cannot consult the owner's private index. A salvage inventory may have gaps. A missing size is different from zero. Even with unreadable candidates, a usable selection can proceed to [salvage](https://fabien-joubert.github.io/newlin-backup/salvage.html). Check every individual extraction result. A stream preview never writes to the caller's writer or predicts its capacity.
 
 ## Choose evidence independently of destination probes
 
 | DryRunLevel | What a successful check establishes | What can still fail |
 | --- | --- | --- |
-| Fast, the default | Authenticated [index pages](NAVIGATION.adoc) where applicable, declared names and lengths. A version or reader may require manifests. Salvage uses its existing inventory. | Missing payloads or manifests behind an intact index, incomplete salvage inventory |
+| Fast, the default | Authenticated [index pages](https://fabien-joubert.github.io/newlin-backup/navigation.html) where applicable, declared names and lengths. A version or reader may require manifests. Salvage uses its existing inventory. | Missing payloads or manifests behind an intact index, incomplete salvage inventory |
 | Metadata | Validates selected V5 manifests within the caller's rights. | Corrupted or missing content blocks |
 | Full | Runs the restore decoder into a sink and checks final lengths and digests. Inspect `verified_files`, incidents and parity recoveries. | Later loss, an unwritable destination or a failing writer |
 
@@ -84,11 +84,11 @@ Replaying a response checks evidence from an earlier observation. It can include
 
 ## Execute only after review
 
-To [check the restored folder](RESTORE.adoc#verify-a-restored-folder) against the names actually installed, choose `plan.execute_tree(mode, callback)` and keep its result. This tree-only variant retains confirmed name changes for repeated verification.
+To [check the restored folder](https://fabien-joubert.github.io/newlin-backup/restore-details.html#verify-a-restored-folder) against the names actually installed, choose `plan.execute_tree(mode, callback)` and keep its result. This tree-only variant retains confirmed name changes for repeated verification.
 
 If `report.is_ready()` and the issues are acceptable, consume the session with `run.into_plan()?`. Editing a report cannot change the plan. For a stream call `plan.execute_stream(writer)`. Discard partial output on error. For a filesystem restore call `plan.execute(mode, callback)`.
 
-- `ExecutionMode::Adaptive` is the default policy. If the filesystem rejects the second spelling in `Photo.jpg` and `photo.jpg`, it may install `photo (2).jpg`. Observe `Renamed` and `Deviation` events and the [rename report](NAMING.adoc). Explicit file paths remain exact.
+- `ExecutionMode::Adaptive` is the default policy. If the filesystem rejects the second spelling in `Photo.jpg` and `photo.jpg`, it may install `photo (2).jpg`. Observe `Renamed` and `Deviation` events and the [rename report](https://fabien-joubert.github.io/newlin-backup/naming.html). Explicit file paths remain exact.
 - `ExecutionMode::Strict` accepts uncertain estimates. It attempts only the planned file paths, including any predicted renamed parents. A rejected path stops tree restoration. Earlier files may remain.
 
 Execution rechecks the destination, compares the prepared tree selection with the authenticated V5 catalog and performs the usual content checks. An occupied root is rejected. Exclusive creation protects existing files. An I/O or authentication error does not justify a different name. The whole tree is not a single atomic transaction.
@@ -108,9 +108,9 @@ The observation cache is limited to 4,096 records and a 48 MiB accounting budget
 
 ## What Verus checks
 
-Verus checks three executable [decision functions](../../src/preview/gates.rs). The release predicate requires validation, the expected entry count and no pause. The readiness predicate requires completion without a pause or blocker. Strict comparison accepts exactly equal path byte sequences, including length and the last byte. The loop invariant covers all bytes before its current position.
+Verus checks three executable [decision functions](https://github.com/fabien-joubert/newlin-backup/blob/main/src/preview/gates.rs). The release predicate requires validation, the expected entry count and no pause. The readiness predicate requires completion without a pause or blocker. Strict comparison accepts exactly equal path byte sequences, including length and the last byte. The loop invariant covers all bytes before its current position.
 
-The [unit tests](../../src/preview/gates_tests.rs) and Verus each rejected six injected faults and accepted an equivalent edit in the [recorded run](../evidence/preview-run.txt). These results assume correct inputs and call sites. They do not prove filesystem behavior, cryptography, capacity estimates or the absence of all writes.
+The [unit tests](https://github.com/fabien-joubert/newlin-backup/blob/main/src/preview/gates_tests.rs) and Verus each rejected six injected faults and accepted an equivalent edit in the [recorded run](https://github.com/fabien-joubert/newlin-backup/blob/main/docs/evidence/preview-run.txt). These results assume correct inputs and call sites. They do not prove filesystem behavior, cryptography, capacity estimates or the absence of all writes.
 
 ## Qualification
 
