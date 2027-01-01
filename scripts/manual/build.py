@@ -13,48 +13,49 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 import mistune
 
 import reference
+from asciidoc import for_rustdoc, rustdoc_files
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NAME = "newlin-backup-v5"
 OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
-    "docs/guide/introduction.md": ("Guide", "Introduction"),
-    "docs/guide/features.md": ("Guide", "Features"),
-    "docs/guide/how-it-works.md": ("Guide", "How it works"),
-    "docs/guide/repository-layout.md": ("Guide", "Inside a V5 repository"),
-    "docs/guide/use-cases.md": ("Guide", "Use cases"),
-    "docs/guide/choosing-your-settings.md": ("Guide", "Choosing your settings"),
-    "docs/guide/backup.md": ("Using Newlin", "Backup"),
-    "docs/guide/restore.md": ("Using Newlin", "Restore"),
-    "docs/guide/what-if.md": ("Using Newlin", "What if…?"),
-    "docs/guide/guarantees.md": ("Using Newlin", "Guarantees"),
-    "docs/guide/backends.md": ("Using Newlin", "Backends"),
-    "docs/guide/performance-and-storage.md": ("Using Newlin", "Performance & storage"),
-    "docs/reference/WONTDO.md": ("Using Newlin", "Won’t do"),
-    "docs/guide/faq.md": ("Using Newlin", "FAQ"),
-    "docs/reference/DEPENDENCIES.md": ("Rust library", "Dependencies"),
-    "docs/reference/API.md": ("Rust library", "API Reference"),
+    "docs/guide/introduction.adoc": ("Guide", "Introduction"),
+    "docs/guide/features.adoc": ("Guide", "Features"),
+    "docs/guide/how-it-works.adoc": ("Guide", "How it works"),
+    "docs/guide/repository-layout.adoc": ("Guide", "Inside a V5 repository"),
+    "docs/guide/use-cases.adoc": ("Guide", "Use cases"),
+    "docs/guide/choosing-your-settings.adoc": ("Guide", "Choosing your settings"),
+    "docs/guide/backup.adoc": ("Using Newlin", "Backup"),
+    "docs/guide/restore.adoc": ("Using Newlin", "Restore"),
+    "docs/guide/what-if.adoc": ("Using Newlin", "What if…?"),
+    "docs/guide/guarantees.adoc": ("Using Newlin", "Guarantees"),
+    "docs/guide/backends.adoc": ("Using Newlin", "Backends"),
+    "docs/guide/performance-and-storage.adoc": ("Using Newlin", "Performance & storage"),
+    "docs/reference/WONTDO.adoc": ("Using Newlin", "Won’t do"),
+    "docs/guide/faq.adoc": ("Using Newlin", "FAQ"),
+    "docs/reference/DEPENDENCIES.adoc": ("Rust library", "Dependencies"),
+    "docs/reference/API.adoc": ("Rust library", "API Reference"),
 }
 TECHNICAL = {
-    "docs/reference/PREVIEW.md": ("Advanced use", "Preview a restore"),
-    "docs/reference/RESTORE.md": ("Advanced use", "Restore in detail"),
-    "docs/reference/NAVIGATION.md": ("Advanced use", "Browse a snapshot"),
-    "docs/reference/DIFF.md": ("Advanced use", "Compare backups"),
-    "docs/reference/SALVAGE.md": ("Advanced use", "Salvage files"),
-    "docs/reference/INTEGRITY.md": ("Advanced use", "Verify integrity"),
-    "docs/reference/PARITY.md": ("Advanced use", "Protection & inspection"),
-    "docs/reference/ARCHITECTURE.md": ("Advanced use", "Architecture & integrity"),
-    "docs/reference/GUARANTEES.md": ("Advanced use", "Threats & guarantees"),
-    "docs/reference/FORMAT.md": ("Specification", "Storage format"),
-    "docs/reference/READER.md": ("Specification", "Implementing a reader"),
-    "docs/reference/ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
-    "docs/reference/PROOFS.md": ("Proofs & tests", "Mathematical proofs"),
-    "docs/reference/PARITY-PROOF.md": ("Proofs & tests", "Parity reconstruction"),
-    "docs/reference/AUDIT-PROOF.md": ("Proofs & tests", "Audit verdicts & resume"),
-    "docs/reference/NAMING.md": ("Proofs & tests", "Restored names & proof"),
-    "docs/reference/PUBLICATION-PROOF.md": ("Proofs & tests", "Atomic publication"),
-    "docs/reference/VECTORS.md": ("Proofs & tests", "Test vectors"),
+    "docs/reference/PREVIEW.adoc": ("Advanced use", "Preview a restore"),
+    "docs/reference/RESTORE.adoc": ("Advanced use", "Restore in detail"),
+    "docs/reference/NAVIGATION.adoc": ("Advanced use", "Browse a snapshot"),
+    "docs/reference/DIFF.adoc": ("Advanced use", "Compare backups"),
+    "docs/reference/SALVAGE.adoc": ("Advanced use", "Salvage files"),
+    "docs/reference/INTEGRITY.adoc": ("Advanced use", "Verify integrity"),
+    "docs/reference/PARITY.adoc": ("Advanced use", "Protection & inspection"),
+    "docs/reference/ARCHITECTURE.adoc": ("Advanced use", "Architecture & integrity"),
+    "docs/reference/GUARANTEES.adoc": ("Advanced use", "Threats & guarantees"),
+    "docs/reference/FORMAT.adoc": ("Specification", "Storage format"),
+    "docs/reference/READER.adoc": ("Specification", "Implementing a reader"),
+    "docs/reference/ALGORITHMS.adoc": ("Specification", "Algorithms & complexity"),
+    "docs/reference/PROOFS.adoc": ("Proofs & tests", "Mathematical proofs"),
+    "docs/reference/PARITY-PROOF.adoc": ("Proofs & tests", "Parity reconstruction"),
+    "docs/reference/AUDIT-PROOF.adoc": ("Proofs & tests", "Audit verdicts & resume"),
+    "docs/reference/NAMING.adoc": ("Proofs & tests", "Restored names & proof"),
+    "docs/reference/PUBLICATION-PROOF.adoc": ("Proofs & tests", "Atomic publication"),
+    "docs/reference/VECTORS.adoc": ("Proofs & tests", "Test vectors"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
@@ -80,7 +81,7 @@ FIXTURES = {
 def page(source):
     if source == next(iter(GUIDE)):
         return "index.html"
-    if source in ("docs/reference/RESTORE.md", "docs/reference/GUARANTEES.md"):
+    if source in ("docs/reference/RESTORE.adoc", "docs/reference/GUARANTEES.adoc"):
         return Path(source).stem.lower() + "-details.html"
     return Path(source).stem.lower() + ".html"
 
@@ -280,7 +281,7 @@ def guarantee_matrix(body):
     """Keep the technical matrix in sync with the numbered short guide."""
     before, heading, rest = body.partition('<h2 id="guarantee-matrix">')
     table, end, after = rest.partition("</table>")
-    guide = (ROOT / "docs/guide/guarantees.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/guide/guarantees.adoc").read_text(encoding="utf-8")
     numbers = set(re.findall(r"^\| (\d+) \|", guide, re.M))
     if not heading or not end or not numbers or set(re.findall(r"<td>(\d+) · ", table)) != numbers:
         raise ValueError("guarantee matrix and short guide must cover the same numbers")
@@ -301,9 +302,9 @@ def render(source, markdown, api_types, *, download=""):
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
     if renderer.pending_diagrams:
         raise ValueError(f"{source}: missing diagrams {sorted(renderer.pending_diagrams)}")
-    if source == "docs/reference/GUARANTEES.md":
+    if source == "docs/reference/GUARANTEES.adoc":
         body = guarantee_matrix(body)
-    if source == "docs/reference/DEPENDENCIES.md":
+    if source == "docs/reference/DEPENDENCIES.adoc":
         anchor, label = renderer.sections.pop()
         overview, heading, tail = body.partition(f'<h2 id="{anchor}">{label}</h2>')
         if not heading:
@@ -315,7 +316,7 @@ def render(source, markdown, api_types, *, download=""):
     )
     contents = "".join(f'<a href="#{key}">{text}</a>' for key, text in renderer.sections)
     technical = source in TECHNICAL
-    current = "docs/reference/API.md" if source.startswith("docs/reference/API-") else source
+    current = "docs/reference/API.adoc" if source.startswith("docs/reference/API-") else source
     order = list(CHAPTERS)
     index = order.index(current)
     group, title = CHAPTERS[current]
@@ -333,7 +334,7 @@ def render(source, markdown, api_types, *, download=""):
     nav = navigation(current)
     toc = (f'<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>'
            if contents else "")
-    kind = "technical" if technical else "api" if current == "docs/reference/API.md" else "guide"
+    kind = "technical" if technical else "api" if current == "docs/reference/API.adoc" else "guide"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -364,7 +365,7 @@ def render(source, markdown, api_types, *, download=""):
 {toc}
 <div class="resources">
 {download}
-<a href="text/{source}">Markdown source ↗</a>
+<a href="text/{source}">AsciiDoc source ↗</a>
 <a href="text/LICENSE.txt">MPL-2.0 ↗</a>
 </div>
 </aside>
@@ -384,6 +385,7 @@ def build(pages=False):
         if sha256(data).hexdigest() != digest:
             raise ValueError(f"{name}: reference bytes have changed")
         files["text/" + name] = data
+    rustdoc_files()
     generated = {"docs/reference/" + key: value for key, value in reference.generate().items()}
     # Resolve short type names in Rust signatures.
     api_types = {Path(name).stem.removeprefix("API-"): name for name in generated
@@ -393,20 +395,21 @@ def build(pages=False):
     web_pages = {}
     for source in dict.fromkeys([*CHAPTERS, *generated]):
         # Keep historical qualification logs and repository-only links in Git.
-        markdown = generated.get(source) or (ROOT / source).read_text(encoding="utf-8")
-        chapter = markdown.partition("<!-- end of offline chapter -->")[0].rstrip() + "\n"
+        document = generated.get(source) or (ROOT / source).read_text(encoding="utf-8")
+        chapter = document.partition("// end of offline chapter")[0].rstrip() + "\n"
         files["text/" + source] = chapter.encode()
-        # Preserve the Markdown's relative image links inside the ZIP.
+        # Preserve the AsciiDoc's relative image links inside the ZIP.
         for path in diagrams(source):
             data = (ROOT / path).read_bytes()
             check_svg(data)
             files["text/" + path] = data
         if page(source) in files:
             raise ValueError(f"duplicate page for {source}")
-        files[page(source)] = render(source, chapter, api_types)
+        markdown = for_rustdoc(chapter)
+        files[page(source)] = render(source, markdown, api_types)
         if pages:
             download = f'<a href="{NAME}.zip" download>Download ZIP ↓</a>'
-            web_pages[page(source)] = render(source, chapter, api_types, download=download)
+            web_pages[page(source)] = render(source, markdown, api_types, download=download)
     validate(files)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     # Write only the manifest, even if a previous local build left other files.

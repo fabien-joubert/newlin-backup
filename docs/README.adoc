@@ -1,0 +1,32 @@
+= Newlin documentation
+
+Start with the link:guide/introduction.adoc[introduction], link:guide/features.adoc[features] and link:guide/how-it-works.adoc[how it works]. To try a round trip, link:guide/backup.adoc[back up a folder] and link:guide/restore.adoc[restore it elsewhere].
+
+[[source-map]]
+== Source map
+
+- link:guide/[Guide] contains the introductory chapters and link:guide/faq.adoc[FAQ]. link:reference/WONTDO.adoc[Won’t do] explains the project’s boundaries.
+- link:reference/[Reference] covers the link:reference/FORMAT.adoc[V5 format], link:reference/READER.adoc[reader], link:reference/GUARANTEES.adoc[guarantees] and link:reference/PROOFS.adoc[proofs].
+- link:figures/[Figures] contains standalone SVG diagrams. Each needs a title, description, AsciiDoc alt text and caption.
+- link:evidence/[Evidence] preserves verification records. Keep historical outputs unchanged.
+- link:style.css[Styles] and link:dependencies.json[dependency notes] feed the link:../scripts/manual/build.py[manual builder]. See the link:../README.adoc#offline-v5-manual[build instructions].
+
+[[editing]]
+== Editing the manual
+
+Use the AsciiDoc conventions in the existing chapters. Give each section an explicit anchor matching the lowercase heading with punctuation removed and spaces replaced by hyphens. Use `link:` macros for relative links, a block title above each image for its caption, and header tables with one row per line. The manual builder adapts this subset to the existing HTML renderer.
+
+After editing the root README, PREVIEW or PARITY, run `python scripts/manual/asciidoc.py` and commit the regenerated files under `src/rustdoc/`. Rustdoc consumes these Markdown fragments. The manual build checks that they match their AsciiDoc sources.
+
+[[notices]]
+== Notices
+
+Use an AsciiDoc admonition with the notice label as its caption.
+
+[source,asciidoc]
+----
+[WARNING,caption=WARNING]
+Keep the restore folder private.
+----
+
+Use `NOTE` for context, `INFO` for an optional action, `WARNING` for a risk, `ERROR` for recovery after a failure and `CRITICAL` for a risk of irreversible loss.

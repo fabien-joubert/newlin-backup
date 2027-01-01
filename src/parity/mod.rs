@@ -56,7 +56,7 @@ use codec::*;
 pub(crate) use read::{genesis_bytes, open_root, opening_genesis, salvage_read};
 pub(crate) use repair::Rescue;
 
-#[doc = include_str!("../../docs/reference/PARITY.md")]
+#[doc = include_str!("../rustdoc/PARITY.inc")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Parity {

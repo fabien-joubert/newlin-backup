@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'cd / && rm -rf -- "$work"' EXIT
 mkdir -p "$work/lib" "$work/tests"
-cp -R Cargo.toml Cargo.lock README.md docs src "$work/lib"
+cp -R Cargo.toml Cargo.lock README.adoc docs src "$work/lib"
 cp -R tests/portability "$work/tests/"
 cd "$work"
 cat > Cargo.toml <<'TOML'

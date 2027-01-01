@@ -26,7 +26,7 @@ def generate():
     target = Path(metadata["target_directory"]) / os.environ.get("CARGO_BUILD_TARGET", "")
     pages = api(target / "doc" / "newlin")
     reasons = json.loads((ROOT / "docs/dependencies.json").read_text(encoding="utf-8"))
-    pages["DEPENDENCIES.md"] = dependencies(metadata, reasons)
+    pages["DEPENDENCIES.adoc"] = dependencies(metadata, reasons)
     return pages
 
 
@@ -50,18 +50,18 @@ def dependencies(metadata, reasons):
                 target = item["target"]
                 scope = platforms.get(target, target) or item["kind"] or features.get(name, "Core")
                 scopes.append({"s3": "S3 only", "dev": "Tests"}.get(scope, scope))
-            primary.append(f"| `{name}` | {version} | {', '.join(scopes)} | {why} |")
+            primary.append(f"| `{name}` | {version} | {', '.join(scopes)} | {why}")
         else:
-            indirect.append(f"| `{name}` | {version} | {why} |")
+            indirect.append(f"| `{name}` | {version} | {why}")
 
     return "\n".join([
-        "# Dependencies", "",
+        "= Dependencies", "",
         f"Newlin {package['version']} uses {len(primary)} direct Rust dependencies across "
         "all platforms, optional S3 support and tests. Cargo supplies the versions from `Cargo.lock`.",
-        "", "| Package | Version | Used for | Why |", "| --- | --- | --- | --- |", *primary,
-        "", f"## Indirect dependencies ({len(indirect)})", "",
+        "", '[cols="1,1,1,1",options="header"]', "|===", "| Package | Version | Used for | Why", *primary, "|===",
+        "", f"[[indirect-dependencies-{len(indirect)}]]", f"== Indirect dependencies ({len(indirect)})", "",
         "These packages are brought in by other crates. Blank cells mean no reason was recorded.",
-        "", "| Package | Version | Why |", "| --- | --- | --- |", *indirect, ""
+        "", '[cols="1,1,1",options="header"]', "|===", "| Package | Version | Why", *indirect, "|===", ""
     ])
 
 
@@ -196,7 +196,7 @@ RELATED = {
 
 
 def source(name):
-    return "API-" + name.replace("::", "-") + ".md"
+    return "API-" + name.replace("::", "-") + ".adoc"
 
 
 def detail(doc, kind):
@@ -205,12 +205,12 @@ def detail(doc, kind):
     summary = SUMMARIES.get(name, item.summary)
     if not summary or (kind == "fn" and "O(" not in summary):
         raise ValueError(f"{name}: add a public description and function cost")
-    lines = [f"# {name}", "", summary, "", "```rust", item.signature, "```", ""]
+    lines = [f"= {name}", "", summary, "", "[source,rust]", "----", item.signature, "----", ""]
     for field in doc.notes:
         if kind in ("struct", "enum") and name != "s3::UrlStyle" and field.summary:
             lines.extend([f"- `{field.name}` — {field.summary}", ""])
     if name in RELATED:
-        lines.extend(["See also " + " · ".join(f"[`{n}`]({source(n)})" for n in RELATED[name]), ""])
+        lines.extend(["See also " + " · ".join(f"link:{source(n)}[`{n}`]" for n in RELATED[name]), ""])
     members = []
     for entry in sorted(doc.members, key=lambda e: e.name):
         # Local trait methods have a single contract on the trait. Exclude
@@ -227,12 +227,12 @@ def detail(doc, kind):
         method = entry.name.split("-")[0]
         if method not in members:
             members.append(method)
-            lines.extend([f"## {method}", ""])
-        lines.append("```rust")
+            lines.extend([f"[[{method.lower()}]]", f"== {method}", ""])
+        lines.extend(["[source,rust]", "----"])
         if entry.context:
             lines.append("// " + entry.context)
-        lines.extend([entry.signature, "```", "", entry.summary, ""])
-    lines.extend(["[API Reference](API.md) · [Cost model](ALGORITHMS.md#cost-model)", ""])
+        lines.extend([entry.signature, "----", "", entry.summary, ""])
+    lines.extend(["link:API.adoc[API Reference] · link:ALGORITHMS.adoc#cost-model[Cost model]", ""])
     return "\n".join(lines), members, summary
 
 
@@ -245,34 +245,35 @@ def api(directory):
     groups = {"Core": []}
     for path, name in sorted(paths, key=lambda pair: pair[1].lower()):
         kind = Path(path).name.split(".")[0]
-        markdown, members, summary = detail(Rustdoc(directory / path, name), kind)
+        document, members, summary = detail(Rustdoc(directory / path, name), kind)
         target = source(name)
-        pages[target] = markdown
+        pages[target] = document
         module, _, _ = name.rpartition("::")
         group = module or "Core"
         description = re.split(r"\. (?=[A-Z])", summary, maxsplit=1)[0].rstrip(".") + "."
         if members:
-            description = " · ".join(f"[{m}]({target}#{m.lower()})" for m in members)
-        groups.setdefault(group, []).append(f"| [`{name}`]({target}) | {description} |")
+            description = " · ".join(f"link:{target}#{m.lower()}[{m}]" for m in members)
+        groups.setdefault(group, []).append(f"| link:{target}[`{name}`] | {description}")
 
-    lines = ["# API Reference", "",
+    lines = ["= API Reference", "",
              "Public Rust API of `newlin`, generated with all features. Select a name to see "
              "its signature, guarantees and costs. Names are relative to `newlin`. "
              "Enable the `s3` feature for remote storage.", "",
-             "[Create a repository](API-Repository.md#init) · "
-             "[Diagnose](API-Repository.md#diagnose_tree) · [Back up](API-RepositoryWriter.md#backup) · "
-             "[Restore](API-Repository.md#restore) · [Resume](API-Repository.md#resume_tree) · [Salvage](API-recovery-Salvage.md#open) · "
-             "[Browse a snapshot](NAVIGATION.md) · [Compare backups](DIFF.md) · "
-             "[Verify integrity](INTEGRITY.md)", "",
-             "A [writer](API-RepositoryWriter.md) also has the read methods of "
-             "[Repository](API-Repository.md). Both backends implement "
-             "[ReadStore](API-store-ReadStore.md) and [WriteStore](API-store-WriteStore.md).", "",
+             "link:API-Repository.adoc#init[Create a repository] · "
+             "link:API-Repository.adoc#diagnose_tree[Diagnose] · link:API-RepositoryWriter.adoc#backup[Back up] · "
+             "link:API-Repository.adoc#restore[Restore] · link:API-Repository.adoc#resume_tree[Resume] · link:API-recovery-Salvage.adoc#open[Salvage] · "
+             "link:NAVIGATION.adoc[Browse a snapshot] · link:DIFF.adoc[Compare backups] · "
+             "link:INTEGRITY.adoc[Verify integrity]", "",
+             "A link:API-RepositoryWriter.adoc[writer] also has the read methods of "
+             "link:API-Repository.adoc[Repository]. Both backends implement "
+             "link:API-store-ReadStore.adoc[ReadStore] and link:API-store-WriteStore.adoc[WriteStore].", "",
              "Bounds assume healthy storage and fixed codec settings. O(1) means constant work "
-             "and auxiliary space. Count [index lookups, merges and recovery](ALGORITHMS.md) "
+             "and auxiliary space. Count link:ALGORITHMS.adoc[index lookups, merges and recovery] "
              "separately where indicated. `Result<T>` means `std::io::Result<T>`.", ""]
     for group, rows in groups.items():
         if not rows:
             continue
-        lines.extend([f"## {group}", "", "| Name | Members or purpose |", "| --- | --- |", *rows, ""])
-    pages["API.md"] = "\n".join(lines)
+        lines.extend([f"== {group}", "", '[cols="1,1",options="header"]',
+                      "|===", "| Name | Members or purpose", *rows, "|===", ""])
+    pages["API.adoc"] = "\n".join(lines)
     return pages

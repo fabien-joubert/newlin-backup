@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("rustdoc/README.inc")]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -72,7 +72,7 @@ mod index;
 mod length;
 mod namespace;
 mod pack;
-#[doc = include_str!("../docs/reference/PREVIEW.md")]
+#[doc = include_str!("rustdoc/PREVIEW.inc")]
 mod preview;
 mod publication;
 #[cfg(test)]

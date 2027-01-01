@@ -48,8 +48,10 @@ jobs:
       - name: Compile the backup and restore examples
         run: |
           cargo build --release --locked --lib
-          for chapter in docs/reference/{NAMING,RESTORE}.md docs/guide/{backup,restore}.md; do
-            rustdoc --edition 2024 --test "$chapter" -L dependency=target/release/deps \
+          for chapter in docs/reference/{NAMING,RESTORE}.adoc docs/guide/{backup,restore}.adoc; do
+            target_doc="$RUNNER_TEMP/$(basename "$chapter").md"
+            python3 scripts/manual/asciidoc.py "$chapter" > "$target_doc"
+            rustdoc --edition 2024 --test "$target_doc" -L dependency=target/release/deps \
               --extern newlin=target/release/libnewlin.rlib
           done
       - name: Stage the validated manual and its ZIP
@@ -176,11 +178,11 @@ jobs:
           sh scripts/release-notes.sh "dist/newlin-$version.crate" > dist/RELEASE_NOTES.md
           cd dist
           tar -tzf "newlin-$version.crate" > "$RUNNER_TEMP/crate-files"
-          for file in LICENSE Cargo.lock README.md CHANGELOG.md \
-              docs/reference/{FORMAT,GUARANTEES,PARITY,RESTORE,NAMING,DIFF,ARCHITECTURE,READER,ALGORITHMS,VECTORS}.md \
-              scripts/manual/{build.py,reference.py,requirements.txt} docs/{style.css,guide/faq.md,figures/backup.svg} \
+          for file in LICENSE Cargo.lock README.adoc CHANGELOG.adoc \
+              docs/reference/{FORMAT,GUARANTEES,PARITY,RESTORE,NAMING,DIFF,ARCHITECTURE,READER,ALGORITHMS,VECTORS}.adoc \
+              scripts/manual/{build.py,reference.py,asciidoc.py,requirements.txt} docs/{style.css,guide/faq.adoc,figures/backup.svg} \
               scripts/release-notes.sh scripts/check-minio.sh \
-              tests/fixtures/{v5.txt,rs8-v1.bin,README.md}; do
+              tests/fixtures/{v5.txt,rs8-v1.bin,README.adoc}; do
             grep -Fx "newlin-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "newlin-$version.crate" > SHA256SUMS

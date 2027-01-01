@@ -25,7 +25,7 @@ fn fixture() -> Result<Memory> {
 // values with the encoder under test.
 fn example(label: &str) -> Vec<u8> {
     let prefix = format!("{label} = ");
-    let mut rows = include_str!("../docs/reference/VECTORS.md")
+    let mut rows = include_str!("../docs/reference/VECTORS.adoc")
         .lines()
         .filter_map(|line| line.strip_prefix(&prefix));
     let bytes = hex2bin(rows.next().unwrap()).unwrap();
