@@ -3,23 +3,21 @@
 use crate::*;
 use std::{env, fs, path::Path, process::Command};
 
-pub(crate) fn exercise(password: bool, configure: impl Fn(&mut Command)) -> Result<()> {
+pub(crate) fn exercise(configure: impl Fn(&mut Command)) -> Result<()> {
     let owner = Owner::generate()?;
     let path = env::temp_dir().join(format!(
-        "steady-v3-{}",
+        "steady-v5-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)
     ));
     fs::create_dir(&path)?;
     fs::create_dir(path.join("objects"))?;
-    if !password {
-        fs::write(path.join("synthetic-key"), owner.secret())?;
-    }
+    fs::write(path.join("synthetic-key"), owner.secret())?;
     let outcome = (|| {
         for action in ["write", "interrupt", "read", "retry", "check"] {
             let mut child = Command::new(env::current_exe()?);
             child
                 .args(["--exact", "qualification::fresh_process", "--nocapture"])
-                .env("STEADY_FIXTURE_V3", &path)
+                .env("STEADY_FIXTURE_V5", &path)
                 .env("STEADY_FIXTURE_PHASE", action)
                 .env("STEADY_FIXTURE_BACKEND", "disk");
             configure(&mut child);
@@ -87,26 +85,18 @@ impl<S: WriteStore> WriteStore for StopAtRoot<S> {
 
 #[test]
 fn disk_reopen() -> Result<()> {
-    for password in [false, true] {
-        exercise(password, |_| {})?;
-    }
-    Ok(())
+    exercise(|_| {})
 }
 
 #[test]
 fn fresh_process() -> Result<()> {
-    let Some(path) = env::var_os("STEADY_FIXTURE_V3") else {
+    let Some(path) = env::var_os("STEADY_FIXTURE_V5") else {
         return Ok(());
     };
     let path = Path::new(&path);
     let key = path.join("synthetic-key");
-    let seed: Id;
-    let credentials = if key.exists() {
-        seed = fs::read(key)?.try_into().unwrap();
-        Credentials::Key(&seed)
-    } else {
-        Credentials::Password(b"synthetic test password")
-    };
+    let seed: Id = fs::read(key)?.try_into().unwrap();
+    let owner = &Owner::from_secret(&seed)?;
     let phase = env::var("STEADY_FIXTURE_PHASE").unwrap();
     #[cfg(feature = "s3")]
     if env::var("STEADY_FIXTURE_BACKEND").as_deref() == Ok("s3") {
@@ -127,17 +117,12 @@ fn fresh_process() -> Result<()> {
                 })
             },
         )?;
-        return roundtrip(path, store, credentials, &phase);
+        return roundtrip(path, store, owner, &phase);
     }
-    roundtrip(path, Disk::new(path.join("objects"))?, credentials, &phase)
+    roundtrip(path, Disk::new(path.join("objects"))?, owner, &phase)
 }
 
-fn roundtrip(
-    path: &Path,
-    store: impl WriteStore,
-    credentials: Credentials<'_>,
-    phase: &str,
-) -> Result<()> {
+fn roundtrip(path: &Path, store: impl WriteStore, owner: &Owner, phase: &str) -> Result<()> {
     let sample = b"same bytes on both backends".repeat(256);
     // Only the retry needs this synthetic operation ID, never discovery.
     let append = OperationId([34; 32]);
@@ -147,7 +132,7 @@ fn roundtrip(
             fs::create_dir_all(source.join("a/empty"))?;
             fs::write(source.join("a/file"), &sample)?;
             fs::write(source.join("zero"), [])?;
-            let mut repo = Repository::init(store, credentials)?;
+            let mut repo = Repository::init(store, owner)?;
             assert_eq!(repo.latest()?, None);
             repo.backup_tree(source)?;
             let mut input = sample.as_slice();
@@ -164,14 +149,14 @@ fn roundtrip(
                     store,
                     after: false,
                 },
-                credentials,
+                owner,
             )?;
             repo.backup_streams(&mut [Stream::new("unpublished", &mut &b"incomplete"[..])])?;
             panic!("publication was not interrupted");
         }
         "read" => {
             assert!(!path.join("source").exists());
-            let mut repo = Repository::open(StopAtRoot { store, after: true }, credentials)?;
+            let mut repo = Repository::open(StopAtRoot { store, after: true }, owner)?;
             let list = repo.snapshots()?;
             assert_eq!(list.len(), 2);
             assert_eq!(list[0].kind, SnapshotKind::Tree);
@@ -193,7 +178,7 @@ fn roundtrip(
             panic!("expected process exit after publication");
         }
         "retry" => {
-            let mut repo = Repository::open(store, credentials)?;
+            let mut repo = Repository::open(store, owner)?;
             let list = repo.snapshots()?;
             assert_eq!(list.len(), 3);
             let head = repo.snapshot();
@@ -205,7 +190,7 @@ fn roundtrip(
             assert_eq!(repo.snapshot(), head);
         }
         "check" => {
-            let repo = Repository::open_read_only(store, credentials)?;
+            let repo = Repository::open_read_only(store, owner)?;
             let list = repo.snapshots()?;
             assert_eq!(list.len(), 3);
             assert_eq!(repo.latest()?, Some(list[2]));
@@ -215,6 +200,78 @@ fn roundtrip(
             assert_eq!(repo.verify_all(1, |_| Ok(()))?.blocks(), 1);
         }
         _ => panic!("invalid qualification phase"),
+    }
+    Ok(())
+}
+
+#[test]
+fn init_child() -> Result<()> {
+    let Some(path) = env::var_os("STEADY_INIT_CHILD") else {
+        return Ok(());
+    };
+    let store = Disk::new(path)?;
+    let owner = &Owner::from_secret(&[17; 32])?;
+    if env::var_os("STEADY_STOP_IN_STAGE").is_some() {
+        Repository::init(store, owner)?;
+    } else {
+        let after = env::var_os("STEADY_STOP_AFTER_CREATE").is_some();
+        Repository::init(StopAtRoot { store, after }, owner)?;
+    }
+    panic!("expected abrupt exit during init");
+}
+
+#[test]
+fn init_process_cuts() -> Result<()> {
+    let owner = &Owner::from_secret(&[17; 32])?;
+    for code in [64, 65, 66] {
+        let path = env::temp_dir().join(format!(
+            "steady-init-{}",
+            libsodium_rs::utils::bin2hex(&crypto::random_id())
+        ));
+        fs::create_dir(&path)?;
+        let mut cmd = Command::new(env::current_exe()?);
+        cmd.args(["--exact", "qualification::init_child"])
+            .env("STEADY_INIT_CHILD", &path);
+        if code == 65 {
+            cmd.env("STEADY_STOP_AFTER_CREATE", "1");
+        }
+        if code == 66 {
+            cmd.env("STEADY_STOP_IN_STAGE", "1");
+        }
+        let output = cmd.output()?;
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let disk = || Disk::new(&path);
+        if code == 66 {
+            let staged = fs::read_dir(path.join("01"))?.next().unwrap()?.path();
+            assert!(
+                staged
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".stage-")
+            );
+            let bytes = fs::read(&staged)?;
+            assert!(Repository::open(disk()?, owner).is_err());
+            assert!(Repository::init(disk()?, owner).is_err());
+            assert_eq!(fs::read(staged)?, bytes);
+            assert_eq!(disk()?.last_publication()?, 0);
+        } else {
+            if code == 64 {
+                assert!(disk()?.is_empty()?);
+                Repository::init(disk()?, owner)?;
+            }
+            let mut writer = Repository::open(disk()?, owner)?;
+            assert_eq!(writer.snapshot().repository, owner.identity()?);
+            assert_eq!(writer.snapshot().sequence, 1);
+            assert_eq!(writer.latest()?, None);
+            assert!(Repository::init(disk()?, owner).is_err());
+            let saved = writer.backup_streams(&mut [Stream::new("value", &mut &b"ok"[..])])?;
+            drop(writer);
+            let mut out = vec![];
+            Repository::open_read_only(disk()?, owner)?.restore((saved.id, "value"), &mut out)?;
+            assert_eq!(out, b"ok");
+        }
+        fs::remove_dir_all(&path)?;
     }
     Ok(())
 }

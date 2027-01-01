@@ -8,20 +8,11 @@ See [Features](scripts/manual/guide/features.md) for a quick overview of what yo
 
 CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
-**Protocol V4** is the first version we intend to stabilize through human review. It retains [two-way storage compatibility](COMPATIBILITY.md) with library 0.6.0. No migration is required. Review the [Rust API changes](CHANGELOG.md#rust-api-migration) before upgrading. Test your restores and keep an independent copy. V1 and V2 repositories are rejected. See the [guarantees and limits](GUARANTEES.md) and [project scope](WONTDO.md).
+**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](GUARANTEES.md) and [project scope](WONTDO.md).
 
 ## Installation
 
-Rust 1.90 or later and a native C toolchain for libsodium are required. Pin the Git release in your Cargo manifest.
-
-```toml
-[dependencies]
-steady-backup = { git = "https://github.com/fabien-joubert/steady-backup", tag = "v0.7.1" }
-```
-
-Upgrading from 0.7.0? The [grant methods now return a receipt](CHANGELOG.md#071). Check delivery separately from the grant decision.
-
-For a sibling checkout use a path dependency.
+Rust 1.90 or later and a native C toolchain for libsodium are required. For a checkout beside your application, use a local dependency.
 
 ```toml
 [dependencies]
@@ -53,7 +44,7 @@ Use a stable source tree. Choose a new or empty restore directory outside the re
 
 ## Public API
 
-The crate root exposes the repository handles, local storage, credentials, IDs and snapshot information. Import specialized types from their modules. See the [migration table](CHANGELOG.md#rust-api-migration) for changes to existing applications.
+The crate root exposes `Owner`, repository handles, local storage, IDs and snapshot information. Import specialized types from their modules.
 
 | Module | Purpose |
 | --- | --- |
@@ -72,14 +63,15 @@ Use `repo.restore(id, directory)` for a tree, `repo.restore((id, name), writer)`
 
 ## First use
 
+Generate an `Owner` once per repository. Persist its 32-byte seed securely **before** calling `init`. An application can restore the same authority with `Owner::from_secret`. This example takes an already saved owner key. The test harness uses an ephemeral key for disposable data.
+
 ```rust
-use steady_backup::{Credentials, Disk, Repository, backup::Stream};
+use steady_backup::{Owner, Disk, Repository, backup::Stream};
 use std::{io::Result, path::Path};
 
-fn example(base: &Path, password: &[u8]) -> Result<()> {
+fn example(base: &Path, owner: &Owner) -> Result<()> {
     let store = || Disk::new(base.join("objects"));
-    let secret = Credentials::Password(password);
-    let mut repo = Repository::init(store()?, secret)?;
+    let mut repo = Repository::init(store()?, owner)?;
     repo.backup_tree(base.join("documents"))?;
     let mut input = &b"database export"[..];
     let mut stream = Stream::new("database", &mut input);
@@ -88,7 +80,7 @@ fn example(base: &Path, password: &[u8]) -> Result<()> {
     drop(repo);
 
     // Only the address and the secret are needed to reopen.
-    let mut repo = Repository::open(store()?, secret)?;
+    let mut repo = Repository::open(store()?, owner)?;
     let list = repo.snapshots()?;
     assert_eq!(list.len(), 2);
     repo.restore(list[0].id, base.join("restored"))?;
@@ -106,13 +98,13 @@ fn example(base: &Path, password: &[u8]) -> Result<()> {
 # std::fs::create_dir(dir.join("objects"))?;
 # std::fs::create_dir(dir.join("documents"))?;
 # std::fs::write(dir.join("documents/report.txt"), b"report")?;
-# let result = example(&dir, b"disposable test password");
+# let result = example(&dir, &Owner::generate()?);
 # std::fs::remove_dir_all(&dir)?;
 # result
 # }
 ```
 
-For key access generate `access::Owner::generate()?` and save its 32-byte secret securely **before** initialization. Never use password bytes as a raw key. Losing the secret can make every copy unreadable.
+**After an interrupted `init`**, try `open` with the saved key. If it succeeds, use that repository. Only retry `init` in a confirmed empty directory or S3 prefix. Preserve any partial destination for inspection. A failed read cannot establish emptiness. See [initialization and recovery](GUARANTEES.md#initialization-and-recovery).
 
 ### Using S3 directly
 
@@ -121,17 +113,17 @@ With the `s3` feature, supply the endpoint, region, bucket, prefix and URL style
 ```rust,no_run
 # #[cfg(feature = "s3")]
 # mod example {
-use steady_backup::{Credentials, Id, Repository, SnapshotInfo, s3};
+use steady_backup::{Owner, Repository, SnapshotInfo, s3};
 use std::{io::Result, path::Path};
 
 fn append(
     config: s3::Config,
     access: impl Fn() -> Result<s3::Credentials> + Send + Sync + 'static,
-    repository_key: &Id,
+    repository_key: &Owner,
     source: &Path,
 ) -> Result<SnapshotInfo> {
     let store = s3::S3::new(config, access)?;
-    let mut repo = Repository::open(store, Credentials::Key(repository_key))?;
+    let mut repo = Repository::open(store, repository_key)?;
     repo.backup_tree(source)
 }
 # }
@@ -140,9 +132,9 @@ fn append(
 
 Use a dedicated prefix with conditional creates, readback and ordered listing. Keep credentials and signed URLs private. See [storage requirements](GUARANTEES.md#durability-and-recovery).
 
-## Offline V4 manual
+## Offline V5 manual
 
-Open `index.html` in the extracted `steady-backup-v4` CI artifact. It includes the [guide](scripts/manual/guide/introduction.md), [format](FORMAT.md), [reader specification](READER.md), [complexities](ALGORITHMS.md), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
+Open `index.html` in the extracted `steady-backup-v5` CI artifact. It includes the [guide](scripts/manual/guide/introduction.md), [format](FORMAT.md), [reader specification](READER.md), [complexities](ALGORITHMS.md), diagrams, test vectors and the generated API and dependency reference. The manual works offline.
 
 Build with Rust 1.95.0 and Python 3.10 or later. On Windows use `Scripts/python.exe` in the virtual environment.
 
@@ -152,7 +144,7 @@ target/manual-env/bin/python -m pip install --require-hashes -r scripts/manual/r
 target/manual-env/bin/python scripts/manual/build.py
 ```
 
-Open `dist/steady-backup-v4/index.html` or extract `dist/steady-backup-v4.zip`. The builder checks local links, section anchors and the standalone diagrams. The [compatibility checks](COMPATIBILITY.md#how-to-check-a-change) exercise both directions against v0.6.0.
+Open `dist/steady-backup-v5/index.html` or extract `dist/steady-backup-v5.zip`. The builder checks local links, section anchors and the standalone diagrams.
 
 - `cargo metadata --locked --all-features` supplies exact dependency versions for all targets. Edit only [the reasons](scripts/manual/dependencies.json) to explain a package. A missing reason leaves the cell empty.
 - `cargo doc --locked --all-features --lib --no-deps` supplies the public declarations and documentation. Describe the behavior, guarantees, algorithm and cost (`O(...)`) in Rust doc comments. Methods shared by both stores are documented on their traits. The [generator](scripts/manual/reference.py) adds notes for third-party re-exports. Build once with dependencies available, or set `CARGO_NET_OFFLINE=true` after caching the locked crates.
@@ -170,7 +162,7 @@ The test removes its own subdirectory on normal completion, including returned e
 
 ## Reproduce
 
-Use an isolated Cargo target directory. All inputs are synthetic. The optional prior test requires the trusted v1 roundtrip executable. Large tests need several GiB of temporary space.
+Use an isolated Cargo target directory. All inputs are synthetic. Large tests need several GiB of temporary space.
 
 ```sh
 export CARGO_TARGET_DIR="$(mktemp -d)"
@@ -182,20 +174,17 @@ cargo test --locked --release --test scale levels -- --ignored --nocapture
 cargo test --locked --release --test scale million -- --ignored --exact --nocapture
 cargo test --locked --release --test scale two_million_protected_files -- --ignored --exact --nocapture
 STEADY_MILLION_UNIQUE=1 cargo test --locked --release --test scale distinct -- --ignored --nocapture
-STEADY_V1_BINARY=/path/to/trusted/roundtrip cargo test --locked --release --test disk real_prior_binary -- --ignored
 ```
-
-See [the 0.6 test record](QUALIFICATION-0.6.md) for the disposable MinIO test, additional checks, results and remaining field work. The [0.2.0 format 3 measurements](QUALIFICATION-v3.md) are historical.
 
 ### Mathematical proofs and mutation tests
 
-The [proofs](PROOFS.md) cover V4 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](PARITY-PROOF.md) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V4 parity. The [audit proofs](AUDIT-PROOF.md) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](PUBLICATION-PROOF.md) covers journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
+The [proofs](PROOFS.md) cover V5 page validation, the partition of a complete tree, ordered restore assembly and successful completion under explicit interface contracts. The [Reed–Solomon proof](PARITY-PROOF.md) covers the coefficients, multiplication table and byte-wise XOR loop used to generate and recover V5 parity. The [audit proofs](AUDIT-PROOF.md) cover receipt eligibility, resumed file checks and reservoir sampling. The [atomic publication proof](PUBLICATION-PROOF.md) covers initialization, journal confirmation, concurrent writers and identified retries. The unit tests run under ordinary Cargo. To run the optional proof, use Rust 1.95.0 and the matching [Verus release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.06.07.cd03505). Keep the extracted distribution together and set `VERUS` to its executable. The library has no Verus dependency.
 
 ```sh
 cargo test --locked --release --lib pack::
 cargo test --locked --release --lib assembly::
 cargo test --locked --release --lib parity::
-cargo test --locked --release --lib parity::codec::erasure_tests::every_v3_erasure_pattern -- --ignored --exact --nocapture
+cargo test --locked --release --lib parity::codec::erasure_tests:: -- --ignored --nocapture
 export VERUS=/path/to/verus
 "$VERUS" --crate-type=lib src/pack/layout.rs
 "$VERUS" --crate-type=lib src/assembly.rs

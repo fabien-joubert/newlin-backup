@@ -1,6 +1,6 @@
 # Preview a restore
 
-A dry run answers three questions. Which files would be restored? How much space might they take? Which paths might fail? The default preview leaves the destination untouched. It reads the repository and may use encrypted local scratch space elsewhere. It never writes a V4 object.
+A dry run answers three questions. Which files would be restored? How much space might they take? Which paths might fail? The default preview leaves the destination untouched. It reads the repository and may use encrypted local scratch space elsewhere. It never writes a V5 object.
 
 ![The index or manifests feed a catalog check before paths are shown. Installation requires a separate decision.](scripts/manual/figures/preview.svg "Review the list first. Execution checks the source and destination again.")
 
@@ -30,7 +30,7 @@ fn preview<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> io::Result<()>
 }
 ```
 
-A progress callback can arrive immediately. A tree emits its first entry only after validating the complete selected catalog. If the index fails, the session discards the partial catalog and emits `Fallback` before scanning V4 manifests. Progress can restart. A cancellation, a local sort error or an exhausted budget stops the pass. Returning an error from the callback cancels the pass.
+A progress callback can arrive immediately. A tree emits its first entry only after validating the complete selected catalog. If the index fails, the session discards the partial catalog and emits `Fallback` before scanning V5 manifests. Progress can restart. A cancellation, a local sort error or an exhausted budget stops the pass. Returning an error from the callback cancels the pass.
 
 Treat the list as provisional until the pass finishes. Check `status`, `failure`, `blockers`, `unknown_sizes`, `unreadable` and the individual issues. An incomplete tree, a pause or a callback failure cannot produce an executable plan. A completed inspection can still have blockers. Some failures, including a denied selection, return an I/O error directly.
 
@@ -52,7 +52,7 @@ A restricted view checks its own deliveries. It cannot consult the owner's priva
 | DryRunLevel | What a successful check establishes | What can still fail |
 | --- | --- | --- |
 | Fast, the default | Authenticated [index pages](NAVIGATION.md) where applicable, declared names and lengths. A version or reader may require manifests. Salvage uses its existing inventory. | Missing payloads or manifests behind an intact index, incomplete salvage inventory |
-| Metadata | Validates selected V4 manifests within the caller's rights. | Corrupted or missing content blocks |
+| Metadata | Validates selected V5 manifests within the caller's rights. | Corrupted or missing content blocks |
 | Full | Runs the restore decoder into a sink and checks final lengths and digests. Inspect `verified_files`, incidents and parity recoveries. | Later loss, an unwritable destination or a failing writer |
 
 Reconstruction uses only the recovery material available to this reader. A recovered read can succeed with damage present. A tree can stop on the first unrecoverable file. For independent recovery across gaps, use salvage. Check `indexed` and `manifests_checked` to see which metadata path succeeded.
@@ -77,7 +77,7 @@ Fast mode on S3 defaults to 10,000 fresh GET or range attempts and 1 GiB of succ
 
 After `Paused`, call `advance` again. After `BudgetTooSmall`, increase the budget or allow encrypted temporary storage when the prefix exceeds the in-memory cache. Each pass checks the destination again. Replace the previous pass's results. Never add duplicate observations together.
 
-For restart, set `options.progress` to an existing private directory outside the repository and destination. Use one writer. Reopen with the same authority, selection, destination and verification options. Saved responses are encrypted and authenticated. The binding includes storage identity, scope, and the owner head or selected reader delivery information as applicable. Altered records cannot authorize execution. Losing the directory only loses progress. No V4 migration or external service is required.
+For restart, set `options.progress` to an existing private directory outside the repository and destination. Use one writer. Reopen with the same authority, selection, destination and verification options. Saved responses are encrypted and authenticated. The binding includes storage identity, scope, and the owner head or selected reader delivery information as applicable. Altered records cannot authorize execution. Losing the directory only loses progress. No V5 migration or external service is required.
 
 Replaying a response checks evidence from an earlier observation. It can include an earlier absence. Start a fresh session with fresh progress for a new observation. Keep parent directories and scratch locations trusted and stable throughout. A system temporary directory inside the destination is rejected when temporary storage is enabled.
 
@@ -90,7 +90,7 @@ If `report.is_ready()` and the issues are acceptable, consume the session with `
 - `ExecutionMode::Adaptive` is the default policy. If the filesystem rejects the second spelling in `Photo.jpg` and `photo.jpg`, it may install `photo (2).jpg`. Observe `Renamed` and `Deviation` events and the [rename report](NAMING.md). Explicit file paths remain exact.
 - `ExecutionMode::Strict` accepts uncertain estimates. It attempts only the planned file paths, including any predicted renamed parents. A rejected path stops tree restoration. Earlier files may remain.
 
-Execution rechecks the destination, compares the prepared tree selection with the authenticated V4 catalog and performs the usual content checks. An occupied root is rejected. Exclusive creation protects existing files. An I/O or authentication error does not justify a different name. The whole tree is not a single atomic transaction.
+Execution rechecks the destination, compares the prepared tree selection with the authenticated V5 catalog and performs the usual content checks. An occupied root is rejected. Exclusive creation protects existing files. An I/O or authentication error does not justify a different name. The whole tree is not a single atomic transaction.
 
 ## Costs and limits
 
@@ -99,7 +99,7 @@ For n entries, L path bytes, P visited pages, B logical content bytes and A addi
 | Work | Time or requests | Space |
 | --- | --- | --- |
 | Fast indexed tree | O(P) page reads plus O(n log(n + 1)) sorting comparisons. A point lookup follows the index height. | Bounded sort batches and O(n + L) encrypted runs |
-| Metadata or fallback | Normally one scan of n manifests plus V4 tables and any previous index reads. With explicit rescans and m rows per batch, up to O(n × ceil(n/m)) visits. | Separate sort and read caches |
+| Metadata or fallback | Normally one scan of n manifests plus V5 tables and any previous index reads. With explicit rescans and m rows per batch, up to O(n × ceil(n/m)) visits. | Separate sort and read caches |
 | Full | Add O(B) decode work at fixed codec limits, possible manifest reopens and parity work | Decoder buffers plus recorded observations |
 | Estimates and probes | O(n + L) passive processing. O(n + A) name attempts plus mapping lookups for probes. | Bounded filter, optional O(n + L) mappings and temporary entries |
 

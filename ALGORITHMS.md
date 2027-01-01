@@ -1,6 +1,6 @@
 # Algorithms and complexity
 
-The number of files alone cannot predict the cost of a backup. A million references to one block require one indexed block but a million logical block visits during full restoration. The bounds below describe the V4 implementation on valid inputs and the stated failure scenarios. They separate format limits from implementation choices.
+The number of files alone cannot predict the cost of a backup. A million references to one block require one indexed block but a million logical block visits during full restoration. The bounds below describe the V5 implementation on valid inputs and the stated failure scenarios. They separate format limits from implementation choices.
 
 ## Cost model
 
@@ -20,9 +20,9 @@ When a bound uses a variable such as height, it shows the work up to the format 
 
 ## Open and search
 
-**Discovery.** An autonomous open on a healthy store enumerates names and validates J signed roots in sequence. It performs Θ(J) root validations and reads, plus discovery and a bounded number of bootstrap and successor checks. With T total bytes in those roots the work is O(D + J + T) for a linear listing. A disk scan visits directory entries. S3 uses paginated prefix listings. Count those requests separately. No historical root array is required. The preceding digest, one root, its parsed directory and a listing buffer suffice on a healthy store. Password unlock adds one fixed Argon2id invocation with a 64 MiB memory setting.
+**Discovery.** An autonomous open on a healthy store enumerates names and validates J signed roots in sequence. It performs Θ(J) root validations and reads, plus discovery and a bounded number of bootstrap and successor checks. With T total bytes in those roots the work is O(D + J + T) for a linear listing. A disk scan visits directory entries. S3 uses paginated prefix listings. Count those requests separately. No historical root array is required. The preceding digest, one root, its parsed directory and a listing buffer suffice on a healthy store.
 
-**Point lookup.** Search runs from newest to oldest. At most `R × (h + 1)` page reads are needed for a cold lookup. Binary search costs O(log(f + 1)) comparisons per visited page. On a miss in the page cache, hashing, decryption and validation also process the whole page. A tree with L leaves and balanced fanout F has height about log base F of L. The actual bound uses h because occupancy varies. V4 limits h to 15 and R to 7 × 22. A point lookup needs one descent path plus configured caches. Transaction-local negative filters can reduce reads.
+**Point lookup.** Search runs from newest to oldest. At most `R × (h + 1)` page reads are needed for a cold lookup. Binary search costs O(log(f + 1)) comparisons per visited page. On a miss in the page cache, hashing, decryption and validation also process the whole page. A tree with L leaves and balanced fanout F has height about log base F of L. The actual bound uses h because occupancy varies. V5 limits h to 15 and R to 7 × 22. A point lookup needs one descent path plus configured caches. Transaction-local negative filters can reduce reads.
 
 **Range scan.** Merge one sorted cursor per run. Each emitted key requires scanning the heads to find the minimum and advancing all matching cursors. The newest run wins ties. Work is O(E + R × K) for row visits and head comparisons, plus page processing and initial seeks. Cursor state is O(R × (h + 1) × A) bytes in the worst case, plus caches and the consumer's retained output. A scan can read old occurrences of a key that it emits only once.
 
@@ -30,19 +30,19 @@ When a bound uses a variable such as height, it shows the work up to the format 
 
 ## Restore planning
 
-A [dry run](PREVIEW.md#costs-and-limits) adds O(n) allocation calculations and O(L) path processing for n prepared entries with L path bytes. Tree validation reuses the bounded sort below. Fast mode can replace the V4 manifest scan with authenticated index pages. A late index error can cost both scans. Full mode adds the decoding work of a restore. A resumed pass can repeat sorting and decoding even when it replays every previous response locally.
+A [dry run](PREVIEW.md#costs-and-limits) adds O(n) allocation calculations and O(L) path processing for n prepared entries with L path bytes. Tree validation reuses the bounded sort below. Fast mode can replace the V5 manifest scan with authenticated index pages. A late index error can cost both scans. Full mode adds the decoding work of a restore. A resumed pass can repeat sorting and decoding even when it replays every previous response locally.
 
 ## Tree restore and name resolution
 
-Let n count entries, f files, L UTF-8 path bytes and B logical file bytes. The earlier tree restore retained an ordered name map and a vector in O(n + L) memory. The public `entries` call still does. [Automatic restoration](NAMING.md) now reads every selected V4 manifest and sorts by parent components and basename, with an additional marker for each directory. It checks all ranks, membership, parent precedence, names and the total before creating the destination. Replaying the same ordered rows permits a depth-first walk with a stack limited by the V4 depth bound. Directory times are applied on exit.
+Let n count entries, f files, L UTF-8 path bytes and B logical file bytes. The earlier tree restore retained an ordered name map and a vector in O(n + L) memory. The public `entries` call still does. [Automatic restoration](NAMING.md) now reads every selected V5 manifest and sorts by parent components and basename, with an additional marker for each directory. It checks all ranks, membership, parent precedence, names and the total before creating the destination. Replaying the same ordered rows permits a depth-first walk with a stack limited by the V5 depth bound. Directory times are applied on exit.
 
-- Sorting takes O(n log(n + 1)) comparisons under fixed V4 path limits. Encrypted runs occupy O(n + L) peak scratch space. Cumulative writes can span multiple merge passes. The sort, shared pending queues and active batch each have a separate accounting budget of `metadata_bytes` (default 16 MiB, minimum 16 KiB). Merge heads, per-level state, I/O, allocation overhead, cache pages, parity incidents and caller-owned results are separate. This is not a process memory cap.
+- Sorting takes O(n log(n + 1)) comparisons under fixed V5 path limits. Encrypted runs occupy O(n + L) peak scratch space. Cumulative writes can span multiple merge passes. The sort, shared pending queues and active batch each have a separate accounting budget of `metadata_bytes` (default 16 MiB, minimum 16 KiB). Merge heads, per-level state, I/O, allocation overhead, cache pages, parity incidents and caller-owned results are separate. This is not a process memory cap.
 - The normal path opens n manifests to prepare the catalog and another f to restore content. Extraction shares a pinned version index across files and checks each reopened manifest against the validated entry before decoding. Index reads, caches, damage and recovery affect request counts. The local S3 test observed 31 and 931 manifest ranges for snapshots of those sizes. Replaying the prepared catalog alone transferred zero bytes in both cases. In a separate three-file fixture, both the original spelling and an injected collision used four object reads and nine ranges, totaling 3,550 bytes in each run. File verification still costs O(B) decoding plus per-file work. A late exclusive-create refusal may require staging again.
 - The name resolver makes O(n + A) local attempts for A additional candidates. It caps common suffix probes then uses an advancing counter. For r planned attempts and k entries per full batch, the report adds O(⌈r/k⌉) synchronization calls with full batches. Directory boundaries, retries and the byte limit can force smaller batches and up to O(r) calls. The report grows with the sum of attempted path lengths.
 - If the sort cannot spill, the default is to stop. With `allow_rescans`, selecting m records per pass can take O(n × ⌈n/m⌉) visits for similarly sized records, for validation and again for installation. This can be very expensive on S3. An authentication failure always stops restoration. Pending local collisions and directory mappings cannot be recovered by scanning the source. If their queue cannot fit or spill, the operation stops safely.
 - Two synthetic two-million-entry layouts exercised sorting and replay, without creating two million host files. The flat case used at most 4,194,242 accounted batch bytes and wrote 919,675,680 cumulative encrypted bytes. The 2,000-directory case reached 4,194,276 batch bytes and 1,117,959,993 cumulative bytes. The separate real snapshot test below exercises the manifest scan.
 
-On the real two-million-entry V4 fixture, validation and replay of the tree catalog took one source scan. The largest accounted sort batch used 4,194,302 bytes under a 4 MiB limit. Temporary writes totaled 923,130,837 bytes including merges. This run used the default read cache. It verified the restore order and the 300,000 children in the large subdirectory without installing two million files on the host. A separate complete audit verified all 2,000,000 versions.
+On the real two-million-entry V5 fixture, validation and replay of the tree catalog took one source scan. The largest accounted sort batch used 4,194,302 bytes under a 4 MiB limit. Temporary writes totaled 923,130,837 bytes including merges. This run used the default read cache. It verified the restore order and the 300,000 children in the large subdirectory without installing two million files on the host. A separate complete audit verified all 2,000,000 versions.
 
 ## Resuming a tree
 
@@ -62,9 +62,9 @@ Memory includes the catalog batch and merge buffers, O(w) sibling names, O(r) re
 
 ## Snapshot navigation
 
-`snapshot_info` and the list of snapshot headers do not open entry manifests. The older `entries` API retains a vector and a separate ordered name map for one snapshot. It never needs all raw manifests in memory at once. For two million entries with 64-byte average names, two copies of the names and two 32-byte IDs already account for 384,000,000 bytes. Vector slots, timestamps, tree nodes, allocator overhead and caches add to that estimate. On a cold S3 view, the inventory alone needs two million manifest range reads, plus V4 index requests. A named stream restore opens the selected manifest again. Tree restore validates the full catalog using a bounded external sort. A previously known version has always bypassed the inventory.
+`snapshot_info` and the list of snapshot headers do not open entry manifests. The older `entries` API retains a vector and a separate ordered name map for one snapshot. It never needs all raw manifests in memory at once. For two million entries with 64-byte average names, two copies of the names and two 32-byte IDs already account for 384,000,000 bytes. Vector slots, timestamps, tree nodes, allocator overhead and caches add to that estimate. On a cold S3 view, the inventory alone needs two million manifest range reads, plus V5 index requests. A named stream restore opens the selected manifest again. Tree restore validates the full catalog using a bounded external sort. A previously known version has always bypassed the inventory.
 
-For [snapshot navigation](NAVIGATION.md), let H be the page height including the leaf, L the number of pages covering a directory and k its returned children. Costs below assume a valid signed index, full rights, fixed page and path bounds, and an open view. Count journal authentication, V4 index probes, damage and recovery separately.
+For [snapshot navigation](NAVIGATION.md), let H be the page height including the leaf, L the number of pages covering a directory and k its returned children. Costs below assume a valid signed index, full rights, fixed page and path bounds, and an open view. Count journal authentication, V5 index probes, damage and recovery separately.
 
 | Operation | Original inventory route | Authenticated path index |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ On ingest the writer passes metadata directly to the sorter. A directory contrib
 
 With no scratch space, keep a bounded prefix in a maximum heap, advance by the full logical sort key including rank and repeat. For K comparable records per batch this can require O(N × ⌈N/K⌉) manifest reads and O(log(K + 1)) heap work per candidate. At two million entries and 100,000 per batch this can reach 40 million manifest reads. Rebuilding an absent index with scratch normally needs one manifest scan. A missing proof can also require a second, tolerant search for a recovery candidate. Each unindexed page request can repeat the scan. Restricted readers pay these costs over selected grant capabilities, retaining the selected delivery positions and at most one authenticated envelope per scan step.
 
-The sort budget excludes fixed I/O buffers, merge heads, navigation pages, V4 caches, caller-owned results, incident reports and the existing backup source traversal. One snapshot's index occupies O(N + S) extra storage. Its version IDs alone cost 64,000,000 bytes at two million entries. New encrypted pages are grouped into create-only objects and read back. The root is published last. Neither parity generation nor a full integrity scan becomes sublinear.
+The sort budget excludes fixed I/O buffers, merge heads, navigation pages, V5 caches, caller-owned results, incident reports and the existing backup source traversal. One snapshot's index occupies O(N + S) extra storage. Its version IDs alone cost 64,000,000 bytes at two million entries. New encrypted pages are grouped into create-only objects and read back. The root is published last. Neither parity generation nor a full integrity scan becomes sublinear.
 
 ### Navigation measurements
 
@@ -91,9 +91,9 @@ The S3 loopback test uses a folder of 30 three-byte files and either zero or 900
 | 31 | 34 | 17,688 | 4 | 5,426 | 0 |
 | 931 | 938 | 423,415 | 6 | 154,235 | 0 |
 
-For 931 entries, selection took three GETs. Listing then fetched three navigation ranges totaling 92,370 bytes. Optional checks read exactly 30 manifests. Restoring one of those files from a new view needed two pack ranges, one for its manifest and one for its block, plus navigation and V4 metadata. No measured query listed objects or wrote data. These figures do not predict provider latency or the bill for a larger repository.
+For 931 entries, selection took three GETs. Listing then fetched three navigation ranges totaling 92,370 bytes. Optional checks read exactly 30 manifests. Restoring one of those files from a new view needed two pack ranges, one for its manifest and one for its block, plus navigation and V5 metadata. No measured query listed objects or wrote data. These figures do not predict provider latency or the bill for a larger repository.
 
-Reproduce with `cargo test --release --locked --features s3 --lib navigation_request_bounds -- --nocapture`. Run `sh scripts/check-navigation-scale.sh` for a separate, local disk test. It creates a single snapshot of two million logical V4 entries and runs the reader in a fresh process. The test driver feeds tree entries directly to the real transaction to avoid creating two million host files. The older protected-history fixture creates twenty snapshots of 100,000 streams each and measures a different workload. Reduced tests run on pull requests. The full single-snapshot test runs on demand and is mandatory on the exact tagged commit before publication.
+Reproduce with `cargo test --release --locked --features s3 --lib navigation_request_bounds -- --nocapture`. Run `sh scripts/check-navigation-scale.sh` for a separate, local disk test. It creates a single snapshot of two million logical V5 entries and runs the reader in a fresh process. The test driver feeds tree entries directly to the real transaction to avoid creating two million host files. The older protected-history fixture creates twenty snapshots of 100,000 streams each and measures a different workload. Reduced tests run on pull requests. The full single-snapshot test runs on demand and is mandatory on the exact tagged commit before publication.
 
 ### Single-snapshot disk run
 
@@ -101,7 +101,7 @@ One release-profile run on macOS with Rust 1.95.0 wrote 2,000,000 logical tree e
 
 | Stage | Observed result |
 | --- | --- |
-| Write the V4 transaction and navigation index | 327.65 s, 12,778 objects, 1,598,767,590 stored bytes including the V4 data |
+| Write the V5 transaction and navigation index | 327.65 s, 12,778 objects, 1,598,767,590 stored bytes including the V5 data |
 | External metadata sort | 4,194,258 peak accounted batch bytes, 923,130,573 cumulative encrypted scratch bytes written, zero extra manifest scans |
 | Fresh reader process | 9,535,488 bytes peak resident memory (9.09 MiB) from macOS `/usr/bin/time -l` |
 | Indexed queries after reopening | 4.46 s for three complete sample file restores, an absent path, an ordered walk of all entries with a stop at 417 and a resumed walk, and the 300,000-child listing with a page size change |
@@ -143,7 +143,7 @@ A bounded sort groups the version index by physical manifest location. A second 
 
 ## Compare backups
 
-The [comparison API](DIFF.md) reads existing V4 data. Indexes used to align files and group snapshots live only for the call.
+The [comparison API](DIFF.md) reads existing V5 data. Indexes used to align files and group snapshots live only for the call.
 
 **Files.** Compare n and m bytes from two forward-only streams. Skip equal prefixes. On a mismatch, search outward in two L-byte windows (currently 16 KiB). Try short shifts and use eight-byte sequences as anchors. Each side keeps one candidate position per bucket. Confirm the bytes of a candidate before accepting a match. Collisions can widen an edit. They cannot establish equality. Repeated bytes may admit several valid alignments.
 

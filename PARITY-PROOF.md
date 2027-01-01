@@ -8,7 +8,7 @@ This is a guarantee about stored bytes. It requires the authenticated group desc
 
 ## A three-byte example
 
-Unit A contains two objects, `01` and `02 03`. Unit B contains `04 05`. The [V4 check](VECTORS.md#recover-a-missing-pack) is `0B 0C 05`. For each column, multiplication uses the byte arithmetic defined in the [format](FORMAT.md#optional-protection-records), and addition is XOR.
+Unit A contains two objects, `01` and `02 03`. Unit B contains `04 05`. The [V5 check](VECTORS.md#recover-a-missing-pack) is `0B 0C 05`. For each column, multiplication uses the byte arithmetic defined in the [format](FORMAT.md#optional-protection-records), and addition is XOR.
 
 ```text
 check = (03 × A) XOR (02 × B)
@@ -50,7 +50,7 @@ Setting up one row takes Θ(n²) byte operations and O(n) coefficient space. The
 | --- | --- |
 | Verus | Verus checks the [production arithmetic and slice operations](src/parity/weights.rs) without admitted lemmas. The proof covers all byte columns under the stated assumptions. |
 | Independent arithmetic | [Unit tests](src/parity/weights_tests.rs) use polynomial long division and direct Lagrange products. Scalar multiplication and the bulk XOR kernel each agree on all 65,536 byte pairs. The independent computation and current writer match all 13,450 [historical check bytes](VECTORS.md#original-parity-vectors). |
-| Loss patterns | The [codec tests](src/parity/erasure_tests.rs) enumerate all 50 group sizes and check counts produced by the four V4 rates. All 60,391 patterns with zero through m erasures pass, including 49,196 with exactly m. Each missing unit is checked against its original bytes and an independent column-by-column dot product using direct Lagrange coefficients. Each missing data object is also recovered separately. |
+| Loss patterns | The [codec tests](src/parity/erasure_tests.rs) enumerate all 50 group sizes and check counts produced by the four V5 rates. All 60,391 patterns with zero through m erasures pass, including 49,196 with exactly m. Each missing unit is checked against its original bytes and an independent column-by-column dot product using direct Lagrange coefficients. Each missing data object is also recovered separately. |
 | Beyond the budget | For all 189,167 patterns with m+1 losses the first missing data object is refused in an isolated group. The fixture supplies no alternative copy. |
 | Storage boundary | An in-memory store loses two members of one unit, corrupts a member of another and truncates a check. Three checks suffice. Recovery preserves the damage report. One more lost unit causes failure on a fresh read. |
 
@@ -104,5 +104,5 @@ Use Rust 1.95.0 and set `VERUS` to the executable from Verus `0.2026.06.07.cd035
 "$VERUS" --crate-type=lib src/parity/weights.rs
 python3 scripts/check-entries.py --module weights --mutations
 cargo test --locked --release --lib parity::
-cargo test --locked --release --lib parity::codec::erasure_tests::every_v3_erasure_pattern -- --ignored --exact --nocapture
+cargo test --locked --release --lib parity::codec::erasure_tests:: -- --ignored --nocapture
 ```

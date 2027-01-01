@@ -29,7 +29,7 @@ fn diff_opaque_streams_keep_their_own_namespace_and_exact_names() -> std::io::Re
     let dir = lab.0.join("src");
     fs::create_dir_all(dir.join("a"))?;
     fs::write(dir.join("a/b"), b"same")?;
-    let mut repo = Repository::init(lab.disk(), Credentials::Key(&[62; 32]))?;
+    let mut repo = Repository::init(lab.disk(), &Owner::from_secret(&[62; 32])?)?;
     let tree = repo.backup_tree(&dir)?.id;
     let streams = repo
         .backup_streams(&mut [
@@ -72,7 +72,7 @@ fn diff_tree_types_and_external_file() -> std::io::Result<()> {
     let changing = dir.join("changing");
     fs::write(&path, [])?;
     fs::write(&changing, vec![1; 262_144])?;
-    let mut repo = Repository::init(lab.disk(), Credentials::Key(&[62; 32]))?;
+    let mut repo = Repository::init(lab.disk(), &Owner::from_secret(&[62; 32])?)?;
     let left = repo.backup_tree(&dir)?.id;
     fs::remove_file(&path)?;
     fs::create_dir(&path)?;
@@ -169,21 +169,6 @@ fn single_publisher_lease() -> std::io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn old_or_incomplete_deposits_are_read_only() -> std::io::Result<()> {
-    for name in ["c0000000000000001", "c0000000000000002"] {
-        let lab = Lab::new();
-        let data = include_bytes!("fixtures/v1-genesis.bin");
-        lab.disk().create(name, data)?;
-        assert!(RepositoryWriter::create(lab.disk(), Owner::generate()?, lab.anchor()).is_err());
-        assert!(RepositoryWriter::open(lab.disk(), Owner::generate()?, lab.anchor()).is_err());
-        assert!(Reader::open(lab.disk(), ReaderKey::generate([1; 32])?).is_err());
-        assert_eq!(lab.disk().get(name)?.unwrap(), data);
-        assert_eq!(fs::read_dir(&lab.0)?.count(), 1);
-        assert_eq!(fs::read_dir(lab.0.join("data"))?.count(), 1);
-    }
-    Ok(())
-}
 #[cfg(unix)]
 #[test]
 fn root_removal_links_and_substitution() -> std::io::Result<()> {
@@ -207,63 +192,6 @@ fn root_removal_links_and_substitution() -> std::io::Result<()> {
 }
 
 #[test]
-#[ignore = "requires STEADY_V1_BINARY pointing to a trusted v1 roundtrip executable"]
-fn real_prior_binary() -> std::io::Result<()> {
-    use std::{
-        collections::BTreeMap,
-        path::{Path, PathBuf},
-        process::Command,
-    };
-    fn inventory(path: &Path, entries: &mut BTreeMap<PathBuf, Vec<u8>>) -> std::io::Result<()> {
-        for entry in fs::read_dir(path)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                entries.insert(path.clone(), vec![]);
-                inventory(&path, entries)?;
-            } else {
-                entries.insert(path.clone(), fs::read(path)?);
-            }
-        }
-        Ok(())
-    }
-    let prior = std::env::var_os("STEADY_V1_BINARY").expect("trusted synthetic v1 producer");
-    let lab = Lab::new();
-    let fixture = lab.0.join("v1");
-    let run = |mode: &str| -> std::io::Result<()> {
-        assert!(
-            Command::new(&prior)
-                .arg(mode)
-                .arg(&fixture)
-                .status()?
-                .success()
-        );
-        Ok(())
-    };
-    run("write")?;
-    run("read")?;
-    let mut before = BTreeMap::new();
-    inventory(&lab.0, &mut before)?;
-    let owner = || {
-        Owner::from_secret(
-            &fs::read(fixture.join("synthetic-secret"))?
-                .try_into()
-                .unwrap(),
-        )
-    };
-    let store = || Disk::new(fixture.join("objects"));
-    let pin = fs::read(fixture.join("checkpoint"))?;
-    assert!(Snapshot::from_bytes(&pin).is_err());
-    assert!(RepositoryWriter::create(store()?, owner()?, lab.anchor()).is_err());
-    assert!(RepositoryWriter::open(store()?, owner()?, lab.anchor()).is_err());
-    assert!(Reader::open(store()?, ReaderKey::generate([0; 32])?).is_err());
-    let mut after = BTreeMap::new();
-    inventory(&lab.0, &mut after)?;
-    assert_eq!(before, after);
-    run("read")?;
-    run("reader")
-}
-
-#[test]
 fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
     let lab = Lab::new();
     let src = lab.0.join("src");
@@ -272,7 +200,7 @@ fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
     fs::write(src.join("photos/note.txt"), b"note")?;
     fs::write(src.join("old"), [])?;
     let owner = Owner::generate()?;
-    let key = Credentials::Key(owner.secret());
+    let key = &owner;
     let mut repo = Repository::init(lab.disk(), key)?;
     assert!(repo.backup_tree(&lab.0).is_err());
     let monday = repo.backup_tree(&src)?;
@@ -344,7 +272,7 @@ fn unsafe_tree_aborts_before_publication() -> std::io::Result<()> {
     let lab = Lab::new();
     let src = lab.0.join("src");
     fs::create_dir(&src)?;
-    let mut repo = Repository::init(lab.disk(), Credentials::Key(Owner::generate()?.secret()))?;
+    let mut repo = Repository::init(lab.disk(), &Owner::generate()?)?;
     let empty = repo.backup_tree(&src)?;
     assert_eq!(empty.entries, 0);
     let outside = lab.0.join("outside");
@@ -368,7 +296,7 @@ fn merged_catalog_includes_empty_trees_between_streams() -> std::io::Result<()> 
     let empty = lab.0.join("empty");
     fs::create_dir(&empty)?;
     let owner = Owner::generate()?;
-    let key = Credentials::Key(owner.secret());
+    let key = &owner;
     let mut repo = Repository::init(lab.disk(), key)?;
     let mut expected = Vec::new();
     for n in 0..10u8 {
@@ -388,30 +316,24 @@ fn merged_catalog_includes_empty_trees_between_streams() -> std::io::Result<()> 
 }
 
 #[test]
-fn reject_legacy_and_incomplete_without_mutation() -> std::io::Result<()> {
-    for data in [
-        include_bytes!("fixtures/v1-genesis.bin").as_slice(),
-        include_bytes!("fixtures/v2-genesis.bin").as_slice(),
-        b"unknown",
-    ] {
-        for name in ["c0000000000000001", "c0000000000000002"] {
-            let lab = Lab::new();
-            lab.disk().create(name, data)?;
-            for key in [
-                Credentials::Password(b"example"),
-                Credentials::Key(&[3; 32]),
-            ] {
-                assert!(Repository::init(lab.disk(), key).is_err());
-                assert!(Repository::open(lab.disk(), key).is_err());
-                assert!(Repository::open_read_only(lab.disk(), key).is_err());
-            }
-            assert_eq!(lab.disk().get(name)?.unwrap(), data);
-            assert_eq!(fs::read_dir(lab.0.join("data"))?.count(), 1);
-            assert_eq!(
-                fs::read_dir(lab.0.join("data").join(&name[15..]))?.count(),
-                1
-            );
-        }
+fn occupied_or_incomplete_stores_are_not_modified() -> std::io::Result<()> {
+    for name in ["c0000000000000001", "c0000000000000002"] {
+        let lab = Lab::new();
+        lab.disk().create(name, b"unknown")?;
+        let key = Owner::generate()?;
+        assert!(Repository::init(lab.disk(), &key).is_err());
+        assert!(Repository::open(lab.disk(), &key).is_err());
+        assert!(Repository::open_read_only(lab.disk(), &key).is_err());
+        assert!(Reader::open(lab.disk(), ReaderKey::generate(key.identity()?)?).is_err());
+        assert!(RepositoryWriter::create(lab.disk(), key, lab.anchor()).is_err());
+        assert!(RepositoryWriter::open(lab.disk(), Owner::generate()?, lab.anchor()).is_err());
+        assert_eq!(lab.disk().get(name)?.unwrap(), b"unknown");
+        assert_eq!(fs::read_dir(&lab.0)?.count(), 1);
+        assert_eq!(fs::read_dir(lab.0.join("data"))?.count(), 1);
+        assert_eq!(
+            fs::read_dir(lab.0.join("data").join(&name[15..]))?.count(),
+            1
+        );
     }
     Ok(())
 }

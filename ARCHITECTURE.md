@@ -1,6 +1,6 @@
 # Architecture and integrity
 
-A V4 repository is a collection of immutable objects. Publication order comes from a signed journal. A user snapshot selects an ordered set of file or stream versions. A new journal entry can also change permissions or indexes without creating a user snapshot.
+A V5 repository is a collection of immutable objects. Publication order comes from a signed journal. A user snapshot selects an ordered set of file or stream versions. A new journal entry can also change permissions or indexes without creating a user snapshot.
 
 ## Recover every verifiable file
 
@@ -23,13 +23,13 @@ All directory backups use the same path rules, source checks and publication bou
 | --- | --- | --- |
 | `diagnose_tree(path, on_issue)` | Stream problems in filesystem enumeration order. No repository needed. | None |
 | `repo.diagnose_tree(path, on_issue)` | Also reject local repository overlap. | No object requests, including on S3 |
-| `repo.backup_tree_checked(path, on_issue)` | Ingest in ordinary V4 order until a source problem occurs. Continue inspecting accessible entries. | Publish only on a clean walk. Earlier staged objects can remain unreferenced. |
+| `repo.backup_tree_checked(path, on_issue)` | Ingest in ordinary V5 order until a source problem occurs. Continue inspecting accessible entries. | Publish only on a clean walk. Earlier staged objects can remain unreferenced. |
 | `repo.backup_tree(path)` | Stop at the first error. | Same publication boundary |
 
 Inspect `BackupDiagnostics::is_clean()` after a standalone check. A successful call can return a list of problems through the callback. Counters exclude the implicit root. `bytes_read` includes readable prefixes. `issues` counts observations, so a link with an invalid name can contribute twice. Retain the native `PathBuf` when two invalid names could have the same lossy display. Callbacks receive local plaintext paths.
 
 - Symbolic links, including cycles and dangling links, and Windows reparse points are reported without following them. Special files are never opened as ordinary files.
-- The scanner reports non-UTF-8 names, reserved devices, invalid components and V4 length or depth violations. Accessible children of an incompatible directory are still inspected. Case and Unicode distinctions remain valid.
+- The scanner reports non-UTF-8 names, reserved devices, invalid components and V5 length or depth violations. Accessible children of an incompatible directory are still inspected. Case and Unicode distinctions remain valid.
 - Read errors include the affected path, operation and I/O error kind. An enumeration error can identify only its parent. Inaccessible descendants cannot be listed. A size change or a failed stability check blocks publication.
 - A callback error stops the scan. A storage error during ingestion also stops it. A source issue makes checked backup return `BackupError::Failed` before signing a snapshot. Later publication uncertainty and protection failures retain the ordinary backup semantics.
 
@@ -49,11 +49,11 @@ The directory contains five tables. Versions resolve handles to manifests. Block
 
 ## Streaming backup and restore
 
-Within V4 limits, `Stream` accepts a non-seekable Rust `Read` with no known length. The writer processes blocks incrementally and uploads packs of at most 16 MiB. Supply an expected size or digest when an early end of input must be detected.
+Within V5 limits, `Stream` accepts a non-seekable Rust `Read` with no known length. The writer processes blocks incrementally and uploads packs of at most 16 MiB. Supply an expected size or digest when an early end of input must be detected.
 
 Given a version ID, `Repository::restore` sends verified blocks in order to a `Write` destination. On healthy S3 storage the reader fetches metadata and byte ranges for the selected version. Neither direction requires a local repository mirror or a whole-file staging buffer. Accept the complete output only after success, since the final length and digest checks can fail after bytes have been emitted.
 
-For a [snapshot walk](NAVIGATION.md), the writer signs a separate ordered index. Its root binds the original publication and the complete snapshot ID. A reader can authenticate a branch without reading other manifests. The signed V4 catalog, the authorized version and its content checks remain essential to a targeted restore. A restricted reader derives its visible names from grants alone. A missing index cannot invalidate a committed backup.
+For a [snapshot walk](NAVIGATION.md), the writer signs a separate ordered index. Its root binds the original publication and the complete snapshot ID. A reader can authenticate a branch without reading other manifests. The signed V5 catalog, the authorized version and its content checks remain essential to a targeted restore. A restricted reader derives its visible names from grants alone. A missing index cannot invalidate a committed backup.
 
 For random access, `VirtualFile::read_at` checks the blocks it touches. Even a one-byte read can require a full block. Content buffers are bounded independently of file length. Journal discovery, catalog entries, caches and parity recovery can add memory use and storage requests.
 
@@ -89,6 +89,6 @@ A zero-byte file has no blocks. Its digest still has to match. Two fresh backups
 
 - A stream ending early can look complete. Supply a trusted length or digest when that matters. Correct restoration of the accepted prefix cannot recover bytes that never reached the writer.
 - A live directory walk cannot freeze concurrent changes across files. Use a stable source or filesystem snapshot for point-in-time consistency.
-- A portable tree preserves ordinary file bytes, relative names, empty subdirectories and modification times subject to destination precision. Permissions, ownership, extended attributes and hard-link relationships are outside V4. Symbolic links and special files abort capture. A tree restore [adapts colliding names](NAMING.md) locally and records the mapping outside the repository.
+- A portable tree preserves ordinary file bytes, relative names, empty subdirectories and modification times subject to destination precision. Permissions, ownership, extended attributes and hard-link relationships are outside V5. Symbolic links and special files abort capture. A tree restore [adapts colliding names](NAMING.md) locally and records the mapping outside the repository.
 - A reader can deliver a valid prefix before discovering a later error. Reject the entire failed stream. A process crash can leave private temporary plaintext. Atomic publication of one output file does not make a whole tree restore atomic.
 - Content integrity, availability and freshness are separate properties. See the [threat scenarios](GUARANTEES.md#threat-scenarios) and the [algorithmic costs](ALGORITHMS.md).

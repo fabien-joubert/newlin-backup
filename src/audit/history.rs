@@ -165,7 +165,7 @@ pub(super) fn check<S: ReadStore>(repo: &Repository<S>, r: &mut AuditReport) -> 
     Ok(())
 }
 
-/// Physical names compared with signed V4 references. Auxiliary names include
+/// Physical names compared with signed V5 references. Auxiliary names include
 /// protection and navigation data. Unreferenced names are never deletion evidence.
 #[derive(Debug, Default)]
 pub struct InventoryReport {

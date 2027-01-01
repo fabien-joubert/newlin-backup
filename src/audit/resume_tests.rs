@@ -17,8 +17,8 @@ fn every_request_cut_including_eof_with_and_without_eviction() -> Result<()> {
     let dir = Temp(path);
     let objects = dir.0.join("objects");
     fs::create_dir(&objects)?;
-    let credentials = Credentials::Key(&[45; 32]);
-    let mut writer = Repository::init(Disk::new(&objects)?, credentials)?;
+    let owner = &Owner::from_secret(&[45; 32])?;
+    let mut writer = Repository::init(Disk::new(&objects)?, owner)?;
     let bytes: Vec<u8> = (0..10)
         .flat_map(|i| std::iter::repeat_n(i, 1 << 20))
         .collect();
@@ -26,7 +26,7 @@ fn every_request_cut_including_eof_with_and_without_eviction() -> Result<()> {
     drop(writer);
     let target = AuditTarget::File(id);
     let opts = AuditOptions::default();
-    let repo = Repository::open_read_only(Disk::new(&objects)?, credentials)?;
+    let repo = Repository::open_read_only(Disk::new(&objects)?, owner)?;
     let direct = repo.audit(target, opts)?;
     assert_eq!(direct.status, AuditStatus::Complete);
     let mut boundaries = BTreeSet::from([0]);
@@ -45,7 +45,7 @@ fn every_request_cut_including_eof_with_and_without_eviction() -> Result<()> {
     }
     assert!(boundaries.len() >= 4);
     let pass = |path: &Path, requests, evict| -> Result<_> {
-        let repo = Repository::open_read_only(Disk::new(&objects)?, credentials)?;
+        let repo = Repository::open_read_only(Disk::new(&objects)?, owner)?;
         let mut r = AuditReport::new(repo.snapshot(), repo.store.location()?, target, opts);
         let log = Log::open(&repo, path, &mut r)?;
         let seed = log.seed;

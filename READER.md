@@ -1,6 +1,6 @@
 # Implementing a reader
 
-Start with read-only access to the objects. This procedure uses the [wire layouts and key contexts](FORMAT.md) and the [public example](VECTORS.md). It requires CBOR, libsodium-compatible primitives and Zstandard. An owner can restore with a password or raw owner key. A recipient holding a scoped secret starts at [Read a restricted grant](#read-a-restricted-grant). Both paths end at the same manifest decoder.
+Start with read-only access to the objects. This procedure uses the [wire layouts and key contexts](FORMAT.md) and the [public example](VECTORS.md). It requires CBOR, libsodium-compatible primitives and Zstandard. An owner can restore with the owner key. A recipient holding a scoped secret starts at [Read a restricted grant](#read-a-restricted-grant). Both paths end at the same manifest decoder.
 
 ![The owner resolves a manifest capability through private indexes. A recipient obtains one from a verified delivery. Both check the same ordered file bytes.](scripts/manual/figures/reader.svg "Two access paths converge at the manifest capability.")
 
@@ -8,8 +8,8 @@ Here `ci` means `c` followed by i as 16 lowercase hex digits. Treat `get(name)` 
 
 ## Open as owner
 
-1. Read `c1`. Parse the outer `R(2)`, `R(3)` and `R(4)` just far enough to obtain a candidate verification key. Authenticate the exact body in `R(2)`, verify the embedded key, sequence 1, all-zero predecessor and valid unlock structure. If the primary is missing, corrupt or locally unreadable, try the five `b` copies. Require a valid candidate and reject conflicting valid fallback bytes.
-2. Follow the [unlock record](FORMAT.md#unlock-record-and-discovery). For `00` use the supplied 32-byte owner seed. For a password derive the wrapping key, authenticate the envelope with the specified `R(39)` AAD and take its 32-byte plaintext. Derive `SIGKEY01`, generate the Ed25519 public key and compare it with genesis. On mismatch or authentication failure stop. Derive `VIEWKEY2`. A read-only process can discard the owner seed now. An existing view seed paired with a trusted repository key can start here.
+1. Read `c1`. Parse the outer `R(2)`, `R(3)` and `R(4)` just far enough to obtain a candidate verification key. Authenticate the exact body in `R(2)`, verify the embedded key, sequence 1, and all-zero predecessor. If the primary is missing, corrupt or locally unreadable, try the five `b` copies. Require a valid candidate and reject conflicting valid fallback bytes.
+2. From the supplied owner seed derive `SIGKEY01`, generate the Ed25519 public key and compare it with genesis. On mismatch stop. Derive `VIEWKEY2`. A read-only process can discard the owner seed now. An existing view seed paired with a trusted repository key can start here.
 3. Enumerate the highest visible `c` sequence, at least 1 once genesis is verified. For each listing exhaust pagination. Check the highest advertised protection sequence (`q`) as well. If it is higher, validate its signed directory and extend the bound. With bootstrap copies but no useful protection listing, check the immediate next sequence for a signed directory. A listed but unverifiable later directory is an error.
 4. Starting at genesis, authenticate **every** publication through this bound. For recoverable storage damage try [parity](#reconstruct-a-missing-object) and recheck the result. A missing middle publication cannot be skipped. Check for an unlisted immediate successor at the end. If one exists, reopen against a consistent listing. A completely hidden suffix can leave a valid older view.
 5. Keep the final directory for lookup. A journal position identifies a publication, including maintenance operations. Choose the most recent *user backup* by catalog sequence, or match the entire requested snapshot ID.
@@ -21,9 +21,9 @@ for i in 1 through bound:
     body, signature = parse R(2) from raw
     verify Ed25519(repository, body, signature)
     header, ciphertext = parse R(3) from body
-    key, seq, prior, decision, unlock = parse R(4) from header
+    key, seq, prior, decision = parse R(4) from header
     require (key, seq, prior) == (repository, BE64(i), previous)
-    require genesis unlock at i == 1, otherwise empty unlock
+    require prior == zero[32] at i == 1
     state, delivery = parse R(14) from Open(ROOTKEY1, header, ciphertext)
     require H(delivery) == decision
     directory = five empty tables if state is empty, else parse R(5)
@@ -34,7 +34,7 @@ Here `Open` uses the nonce prefix and authenticates the ciphertext and AAD befor
 
 ## Find a snapshot path
 
-An owner or repository-wide reader can scan the catalog and validate its manifests. To avoid the scan, follow the [optional navigation format](FORMAT.md#optional-navigation-index). Select the first child whose upper key covers the requested key. Check the matching leaf and its boundaries. Validate the resulting rank in the V4 catalog before restoring. A failed page read cannot prove an absent path. A restricted reader derives its projection exclusively from its [signed deliveries](#read-a-restricted-grant).
+An owner or repository-wide reader can scan the catalog and validate its manifests. To avoid the scan, follow the [optional navigation format](FORMAT.md#optional-navigation-index). Select the first child whose upper key covers the requested key. Check the matching leaf and its boundaries. Validate the resulting rank in the V5 catalog before restoring. A failed page read cannot prove an absent path. A restricted reader derives its projection exclusively from its [signed deliveries](#read-a-restricted-grant).
 
 ## Look up a version
 
@@ -95,7 +95,7 @@ A strict check uses fresh reads and fails on damaged required originals. A recov
 
 ## Reconstruct a missing object
 
-Use owner-wide view credentials. The [protection layout](FORMAT.md#optional-protection-records) defines the byte fields and arithmetic. Recovery applies to missing, corrupt, truncated or locally unreadable objects. Propagate access and transport failures. For missing genesis, start with bootstrap copies. A password alone cannot open a parity catalog without its unlock information.
+Use the owner-wide view key. The [protection layout](FORMAT.md#optional-protection-records) defines the byte fields and arithmetic. Recovery applies to missing, corrupt, truncated or locally unreadable objects. Propagate access and transport failures. For missing genesis, start with bootstrap copies. A surviving authenticated protection directory and its catalog pages are needed for reconstruction.
 
 1. At a candidate sequence try `q` rates 20, 15, 10, 5 in order, copies 0 through 4 at each rate. For a targeted recovery, record damaged replicas and continue to the remaining eligible rates and positions. A complete inspection or publication still has to account for the selected directory. Verify the signed `R(44)` body, repository, position, rate, codec and nonzero tail. At the requested position require an exact digest match.
 2. Prefer exact coverage. For a damaged or exhausted candidate, walk the selected journal backward. Match every signed predecessor digest, repository and sequence before accepting an older directory. Try all eligible protection records until the exact object verifies or the search is exhausted. An interrupted or unprovable walk is incomplete. Earlier protection may cover unchanged objects. For a missing journal root look for a directory from the discovered bound down to that root. Later parity can serve an older selected position only if the catalog includes its exact publication digest. Never move the selected view forward during reconstruction.
@@ -108,7 +108,7 @@ Use owner-wide view credentials. The [protection layout](FORMAT.md#optional-prot
 
 Use this separate read-only procedure when normal discovery, listing or name resolution cannot complete. Preserve independent evidence for each version and record holes. Never use an isolated position to authorize appends.
 
-1. Establish the repository identity from the available credentials. Enumerate visible journal and protection positions even across gaps. Treat object names as hints. Report partial listings and keep independent hints from readable directories and validated listing pages. Discard a malformed page and stop following its pagination tokens. Confirm an upper bound with a signed publication or protection directory before expanding a sparse listing.
+1. Establish the repository identity from the available key. Enumerate visible journal and protection positions even across gaps. Treat object names as hints. Report partial listings and keep independent hints from readable directories and validated listing pages. Discard a malformed page and stop following its pagination tokens. Confirm an upper bound with a signed publication or protection directory before expanding a sparse listing.
 2. For each visible position, verify its own signature, identity, sequence and private directory. Try journal reconstruction where available. Record a missing or inconsistent predecessor separately. Keep looking at the next position.
 3. Walk table 0 through both the original deltas and the search runs. Authenticate and bounds-check every page and parent link. Skip an unreadable child while retaining independent siblings. For each row, check that the full 112-byte reference produces the recorded version ID. Reject a conflicting binding rather than choosing an arbitrary occurrence.
 4. Authenticate the manifest. Retain its exact version and metadata separately from any table 4 header and original ordinal that can also be verified. Missing catalog context cannot supply a trusted path. A manifest alone leaves content verification pending.
@@ -118,7 +118,7 @@ A scoped reader instead probes its own delivery names through the highest verifi
 
 ## Read a restricted grant
 
-Inputs are the authenticated 32-byte repository public key and the recipient's private 32-byte reader seed. These are separate from the owner password and from store credentials. Ordinary opening requires the primary signed genesis for this repository. Scoped salvage can instead check individual signed decisions against the repository identity in the reader key.
+Inputs are the authenticated 32-byte repository public key and the recipient's private 32-byte reader seed. These are separate from the owner key and from store credentials. Ordinary opening requires the primary signed genesis for this repository. Scoped salvage can instead check individual signed decisions against the repository identity in the reader key.
 
 1. From the reader seed derive `READER01`. Run libsodium `crypto_kem_xwing_seed_keypair` on the result. From the same reader seed derive `DELEGSIG`, then derive `SIGKEY01` from that subkey and generate the Ed25519 public key. Compute `rid = H(R(20, repository, xwing_public, ed_public))`.
 2. Starting at ordinal 1 read `g + hex(H(R(21, rid, BE64(ordinal))))`. Parse `R(23)`, then its `R(22)` header. Check the repository, recipient ID and exact ordinal. Fetch `c` at the header's decision sequence. Check its signature, public key and sequence. Its decision digest must equal `H` of the complete delivery bytes. A mailbox alone gives no authority.

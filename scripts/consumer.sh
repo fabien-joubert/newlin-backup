@@ -18,7 +18,13 @@ steady-backup = { path = "lib" }
 [workspace]
 exclude = ["lib"]
 TOML
-export STEADY_FIXTURE_V3=fixture
+export STEADY_FIXTURE_V5=fixture
 for test in exchange::write exchange::read compare; do
     cargo test --quiet --release --test portability -- --ignored --exact "$test"
 done
+
+export STEADY_FIXTURE_V5=journal
+for step in 0 1 2 3 4 5; do
+    STEADY_FIXTURE_STEP=$step cargo test --quiet --release --test portability -- --ignored --exact alternate::append_and_check
+done
+cargo test --quiet --release --test portability -- --ignored --exact navigation::check_indexes

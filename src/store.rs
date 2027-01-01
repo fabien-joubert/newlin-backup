@@ -112,8 +112,8 @@ pub trait ReadStore: Send + Sync {
 }
 /// Create-only object transport. Access alone carries no signing authority.
 pub trait WriteStore: ReadStore {
-    /// Return true only if there are no data or unknown objects.
-    /// Disk probes one entry in O(1). S3 checks all pages, allowing only known probe names.
+    /// Return true only if there are no objects or preparation remnants.
+    /// Disk probes one entry in O(1). S3 checks all pages, including any earlier probe objects.
     /// Retain one page and O(p) token hashes for p pages.
     fn is_empty(&self) -> Result<bool>;
     /// Re-establish durability after an uncertain response and exact readback.

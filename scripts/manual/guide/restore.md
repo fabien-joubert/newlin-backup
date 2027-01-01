@@ -1,19 +1,19 @@
 # Restore a folder
 
-Use the `objects` folder and password from [your backup](backup.md). Pick a new destination called `restored` beside it. Leave your original documents untouched.
+Use the `objects` folder and key from [your backup](backup.md). Pick a new destination called `restored` beside it. Leave your original documents untouched.
 
-![A repository and its password open a read-only view. The selected files are checked for length and content.](../figures/restore.svg "You can do this on another machine with the same repository and password.")
+![A repository and its key open a read-only view. The selected files are checked for length and content.](../figures/restore.svg "You can do this on another machine with the same repository and key.")
 
 ## Choose a snapshot
 
 Use the ID returned by `backup`. If you lost it, open the repository as shown below and call `repo.snapshots()?`. The list runs from oldest to newest. Pick a directory snapshot and use its full `id`. A new repository may have no snapshots yet.
 
 ```rust,no_run
-use steady_backup::{Credentials, Disk, Repository, SnapshotId};
+use steady_backup::{Owner, Disk, Repository, SnapshotId};
 
-fn restore(password: &[u8], id: SnapshotId) -> std::io::Result<()> {
+fn restore(owner: &Owner, id: SnapshotId) -> std::io::Result<()> {
     let store = Disk::new("objects")?;
-    let repo = Repository::open_read_only(store, Credentials::Password(password))?;
+    let repo = Repository::open_read_only(store, owner)?;
     repo.restore(id, "restored")
 }
 ```

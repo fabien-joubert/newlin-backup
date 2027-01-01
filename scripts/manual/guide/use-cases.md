@@ -30,7 +30,7 @@ Older snapshots stay in the repository. Plan for [growth over time](performance-
 
 ## Recover a file on a new computer
 
-With a compatible application, access to the repository and the original password or key, you can find your snapshots again. Choose one and [restore a file](restore.md#restore-just-one-file) to a private folder. The old computer and its cache can be gone.
+With a compatible application, access to the repository and the original key, you can find your snapshots again. Choose one and [restore a file](restore.md#restore-just-one-file) to a private folder. The old computer and its cache can be gone.
 
 For S3 you also need permission to read the stored objects. Try this on another machine while the original is still available.
 
@@ -42,7 +42,7 @@ A later revision needs a new grant. Revoking a reader stops future grants but ca
 
 ## Put an archive on a disconnected drive
 
-Save a stable folder to a [separate local drive](backends.md#local-disk). Check the backup, restore a sample to a different location and open it. Once all writes have finished, safely eject the drive and store it separately from the password or key.
+Save a stable folder to a [separate local drive](backends.md#local-disk). Check the backup, restore a sample to a different location and open it. Once all writes have finished, safely eject the drive and store it separately from the key.
 
 A disconnected drive can still fail. Keep another independent copy and reconnect periodically to check that the archive remains readable.
 

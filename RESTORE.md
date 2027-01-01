@@ -1,6 +1,6 @@
 # Restore a backup
 
-On a fresh machine, start with the repository objects and the original owner password or key. You can list the available snapshots and restore a file without a local database, an old cache or another service.
+On a fresh machine, start with the repository objects and the original owner key. You can list the available snapshots and restore a file without a local database, an old cache or another service.
 
 ![The repository and owner secret open a read-only view. Select one version and check the file length and digest.](scripts/manual/figures/restore.svg "Restoring a version on a fresh machine.")
 
@@ -14,22 +14,22 @@ Use a [dry run](PREVIEW.md) to review the paths, available space and possible co
 | Missing or damaged objects | [Check recovery coverage](#if-objects-are-damaged) before retiring any copy |
 | A broken journal, damaged catalog or missing delivery | [Inventory and salvage individual versions](SALVAGE.md) |
 | A reader secret and authenticated repository identity | [Open a restricted grant](READER.md#read-a-restricted-grant) |
-| The objects and credentials, but no original program | [Implement a reader](READER.md) and check it against the [reference vectors](VECTORS.md) |
+| The objects and key, but no original program | [Implement a reader](READER.md) and check it against the [reference vectors](VECTORS.md) |
 
-Use a compatible V4 reader. The examples use the Rust library. Keep the source unchanged and choose a new private destination outside the repository. For remote storage you also need permission to fetch and list the objects.
+Use a compatible V5 reader. The examples use the Rust library. Keep the source unchanged and choose a new private destination outside the repository. For remote storage you also need permission to fetch and list the objects.
 
 ## Open read-only
 
-Use the unlock method selected when the repository was created. Supply the original password bytes without adding a newline or applying Unicode normalization. For key mode, pass the original 32-byte owner seed with `Credentials::Key`. A password converted to 32 bytes is not a substitute.
+Recover the original 32-byte seed from secure storage and construct the owner with `Owner::from_secret(&seed)?`. For read-only processes prefer a separately protected `ViewKey` and `Repository::open_view`.
 
 ```rust,no_run
-use steady_backup::{Credentials, Disk, Repository, SnapshotId};
+use steady_backup::{Owner, Disk, Repository, SnapshotId};
 use std::io::Result;
 use std::path::Path;
 
-fn list(objects: &Path, password: &[u8]) -> Result<Vec<SnapshotId>> {
+fn list(objects: &Path, owner: &Owner) -> Result<Vec<SnapshotId>> {
     let store = Disk::new(objects)?;
-    let repo = Repository::open_read_only(store, Credentials::Password(password))?;
+    let repo = Repository::open_read_only(store, owner)?;
     Ok(repo.snapshots()?.into_iter().map(|s| s.id).collect())
 }
 ```
@@ -65,7 +65,7 @@ fn resume<S: ReadStore>(repo: &Repository<S>, id: SnapshotId) -> std::io::Result
 }
 ```
 
-The reader validates the complete tree catalog and the selected V4 manifests. It carries each authenticated 32-byte digest through the local sort. The repository needs no new object or checkpoint. You can resume an ordinary restore that began before this API existed.
+The reader validates the complete tree catalog and the selected V5 manifests. It carries each authenticated 32-byte digest through the local sort. The repository needs no new object or checkpoint. You can resume an ordinary restore that began before this API existed.
 
 | Destination state | Action |
 | --- | --- |
@@ -139,4 +139,4 @@ If strict discovery fails, start a [read-only inventory](SALVAGE.md#build-the-in
 2. If sufficient data survives, call `repair(empty_store)` to build a separate copy. A scoped reader needs the owner's help. If the owner key or required bootstrap information is lost, parity alone cannot unlock the repository.
 3. Reopen the destination independently. Use `verify_all(16, |_| Ok(()))` for a strict check and inspect protection separately. Restore the selected content before relying on the new copy. Keep another independent backup.
 
-See [how reconstruction works](READER.md#reconstruct-a-missing-object) and [the limits of protection](GUARANTEES.md#optional-protection). The [compatibility policy](COMPATIBILITY.md) explains what to retain with a long-lived backup.
+See [how reconstruction works](READER.md#reconstruct-a-missing-object) and [the limits of protection](GUARANTEES.md#optional-protection).

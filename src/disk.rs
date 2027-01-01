@@ -442,7 +442,15 @@ impl WriteStore for Disk {
             return Err(invalid("oversized object"));
         }
         let root = self.root()?;
-        atomic(&self.path(name, Some(&root))?, |file| file.write_all(bytes))
+        atomic(&self.path(name, Some(&root))?, |file| {
+            file.write_all(bytes)?;
+            #[cfg(test)]
+            if name == "c0000000000000001" && std::env::var_os("STEADY_STOP_IN_STAGE").is_some() {
+                file.sync_all()?;
+                std::process::exit(66);
+            }
+            Ok(())
+        })
     }
 }
 impl Disk {

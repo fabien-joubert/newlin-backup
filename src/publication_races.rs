@@ -122,7 +122,7 @@ fn save<S: WriteStore>(
 }
 
 pub(crate) fn exercise<S: WriteStore>(store: impl Fn() -> Result<S>, cut: Cut) -> Result<()> {
-    let key = Credentials::Key(&[71; 32]);
+    let key = &Owner::from_secret(&[71; 32])?;
     let initial = Repository::init(store()?, key)?.snapshot();
     let ids = [OperationId::generate()?, OperationId::generate()?];
     let payloads: [&[u8]; 2] = [b"first", b"second"];

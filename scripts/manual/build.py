@@ -1,4 +1,4 @@
-"""Build the portable V4 manual. Only the files below enter the archive."""
+"""Build the portable V5 manual. Only the files below enter the archive."""
 import html
 from hashlib import sha256
 import posixpath
@@ -15,7 +15,7 @@ import reference
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-NAME = "steady-backup-v4"
+NAME = "steady-backup-v5"
 OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
     "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
@@ -53,7 +53,6 @@ TECHNICAL = {
     "NAMING.md": ("Reference", "Restored names & proof"),
     "PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
     "VECTORS.md": ("Reference", "Test vectors"),
-    "COMPATIBILITY.md": ("Reference", "Compatibility"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
@@ -70,7 +69,7 @@ PROOF_FILES = (
     "src/parity/erasure_tests.rs", "scripts/manual/proof-run.txt", "scripts/manual/parity-run.txt",
 )
 FIXTURES = {
-    "tests/fixtures/v3-0.6.0.txt": "89878b29b277edf5ca71ebe55602025a56c758b894dba20db6e49166ef7c7fce",
+    "tests/fixtures/v5.txt": "1c9db651fce07eb58317655db6d2c8372b9240837452def6498c36bef8ebb68f",
     "tests/fixtures/rs8-v1.bin": "e44cf94f10d9f226d4bc84317195f86009fe0e7ffdce0f559b680c0d9f294965",
 }
 
@@ -308,7 +307,7 @@ def render(source, markdown, api_types):
 </svg>Steady Backup</a>
 <nav class="chapters" aria-label="Chapters">{nav}</nav>
 <details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}</nav></details>
-<div class="edition"><b>Offline manual</b><br>Protocol V4 · Review candidate</div>
+<div class="edition"><b>Offline manual</b><br>Protocol V5 · Review candidate</div>
 </header>
 <main id="main">
 <div class="overline"><span>{index + 1:02} / {len(sections):02}</span> {group}</div>
@@ -340,8 +339,7 @@ def build():
             raise ValueError(f"{name}: reference bytes have changed")
         files["text/" + name] = data
     generated = reference.generate()
-    # Code signatures use short names. Prefer the crate root for Credentials
-    # outside S3 pages and the S3-specific type inside them.
+    # Resolve short type names in Rust signatures.
     api_types = {name[4:-3]: name for name in generated if name.startswith("API-")}
     for qualified, target in list(api_types.items()):
         api_types.setdefault(qualified.rsplit("-", 1)[-1], target)

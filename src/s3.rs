@@ -164,7 +164,7 @@ impl S3 {
         self.probe_conditional()
     }
     fn probe_conditional(&mut self) -> Result<()> {
-        let canary = format!("v3t{}", utils::bin2hex(&crypto::random_id()[1..]));
+        let canary = format!("v5t{}", utils::bin2hex(&crypto::random_id()[1..]));
         let bytes = crypto::random_id();
         self.write(&canary, &bytes)?;
         let second = self.put(&canary, &bytes)?;
@@ -406,10 +406,7 @@ impl WriteStore for S3 {
     fn is_empty(&self) -> Result<bool> {
         let mut empty = true;
         self.list_pages(1_000_000, |keys| {
-            empty &= keys.iter().all(|n| {
-                n.strip_prefix("v3t")
-                    .is_some_and(|s| s.len() == 62 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            });
+            empty &= keys.is_empty();
             Ok(())
         })?;
         Ok(empty)

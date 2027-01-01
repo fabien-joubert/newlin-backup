@@ -3,25 +3,24 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub use catalog::{SnapshotId, SnapshotInfo};
+pub use crypto::Owner;
 pub use disk::Disk;
 pub use record::Snapshot;
 pub use repository::{Repository, RepositoryWriter};
-pub use unlock::Credentials;
 
 /// Protocol specification implemented by this library.
-/// The canonical CBOR record tag remains 3 for compatibility with 0.6.0.
 ///
 /// ```
 /// use steady_backup::{PROTOCOL, Snapshot};
-/// assert_eq!(PROTOCOL, 4);
+/// assert_eq!(PROTOCOL, 5);
 /// let position = Snapshot { repository: [0; 32], sequence: 1, digest: [0; 32] };
 /// let mut bytes = position.to_bytes();
-/// assert_eq!(&bytes[..3], &[0x85, 3, 1]);
+/// assert_eq!(&bytes[..3], &[0x85, 5, 1]);
 /// assert_eq!(Snapshot::from_bytes(&bytes).unwrap(), position);
-/// bytes[1] = PROTOCOL as u8;
+/// bytes[1] = 0;
 /// assert!(Snapshot::from_bytes(&bytes).is_err());
 /// ```
-pub const PROTOCOL: u16 = 4;
+pub const PROTOCOL: u16 = 5;
 /// A fixed-width opaque identifier.
 pub type Id = [u8; 32];
 
@@ -61,7 +60,6 @@ mod repository;
 mod resume;
 mod salvage;
 mod session;
-mod unlock;
 mod verify;
 mod virtual_file;
 

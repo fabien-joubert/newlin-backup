@@ -1,4 +1,4 @@
-//! V3 create-only publication. Cargo executes these functions and Verus
+//! Create-only publication. Cargo executes these functions and Verus
 //! checks the same bodies in isolation against the storage contract below.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #[cfg(verus_keep_ghost)]
@@ -286,6 +286,32 @@ proof fn after_restart(events: Seq<Attempt>, i:nat, j:nat)
     crash_cut(h,a);
     retained_prefix(events,i+1,j);
     assert(run(events,j)[a.base as int] == a.root);
+}
+
+// init has no operation ID and proposes position one from the empty prefix.
+// An interrupted attempt either leaves the slot vacant or fixes its bytes for
+// every subsequent restart, including after a lost acknowledgement.
+proof fn genesis_cut(events: Seq<Attempt>, i:nat, j:nat)
+    requires i < j <= events.len(), events[i as int].base == 0,
+        events[i as int].root.operation.is_none()
+    ensures
+        (run(events,i+1) != run(events,i)) ==
+            (run(events,i).len() == 0 && events[i as int].reaches_storage),
+        run(events,i+1) != run(events,i) ==> (
+            run(events,i+1).len() == 1 && run(events,j).len() >= 1
+            && run(events,j)[0] == events[i as int].root),
+        run(events,i).len() > 0 ==> run(events,j)[0] == run(events,i)[0]
+{
+    let h = run(events,i);
+    let a = events[i as int];
+    assert(run(events,i+1) == apply(h,a));
+    crash_cut(h,a);
+    if h.len() == 0 && a.reaches_storage {
+        assert(run(events,i+1)[0] == a.root);
+        retained_prefix(events,i+1,j);
+    } else if h.len() > 0 {
+        retained_prefix(events,i,j);
+    }
 }
 
 proof fn indexed(h: Seq<Root>, k:int, op:Row)

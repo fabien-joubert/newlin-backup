@@ -153,19 +153,10 @@ fn signed_position(store: &impl ReadStore, repo: Id, n: u64) -> Result<bool> {
 }
 
 impl<S: ReadStore> Salvage<S> {
-    /// A password needs a surviving signed unlock envelope. A raw key also
-    /// identifies the repository independently of the genesis copies.
+    /// The owner identifies the repository even if every genesis copy is lost.
     /// Inventory authenticated versions without writing files. For n visited rows, O(n log(n+1))
     /// map work plus discovery and recovery. Keep candidate metadata, page IDs and diagnostics.
-    pub fn open(store: S, credentials: Credentials<'_>) -> Result<Self> {
-        let authority = match credentials {
-            Credentials::Key(k) => Owner::from_secret(k)?,
-            Credentials::Password(_) => {
-                let first = parity::genesis_bytes(&store)?;
-                let (head, record) = repository::genesis(&first)?;
-                credentials.unlock(head.repository, record)?
-            }
-        };
+    pub fn open(store: S, authority: &Owner) -> Result<Self> {
         Self::from_view(store, authority.view_key()?)
     }
 
@@ -200,7 +191,7 @@ impl<S: ReadStore> Salvage<S> {
         }
         if last == 0
             && let Ok(raw) = parity::genesis_bytes(&store)
-            && repository::genesis(&raw)?.0.repository == owner.repository()
+            && repository::genesis(&raw)?.repository == owner.repository()
         {
             last = 1;
         }

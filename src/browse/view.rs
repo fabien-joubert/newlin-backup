@@ -65,7 +65,7 @@ impl BrowsePosition<'_> {
 
 impl<S: ReadStore> Repository<S> {
     /// Select a snapshot and authenticate its optional directory. O(journal distance)
-    /// chain work plus a header lookup and bounded root probes. Missing indexes use V4.
+    /// chain work plus a header lookup and bounded root probes. Missing indexes use V5.
     pub fn browse(&self, id: SnapshotId, options: BrowseOptions) -> Result<SnapshotView<'_, S>> {
         options.check()?;
         let (info, publication) =
@@ -624,19 +624,19 @@ impl<S: ReadStore> SnapshotView<'_, S> {
             }
         }
     }
-    /// Verify a tree file against its exact membership and V4 digest in O(height + bytes)
-    /// plus V4 lookups or fallback. Discard streamed output on any error.
+    /// Verify a tree file against its exact membership and V5 digest in O(height + bytes)
+    /// plus V5 lookups or fallback. Discard streamed output on any error.
     pub fn restore_path(&self, path: &str, out: impl Write) -> Result<FileInfo> {
         filesystem::validate_path(path)?;
         self.extract(path, EntryKind::File, out)
     }
     /// Restore a named stream, including literal slashes, in O(height + bytes) on a
-    /// healthy index plus V4 lookups. Only success certifies all streamed bytes.
+    /// healthy index plus V5 lookups. Only success certifies all streamed bytes.
     pub fn restore_named(&self, name: &str, out: impl Write) -> Result<FileInfo> {
         self.extract(name, EntryKind::Stream, out)
     }
     /// Stage a tree file outside the repository and install it exclusively on success.
-    /// O(height + bytes) indexed work plus V4 lookups, bounded buffers and one output file.
+    /// O(height + bytes) indexed work plus V5 lookups, bounded buffers and one output file.
     pub fn restore_file(&self, path: &str, destination: impl AsRef<Path>) -> Result<FileInfo> {
         let store = match self.source {
             Source::Owner(repo, _) => &repo.store,

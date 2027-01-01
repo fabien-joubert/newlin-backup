@@ -1,6 +1,6 @@
-# Steady Backup V4 guarantees and limits
+# Steady Backup V5 guarantees and limits
 
-The [V4 compatibility policy](COMPATIBILITY.md) governs stored bytes. The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
+The implementation is experimental and has had no independent security review or production durability qualification. See [bitwise restoration](ARCHITECTURE.md#bitwise-restoration) for the precise content guarantee.
 
 [Scoped verification](INTEGRITY.md) separates the condition of the source from verified recovery. The [audit proofs](AUDIT-PROOF.md) cover the rules for verdicts, resumption and sampling. A sampled check applies only to its draw. A progressive campaign reports observations made over an interval. Optional navigation pages and physical listings have their own checks.
 
@@ -24,7 +24,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 07 · [Later protection](PARITY-PROOF.md#searching-later-protection) | Proved | Exhausting the supplied interval visits every position in descending order. The counter refuses visits beyond its limit. Discovery, authentication and shared budget accounting across adapters require separate checks. |
 | 08 · [Limited access](READER.md) | Tested | Grant and denial cases exercise reader restrictions. Revocation cannot recall copies already obtained. |
 | 09 · [File recovery](SALVAGE.md) | Tested | Recovery across gaps is exercised. There is no proof that every possible recovery route is found. |
-| 10 · [V4 compatibility](COMPATIBILITY.md) | Tested | Cross-version reads and alternating writes start at 0.6.0. Future releases must repeat the checks. |
+| 10 · [Initialization](#initialization-and-recovery) | Conditional | At most one genesis wins under exclusive creation. An error may follow durable publication. A nonempty destination blocks creation. |
 | 11 · [Streaming](ARCHITECTURE.md#streaming-backup-and-restore) | Tested | Stream tests cover bounded block processing. The complete process memory bound remains unproved. |
 | 12 · [Read-only comparison](DIFF.md) | Tested | Tests cover byte edits, interruptions and restricted comparisons. Fast inventory can miss damage to stored payloads. |
 | 13 · [Path lookup](NAVIGATION.md) | Tested | Indexed lookup and fallback are exercised. Completeness across missing pages cannot be assumed. |
@@ -50,7 +50,7 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | Scenario | What the reader can establish | What can still go wrong |
 | --- | --- | --- |
 | Storage operator reads the objects | File data, paths and private index values require the appropriate keys | Sizes, names of storage objects, history length, reuse, timing and access patterns can leak information |
-| A navigation page is missing, altered or swapped | A signed root binds its encrypted ranges to one repository, publication and full snapshot ID. A separate branch can still be searched. | Gaps can force a V4 scan or an uncertain result. Index pages have no separate parity. |
+| A navigation page is missing, altered or swapped | A signed root binds its encrypted ranges to one repository, publication and full snapshot ID. A separate branch can still be searched. | Gaps can force a V5 scan or an uncertain result. Index pages have no separate parity. |
 | A navigation cursor is stolen or edited | The encrypted position is verified against the selected rights and scan parameters. The reader must still authenticate. | A valid older cursor can repeat work. A token cannot commit application side effects. |
 | A range is altered or truncated | The expected extent, digest and authenticated decryption must all pass | Recovery requires enough surviving authenticated information |
 | One shared block is lost | Every referencing version checks it when read | Deduplication can concentrate loss across many logical files |
@@ -63,7 +63,7 @@ Assume a trusted writer, reader and local operating system, protected secrets an
 | [A process stops during backup](PUBLICATION-PROOF.md) | The signed root separates a committed snapshot from abandoned writes | A lost acknowledgement can hide a successful commit. Parity may still be pending |
 | Two writable copies diverge | Each branch may have a valid signed chain | No global ordering, conflict resolution or automatic merge exists |
 | A recipient keeps an old grant | A later revocation prevents new decisions for that key | Already committed access may still be delivered. A recipient can copy what it can read |
-| Owner credentials or the host are compromised | The normal trust assumptions no longer hold | An owner seed permits signing and reading. A compromised client can retain plaintext |
+| The owner key or the host are compromised | The normal trust assumptions no longer hold | An owner seed permits signing and reading. A compromised client can retain plaintext |
 | Recovery writes fail halfway | Treat the destination as incomplete until independent verification succeeds | Some files or private temporary plaintext may remain |
 
 A successful read is evidence about the bytes checked at that time. Keep independent copies and rehearse a restore. Physical retention, device independence and future availability are properties of the deployment.
@@ -74,13 +74,54 @@ The storage service may return arbitrary object bytes, omit data or replay old o
 
 | Boundary | Caller obligation | Failure or residual exposure |
 | --- | --- | --- |
-| Publisher | Protect the process and the chosen password or key. Use a unique secret for each repository. | Anyone holding the owner seed can read everything and sign history. Writing to independent copies can create forks. A password permits offline guessing against the stored envelope. Use a strong password. |
+| Publisher | Protect the process and use a unique random owner key for each repository. | Anyone holding the owner seed can read everything and sign history. Writing to independent copies can create forks. |
 | Reader | Authenticate the repository identity and recipient public keys out of band. Protect each private reader seed. | Swapped public keys can authorize the wrong party. Recipients can save plaintext or share capabilities. |
 | Freshness | Ordinary operation discovers the visible history from the store. | A valid older copy remains authentic. A fully hidden suffix is undetectable in isolation. |
 | Local host | Trust the OS, process memory, private directories and their ancestors, storage adapter code and location identity. | A compromised endpoint can disclose data. Best-effort zeroization cannot cover every copy, swap, dumps or kernel caches. |
 | Persistence | Require durable exclusive creates, stable reads, complete discovery and an independent retention policy. | A provider may acknowledge and subsequently lose a write. File locks and sync calls depend on the underlying OS, filesystem and hardware. |
 
 The storage observer learns object names, sizes, counts, publication order, timing and access patterns. Reused ciphertext and chosen-input measurements can reveal equality. Repository-wide deduplication shares the availability risk of a block across every referring version. A recipient can read shared bytes already present in an authorized version. Separate repositories are appropriate for unrelated trust domains.
+
+## Caller responsibilities
+
+| Area | Library | Application |
+| --- | --- | --- |
+| Root of trust | Generate `Owner` and derive the repository identity and scoped subkeys. | Use a unique random owner seed per repository. Save and test an independent recovery copy before initialization. |
+| Storage | Sign publications, authenticate reads and request exclusive creation. | Reserve a private destination, configure storage credentials, ensure complete listings and protect against deletion. |
+| Accounts | Identify a recipient by the digest of its canonical public descriptor. | Authenticate people and devices, verify their public keys and keep the account mapping and access policy. |
+| Sharing | Restrict grants to selected versions, check delegation and record revocations. | Decide which versions to share, persist operation IDs, check delivery and retry pending deliveries. |
+| Recovery | Authenticate the journal and restore selected content. | Keep an independent backup, store trusted pins separately when freshness matters and drill restores from another machine. |
+
+### Key custody
+
+`Owner::generate()` draws 32 random bytes. Use `Owner::from_secret` to import a previously generated seed. The type checks the length. It cannot establish how much randomness the input contains. Never use a human password, its hash, or a public ID as a seed. Keep key material out of logs, command lines and the repository. Protect exported bytes and erase temporary copies. A keychain, recovery phrase or separate encrypted key vault belongs to the calling application.
+
+One signing identity controls a repository. Each copy of `Owner` can read, sign and grant access. Sharing it prevents attribution and individual revocation. Multiple administrators can authenticate to a publishing service that holds the sole signing authority. Issue `ViewKey` only for unrestricted access to present and future data. It cannot sign, but it cannot be individually revoked. Use a distinct `ReaderKey` for each limited device and repository.
+
+### Accounts and devices
+
+1. Authenticate the account and device. Give the device the trusted repository identity through an authenticated channel. Generate and retain its private `ReaderKey` on the device.
+2. Transfer `ReaderKey::recipient()?.to_bytes()` over an authenticated channel. Parse it with `Recipient::from_bytes` and verify the binding with the device before granting access. Parsing alone cannot establish who supplied a key.
+3. Store the repository ID, stable account ID, device ID, public descriptor, `Recipient::identity()` and status. Retain the descriptor for `revoke`. For example, Alice's laptop and phone have separate rows. Never put the private seed in this directory.
+4. Check application policy for each grant. Record its operation ID and intent before publication, then the receipt, ordinal and delivery result. Give the reader an independent highest expected ordinal if it needs to detect omitted deliveries.
+5. On device loss, disable its row, revoke its descriptor and confirm the signed decision. For account closure, block new enrollment and grants, then revoke every associated device. Retry uncertain decisions with the same operation ID. A replacement device needs a fresh key and explicit grants.
+
+### Where to enforce access
+
+Keep account policy in the application and enforce version access in the repository when readers need independent recovery. This requires a signed decision and a delivery per grant. Permission changes in the account directory alone have no effect on existing grants. The signed grants let a device restore offline even when the account service is unavailable. A centralized service could check policy on every future read only if it retained a necessary secret and never released a reusable capability. That design adds latency, requires the service during recovery and makes it a trusted point of failure. To prevent a pending first delivery, the service would have to withhold the necessary secret until it checks the current policy. V5 already commits the encrypted delivery to the journal. Neither design can recall saved plaintext or copies of both ciphertext and its decryption key.
+
+### Initialization and recovery
+
+Obtain exclusive use of an empty directory or S3 prefix. Save the seed securely and confirm that reloading it produces the expected `Owner::identity()`. Call `Repository::init(store, &owner)` once. It creates a signed journal at sequence 1 with no user snapshots. An empty listing alone cannot reserve a namespace against other processes.
+
+| Result after interruption | Caller action |
+| --- | --- |
+| `Repository::open(store, &owner)` succeeds | Verify the expected identity and inspect the visible state. Continue with the opened writer. |
+| Destination confirmed empty after the first attempt has stopped | Retry initialization with the saved owner. |
+| Only a shard, staged file or S3 probe exists | Keep the partial destination for diagnosis and select a fresh empty one. `init` never cleans up an earlier attempt. |
+| Access denied, inconsistent listing, unexpected identity or damaged data | Stop and investigate. Do not initialize over the destination or automatically delete anything. |
+
+The S3 transport writes a random conditional probe **after** checking emptiness. A probe left by a previous attempt counts as an object. Read the [initial publication proof](PUBLICATION-PROOF.md#first-publication) for the distinction between an installation and its acknowledgement.
 
 ## Authority and access
 
@@ -92,11 +133,17 @@ The storage observer learns object names, sizes, counts, publication order, timi
 | `Ok(receipt)` and `receipt.delivery.is_err()` | The decision at `receipt.snapshot` is committed. Mailbox delivery is unconfirmed. | Keep the receipt and call `deliver_pending()` when storage is available. Issuing another grant can create another decision. |
 | Outer `Err` | No receipt was returned. A rejected request and a lost publication acknowledgement can both produce an error. | For retryable requests, save an operation ID before the first call. Reopen after an uncertain publication and retry the same `_once` method with that ID and the original arguments. |
 
-- Only `RepositoryWriter` holds the signing seed. A `ViewKey` reads all current and future owner data in its repository. It cannot authorize commits. A scoped reader obtains only the manifest capabilities in its own deliveries.
+- Of the open repository handles, only `RepositoryWriter` retains signing authority. A `ViewKey` reads all current and future owner data in its repository. It cannot authorize commits. A scoped reader obtains only the manifest capabilities in its own deliveries.
 - The [key hierarchy](FORMAT.md#key-hierarchy) separates publishing, owner reads, anchors, deduplication, staging, reader encapsulation and delegation. X-Wing protects delivery secrets. Ed25519 authenticates publication and delegation. The system as a whole makes no post-quantum authenticity claim.
 - Grants are read-only by default. Delegation requires an explicit mandate for each version, a request bound to the current snapshot and publisher acceptance. Delegation cannot transfer the mandate. Revocation prevents new decisions for that key. Previously committed decisions remain deliverable, including those whose first delivery attempt follows revocation.
 - The publisher checks a new grant before binding its operation ID. A retry of an already committed decision recovers the original outcome even if the request has since become stale. The signed journal retains the encrypted delivery. Check the decision and delivery results separately.
 - The publisher requires each immediately preceding envelope to match its recipient, ordinal and signed publication before delivering the next. Retry with the original operation ID or call `deliver_pending` to scan history and replay affected windows of up to 128 publications in order. A mailbox failure leaves later decisions for that recipient pending. Other recipients can still receive their grants. A store can hide previously delivered envelopes. An unavailable mailbox prevents a complete repository verification.
+
+### Revocation within a signed history
+
+Let R(i) be the set of revoked encryption keys after publication i. The writer adds a marker on revocation and no operation removes one. Thus R(i) is a subset of R(i+1), and by induction of every later R(j) on that history. Each new grant checks the recipient against the current set. Delegation also checks the sender. A concurrent proposal signed for an earlier position cannot replace the winning publication. These rules assume an honest writer, authenticated indexes and one retained history.
+
+If the grant was published first, a retry delivers the previously signed decision at the same ordinal. It does not create another grant. If revocation was published first, a new decision involving the revoked key fails. Neither order erases data already received. In particular, if a reader can compute `decrypt(K, C) = M` offline and keeps both K and C, appending to the journal leaves that computation unchanged.
 
 ## Durability and recovery
 
@@ -104,9 +151,9 @@ The storage observer learns object names, sizes, counts, publication order, timi
 2. Keep one active publishing location. Writers on the same store compete to create an immutable sequence. A conflict requires reopening. A completed copy with the original secret can be used independently. Divergent copies have no automatic merge.
 3. Data, manifests and catalog pages precede the signed root. An interrupted writer may leave unreachable ciphertext. The prior snapshot stays visible. If the root was durably created but its acknowledgement was lost, rediscovery finds it. Only an identified retry can distinguish a repeat from a new request.
 4. Save stable operation IDs before issuing retryable requests. Identical retries reconcile one outcome. Changing the intent under a bound ID fails. Concurrent producers have ordered, individually committed outputs. A single batch is atomic at its root. The format only appends objects, including immutable search checkpoints. It never reclaims superseded or abandoned objects in place. Offline compaction can omit them from a separate verified copy. Selective retention is a new history and requires new reader grants.
-5. The local adapter checks directory and file identities, rejects unsafe links and uses exclusive publication. The optional HTTPS S3 adapter requires a dedicated prefix, conditional creation and readback. Enforce retention with provider policy. An honest backend must expose the existing genesis before any compatibility decision. V1, V2 and unknown records are rejected. There is no migration in place.
+5. The local adapter checks directory and file identities, rejects unsafe links and uses exclusive publication. The optional HTTPS S3 adapter requires a dedicated prefix, conditional creation and readback. Enforce retention with provider policy. The backend must report all visible objects and enforce exclusive creation.
 6. Rebuild derived search indexes from intact authenticated deltas. For damaged objects, reconstruct from independent sources and the same trusted pin. See [recovery modes](#recovery-modes). `copy_since` advances an existing copy along one authenticated history. Its result is a copied pin. The caller must verify the destination separately. No copy operation merges branches or transfers the writer lease.
-7. For key replacement, reimport readable verified versions with fresh keys into a separate repository. Recreate permissions explicitly. This cannot revoke knowledge of the old data. Missing keys or a block absent from all copies can mean irreversible loss.
+7. For owner key replacement, reimport readable verified versions with fresh keys into a separate repository. Budget for reading the retained content, writing a fresh encrypted copy and keeping both stores until verification succeeds. Recreate permissions explicitly. This cannot revoke knowledge of the old data. Missing keys or a block absent from all copies can mean irreversible loss.
 
 ## Optional protection
 
@@ -133,7 +180,7 @@ Full inspection retains catalog descriptions and a map of covered objects. A tar
 
 ## Reading and acceptance
 
-[Snapshot navigation](NAVIGATION.md) separates authenticated metadata from current data availability. A signed index is a publisher assertion covering every entry. A global reader holding the view key can decrypt the index but cannot sign a replacement. Restore checks membership and the complete V4 file independently. If a surviving manifest alone proves a name, the reader may offer its version for explicit recovery without claiming the name is unique. Neither a read-only traversal nor an index rebuild changes the signed history.
+[Snapshot navigation](NAVIGATION.md) separates authenticated metadata from current data availability. A signed index is a publisher assertion covering every entry. A global reader holding the view key can decrypt the index but cannot sign a replacement. Restore checks membership and the complete V5 file independently. If a surviving manifest alone proves a name, the reader may offer its version for explicit recovery without claiming the name is unique. Neither a read-only traversal nor an index rebuild changes the signed history.
 
 A virtual read authenticates the manifest, traversed reference pages and each intersecting full block. Direct reads retain no block cache. An explicit session can reuse previously authenticated data even if storage later fails. Set the session budget to zero to disable caching. In-flight data, open handles and codec workspaces are outside the budget. A partial read says nothing about unread blocks. Only full-file verification or a successful full restore checks the final ordered digest and length. Discard streamed output on any error. The optional explicit disk export may leave a temporary plaintext file after interruption. Native snapshot entries carry their own names. Applications implementing the optional virtual name adapter must scope directory names themselves.
 
@@ -163,6 +210,4 @@ The optional low-level anchored workflow also reserves the signed successor exte
 
 <!-- end of offline chapter -->
 
-For historical measurements see the [0.6 qualification record](QUALIFICATION-0.6.md). The [offline manual](README.md#offline-v4-manual) lists the locked dependencies and their purposes.
-
-Historical records for unsupported formats remain in Git. See [V1 guarantees](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/GUARANTEES-v1.md), [V2 qualification](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/QUALIFICATION-v2.md) and [earlier measurements](https://github.com/fabien-joubert/steady-backup/blob/2a286fca5187d2287897e6b2a8607fe615f91cce/GUARANTEES.md#qualification-record).
+The [offline manual](README.md#offline-v5-manual) lists the locked dependencies and their purposes.
