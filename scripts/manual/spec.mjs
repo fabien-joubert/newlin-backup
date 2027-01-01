@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import os from "node:os"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { load } from "cheerio"
@@ -80,11 +81,18 @@ export function specification() {
   assert.equal(hash(manual.join("\n") + "\n"), VECTOR_SHA256)
   assert(manual.every((v) => published.includes(v)))
   const cli = path.join(root, "scripts/manual/node_modules/@asciidoctor/cli/bin/asciidoctor")
-  const html = execFileSync(
-    process.execPath,
-    [cli, "--failure-level", "WARN", "-S", "safe", "--standalone", "-o", "-", "-"],
-    { input: text, encoding: "utf8" },
-  )
+  // Avoid truncated CLI output on Linux pipes. Render the source in isolation.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "newlin-spec-"))
+  let html
+  try {
+    fs.writeFileSync(path.join(dir, "spec.adoc"), text)
+    execFileSync(process.execPath, [cli, "--failure-level", "WARN", "-S", "safe", "spec.adoc"], {
+      cwd: dir,
+    })
+    html = fs.readFileSync(path.join(dir, "spec.html"), "utf8")
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
   const $ = load(html)
   assert($("#toc").length && !$('link,script,iframe,img,a:not([href^="#"])').length)
   checkContent($, text)
