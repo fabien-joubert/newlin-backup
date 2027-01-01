@@ -5,15 +5,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+#[path = "durability.rs"]
+mod durability;
+
+// Two lowercase ASCII letters or digits per shard. None is unconfirmed.
+#[cfg(unix)]
+type Shards = std::sync::Mutex<std::collections::BTreeMap<[u8; 2], Option<[u64; 2]>>>;
+
 /// Private, application-controlled directory on one local volume.
 /// The caller controls access to the directory and all its ancestors.
-pub struct Disk(PathBuf, Id);
+pub struct Disk(PathBuf, Id, #[cfg(unix)] Shards);
 pub(crate) fn dir(path: &Path) -> Result<()> {
+    dir_metadata(path).map(drop)
+}
+fn dir_metadata(path: &Path) -> Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_dir() || linked(&meta) {
         return Err(invalid("expected a private directory"));
     }
-    Ok(())
+    Ok(meta)
 }
 #[cfg(windows)]
 pub(crate) fn linked(m: &fs::Metadata) -> bool {
@@ -30,6 +41,18 @@ pub(crate) fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(windows)]
     let _ = path;
     Ok(())
+}
+
+#[cfg(unix)]
+impl durability::Root for &File {
+    type Error = io::Error;
+    fn sync(&mut self) -> Result<()> {
+        #[cfg(test)]
+        if durability_tests::FAIL_SYNC.get() {
+            return Err(io::Error::other("injected directory sync failure"));
+        }
+        self.sync_all()
+    }
 }
 
 fn directory(path: &Path) -> Result<File> {
@@ -344,7 +367,12 @@ impl Disk {
         crypto::init()?;
         let path = path.as_ref().canonicalize()?;
         let id = identity(&path, &directory(&path)?)?;
-        Ok(Self(path, id))
+        Ok(Self(
+            path,
+            id,
+            #[cfg(unix)]
+            Shards::default(),
+        ))
     }
     fn root(&self) -> Result<File> {
         let dir = directory(&self.0)?;
@@ -353,22 +381,39 @@ impl Disk {
         }
         Ok(dir)
     }
-    fn path(&self, name: &str, create: bool) -> Result<PathBuf> {
+    fn path(&self, name: &str, create: Option<&File>) -> Result<PathBuf> {
         check_name(name)?;
         dir(&self.0)?;
-        let shard = self.0.join(&name[name.len() - 2..]);
-        if create {
-            match fs::create_dir(&shard) {
-                Ok(()) => sync_dir(&self.0)?,
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+        let suffix = &name[name.len() - 2..];
+        let shard = self.0.join(suffix);
+        if let Some(_root) = create {
+            // Serialize preparation on this handle. Another writer can observe
+            // mkdir before its creator has synchronized the parent directory.
+            #[cfg(unix)]
+            let mut shards = self.2.lock().map_err(|_| invalid("shard cache poisoned"))?;
+            let _created = match fs::create_dir(&shard) {
+                Ok(()) => true,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
                 Err(e) => return Err(e),
+            };
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let key = [suffix.as_bytes()[0], suffix.as_bytes()[1]];
+                let cached = shards.entry(key).or_default();
+                let m = dir_metadata(&shard).inspect_err(|_| *cached = None)?;
+                let mut root = _root;
+                durability::prepare(&mut root, cached, [m.dev(), m.ino()], _created)?;
             }
+            #[cfg(windows)]
+            dir(&shard)?;
+        } else {
+            dir(&shard)?;
         }
-        dir(&shard)?;
         Ok(shard.join(name))
     }
     fn file(&self, name: &str) -> Result<File> {
-        let path = self.path(name, false)?;
+        let path = self.path(name, None)?;
         let _shard = directory(path.parent().unwrap())?;
         checked_file(&path)
     }
@@ -376,7 +421,7 @@ impl Disk {
 impl WriteStore for Disk {
     fn confirm_existing(&self, name: &str) -> Result<()> {
         let _root = self.root()?;
-        let path = self.path(name, false)?;
+        let path = self.path(name, None)?;
         let _parent = directory(path.parent().unwrap())?;
         // Directory durability can be uncertain after an exclusive rename.
         // On Windows publication itself uses MOVEFILE_WRITE_THROUGH.
@@ -396,8 +441,8 @@ impl WriteStore for Disk {
         if bytes.len() > MAX_OBJECT {
             return Err(invalid("oversized object"));
         }
-        let _root = self.root()?;
-        atomic(&self.path(name, true)?, |file| file.write_all(bytes))
+        let root = self.root()?;
+        atomic(&self.path(name, Some(&root))?, |file| file.write_all(bytes))
     }
 }
 impl Disk {
@@ -558,6 +603,64 @@ impl ReadStore for Disk {
         let mut bytes = vec![0; length];
         f.read_exact(&mut bytes)?;
         Ok(bytes)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod durability_tests {
+    use super::*;
+
+    thread_local! {
+        pub(super) static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn retry_after_failed_shard_sync() -> Result<()> {
+        crypto::init()?;
+        let root = std::env::temp_dir().join(format!(
+            "steady-shard-{}",
+            libsodium_rs::utils::bin2hex(&crypto::random_id())
+        ));
+        fs::create_dir(&root)?;
+        let first = Disk::new(&root)?;
+        let second = Disk::new(&root)?;
+        let name = "c0000000000000001";
+        FAIL_SYNC.set(true);
+        let initial = first.create(name, b"record");
+        let visible = root.join("01").is_dir();
+        let retry = first.create(name, b"record");
+        let other = second.create(name, b"record");
+        FAIL_SYNC.set(false);
+        let before = first.get(name)?;
+        let recovery = first.create(name, b"record");
+        let after = first.get(name)?;
+
+        // Only this instance has confirmed 01. Other shards need their own sync.
+        FAIL_SYNC.set(true);
+        let cached = first.create("c0000000000000101", b"second");
+        let new_shard = first.create("c0000000000000002", b"third");
+        let separate = second.create("c0000000000000201", b"fourth");
+        // Keep the old directory alive to force a new inode under the same name.
+        fs::rename(root.join("01"), root.join("old"))?;
+        fs::create_dir(root.join("01"))?;
+        let replaced = first.create(name, b"replacement");
+        FAIL_SYNC.set(false);
+        let finally = first.create(name, b"replacement");
+        fs::remove_dir_all(&root)?;
+
+        assert!(visible);
+        for result in [initial, retry, other, new_shard, separate, replaced] {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "injected directory sync failure"
+            );
+        }
+        assert!(before.is_none());
+        recovery?;
+        assert_eq!(after.as_deref(), Some(b"record".as_slice()));
+        cached?;
+        finally?;
+        Ok(())
     }
 }
 

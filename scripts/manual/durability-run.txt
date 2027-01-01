@@ -1,0 +1,20 @@
+Steady Backup V4 | Unix directory synchronization
+
+macOS ARM64, Rust 1.95.0 and Verus 0.2026.06.07.cd03505
+src/durability.rs    1 verified, 0 errors
+
+python3 scripts/check-entries.py --module durability --mutations
+
+Edit                       Unit tests   Verus
+Original                   pass         pass
+Skip recreated shard       rejected     rejected
+Ignore device              rejected     rejected
+Ignore inode               rejected     rejected
+Cache failed sync          rejected     rejected
+Ignore sync error          rejected     rejected
+Forget success             rejected     rejected
+Reverse equality operands  pass         pass
+
+Each edit changes one expression in a fresh copy. The last edit preserves
+the behavior. These checks cover prepare() with a modeled sync operation.
+They cannot establish whether a disk retains writes across a power loss.

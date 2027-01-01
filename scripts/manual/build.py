@@ -61,6 +61,7 @@ PROOF_FILES = (
     "src/filesystem/naming.rs", "src/filesystem/naming_tests.rs", "scripts/manual/naming-run.txt",
     "src/publication.rs", "src/publication_tests.rs", "src/publication_races.rs",
     "scripts/manual/publication-run.txt",
+    "src/disk.rs", "src/durability.rs", "src/durability_tests.rs", "scripts/manual/durability-run.txt",
     "src/audit/decision.rs", "src/audit/decision_tests.rs", "src/audit/resume_tests.rs",
     "src/audit/sampling.rs", "src/audit/sampling_tests.rs", "scripts/manual/audit-run.txt",
     "src/pack/layout.rs", "src/assembly.rs", "src/pack/layout_tests.rs", "src/assembly_tests.rs",

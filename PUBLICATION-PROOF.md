@@ -42,6 +42,24 @@ The proof separates a key's contents from the reply a client receives. In the mo
 
 These are two connected arguments with an explicit boundary. Verus checks the executable decisions and a mathematical history model. Applying the latter to the repository assumes that the authenticated operation index represents all committed rows, that writers follow the protocol and that dependencies are complete before publication. The proof does not establish that the real backend implements the model.
 
+## Unix directory synchronization
+
+On Unix, a storage shard is a directory named by the last two characters of an object key. A failed synchronization of the repository root can leave a newly created shard visible. Another writer can also observe the directory before its creator synchronizes the root. Either way, seeing the directory alone gives no evidence that the root entry will survive a crash.
+
+Before staging an object, [Disk](src/disk.rs) checks the shard type, device and inode. Each instance synchronizes its open root directory on first write to a shard, even when the directory already exists. The instance can reuse its own successful confirmation only for the same shard name and identity. Creating a directory always forces synchronization, even if its inode number was recycled. A synchronization error stops this write and clears the confirmation. The next attempt must retry. File and shard synchronization still run for each published object.
+
+Verus checks the production [prepare function](src/durability.rs) for one cache entry. It proves exactly when the function makes zero or one synchronization call, that a failed call prevents success and that the cache records the current identity only on success. The [unit tests](src/durability_tests.rs) cover changed identities, creation and retries. The disk regression injects persistent root synchronization errors on two instances, then checks successful reuse and directory replacement. See the [mutation results](scripts/manual/durability-run.txt).
+
+The proof assumes the adapter locks and selects the right entry, supplies accurate creation and identity observations, and propagates errors before staging. The root and shard namespace must remain private and stable. External replacement with a recycled identity cannot be distinguished by device and inode alone. The tests simulate synchronization errors. They cannot establish physical persistence after power loss. Actual persistence depends on the operating system, filesystem and device honoring successful synchronization.
+
+For S distinct shard names, each instance uses O(S) memory and O(log(S + 1)) lookup work per write. S is at most 1,296. With stable directories and no errors, each instance needs one root synchronization per shard for this check. Confirmation of existing objects has its own synchronization rules. Read-only calls do not populate this cache. The check changes no V4 bytes.
+
+```sh
+"$VERUS" --crate-type=lib src/durability.rs
+python3 scripts/check-entries.py --module durability --mutations
+cargo test --locked --release --lib disk::durability
+```
+
 ## Where the guarantee ends
 
 - The disk or S3-compatible store must create atomically and exclusively, retain existing objects and return faithful reads. A reader must have access to the relevant history. A provider can hide a valid suffix. Two independent writable copies can diverge.
