@@ -21,6 +21,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 06 · [Write checks](ARCHITECTURE.md#what-a-successful-operation-establishes) | Tested | Tests exercise object creation and readback. A later deletion can invalidate an earlier observation. |
 | 06 · [Root comparison](PUBLICATION-PROOF.md#what-verus-checks-in-rust) | Proved | The autonomous writer’s comparison accepts exactly equal lengths and bytes. A truthful read remains essential. |
 | 07 · [Parity](PARITY-PROOF.md) | Conditional | The reconstruction theorem requires enough distinct surviving positions, authentic inputs and the specified layout. |
+| 07 · [Later protection](PARITY-PROOF.md#searching-later-protection) | Proved | Exhausting the supplied interval visits every position in descending order. The counter refuses visits beyond its limit. Discovery, authentication and shared budget accounting across adapters require separate checks. |
 | 08 · [Limited access](READER.md) | Tested | Grant and denial cases exercise reader restrictions. Revocation cannot recall copies already obtained. |
 | 09 · [File recovery](SALVAGE.md) | Tested | Recovery across gaps is exercised. There is no proof that every possible recovery route is found. |
 | 10 · [V4 compatibility](COMPATIBILITY.md) | Tested | Cross-version reads and alternating writes start at 0.6.0. Future releases must repeat the checks. |
@@ -82,6 +83,14 @@ The storage service may return arbitrary object bytes, omit data or replay old o
 The storage observer learns object names, sizes, counts, publication order, timing and access patterns. Reused ciphertext and chosen-input measurements can reveal equality. Repository-wide deduplication shares the availability risk of a block across every referring version. A recipient can read shared bytes already present in an authorized version. Separate repositories are appropriate for unrelated trust domains.
 
 ## Authority and access
+
+`grant`, `grant_delegable`, `accept` and their `_once` variants return `Result<GrantReceipt>`. The journal decision and the recipient's mailbox write are separate operations.
+
+| Result | Meaning | Next action |
+| --- | --- | --- |
+| `Ok(receipt)` and `receipt.delivery.is_ok()` | Both publication and delivery are confirmed. | Use `receipt.ordinal` to read the grant. |
+| `Ok(receipt)` and `receipt.delivery.is_err()` | The decision at `receipt.snapshot` is committed. Mailbox delivery is unconfirmed. | Keep the receipt and call `deliver_pending()` when storage is available. Issuing another grant can create another decision. |
+| Outer `Err` | No receipt was returned. A rejected request and a lost publication acknowledgement can both produce an error. | For retryable requests, save an operation ID before the first call. Reopen after an uncertain publication and retry the same `_once` method with that ID and the original arguments. |
 
 - Only `RepositoryWriter` holds the signing seed. A `ViewKey` reads all current and future owner data in its repository. It cannot authorize commits. A scoped reader obtains only the manifest capabilities in its own deliveries.
 - The [key hierarchy](FORMAT.md#key-hierarchy) separates publishing, owner reads, anchors, deduplication, staging, reader encapsulation and delegation. X-Wing protects delivery secrets. Ed25519 authenticates publication and delegation. The system as a whole makes no post-quantum authenticity claim.

@@ -486,6 +486,7 @@ fn recover<T: WriteStore>(
     } else {
         None
     };
+    let incidents = rescue.incidents()?;
     let repo = Repository::open_at(target, owner, head)?;
     let receipt = repo.verify_with_progress(4096, |p| {
         if let Some(cb) = callback {
@@ -505,7 +506,7 @@ fn recover<T: WriteStore>(
         repo,
         RecoveryReport {
             receipt,
-            incidents: rescue.incidents()?,
+            incidents,
             protected_through,
             unavailable_views: unavailable,
         },

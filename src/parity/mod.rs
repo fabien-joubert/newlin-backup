@@ -40,6 +40,7 @@ pub use cache::ProtectionCacheStats;
 mod codec;
 mod generate;
 mod inspect;
+mod positions;
 pub use inspect::{GroupMargin, ProtectionCoverage};
 mod read;
 mod repair;

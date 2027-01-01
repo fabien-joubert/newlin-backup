@@ -2,6 +2,10 @@
 
 Headings name package versions. The release workflow takes the matching section directly from the tested source package.
 
+## Unreleased
+
+- **Rust API change.** `grant`, `grant_delegable` and `accept` now return `Result<GrantReceipt>`, like their `_once` variants. Replace `let ordinal = repo.grant(to, versions)?` with `let receipt = repo.grant(to, versions)?`. Keep `receipt.ordinal` and `receipt.snapshot` even if `receipt.delivery` fails. [Retry delivery](GUARANTEES.md#authority-and-access) with `deliver_pending`. Grant records and V4 repository bytes are unchanged.
+
 ## 0.7.0
 
 Protocol V4 is the first version we intend to stabilize through human review.

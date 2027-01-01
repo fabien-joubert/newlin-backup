@@ -70,6 +70,34 @@ pub(crate) fn open_root(
     pin: Option<Snapshot>,
     incidents: &mut Vec<Incident>,
 ) -> Result<(Snapshot, repository::Root)> {
+    let mut observer = Observer::new(
+        pin.unwrap_or(Snapshot {
+            repository: owner.repository,
+            sequence: last,
+            digest: [0; 32],
+        }),
+        CheckScope::Repository,
+        None,
+    );
+    let result = open_root_observed(store, owner, sequence, last, pin, &mut observer);
+    for i in observer.report.incidents {
+        if sequence != 1 || incidents.first() != Some(&i) {
+            incidents.push(i)
+        }
+    }
+    result
+}
+
+// A lookup during a file restore shares its position count, callback and
+// incidents with the enclosing search, including any journal reconstruction.
+pub(super) fn open_root_observed(
+    store: &dyn ReadStore,
+    owner: &ViewKey,
+    sequence: u64,
+    last: u64,
+    pin: Option<Snapshot>,
+    observer: &mut Observer<'_>,
+) -> Result<(Snapshot, repository::Root)> {
     let name = commit_name(sequence);
     let read = |raw: &[u8]| {
         let head = Snapshot::for_root(owner.repository, sequence, raw)?;
@@ -84,28 +112,14 @@ pub(crate) fn open_root(
     {
         return Ok(root);
     }
-    let mut observer = Observer::new(
-        pin.unwrap_or(Snapshot {
-            repository: owner.repository,
-            sequence: last,
-            digest: [0; 32],
-        }),
-        CheckScope::Repository,
-        None,
-    );
     observer.damage(&name, damage)?;
     let replacement = if sequence == 1 {
         let bytes = genesis_bytes(store)?;
         observer.resolve(&name, Resolution::Replica)?;
         bytes
     } else {
-        search::journal(store, owner, sequence, last, pin, &mut observer)?
+        search::journal(store, owner, sequence, last, pin, observer)?
     };
-    for i in observer.report.incidents {
-        if sequence != 1 || incidents.first() != Some(&i) {
-            incidents.push(i)
-        }
-    }
     read(&replacement)
 }
 

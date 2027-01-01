@@ -307,7 +307,9 @@ fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
     let old = remote.backup_streams(&mut [Stream::new("one", &mut &b"abcd"[..])])?;
     let id = remote.entries(old.id)?[0].version;
     let key = ReaderKey::generate(remote.snapshot().repository)?;
-    let grant = remote.grant(&key.recipient()?, &[id])?;
+    let receipt = remote.grant(&key.recipient()?, &[id])?;
+    receipt.delivery?;
+    let grant = receipt.ordinal;
     let reader = Reader::open(server.store()?, key)?;
     let path = std::env::temp_dir().join(format!("diff-{}", utils::bin2hex(&crypto::random_id())));
     std::fs::create_dir(&path)?;

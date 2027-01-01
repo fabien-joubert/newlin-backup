@@ -158,7 +158,7 @@ fn recover_from_complementary_copies() -> Result<()> {
     let mut repo = RepositoryWriter::create(first.clone(), owner, common::TestAnchor::default())?;
     let key = ReaderKey::generate(repo.snapshot().repository)?;
     let v = repo.resume([91; 32], Cursor::new(b"first"), b"meta", Compression::Raw)?;
-    repo.grant(&key.recipient()?, &[v])?;
+    repo.grant(&key.recipient()?, &[v])?.delivery?;
     repo.revoke(&key.recipient()?)?;
     for n in 0u8..16 {
         repo.add(&[n][..], b"")?;
@@ -203,7 +203,7 @@ fn one_way_copy_retries_without_publishing_new_history() -> Result<()> {
     }
     let v = repo.add(&b"copy"[..], b"copy")?;
     let reader = ReaderKey::generate(checkpoint.repository)?;
-    repo.grant(&reader.recipient()?, &[v])?;
+    repo.grant(&reader.recipient()?, &[v])?.delivery?;
     assert!(
         repo.copy_since(&mut Fault(copy.clone(), b'p', true), checkpoint)
             .is_err()
@@ -276,7 +276,8 @@ fn interrupted_copy_requires_recognized_target_then_reopens_independently() -> R
     let mut repo = Repository::init(source.clone(), key)?;
     let info = repo.backup_streams(&mut [Stream::new("one", &mut &b"test"[..])])?;
     let reader = ReaderKey::generate(repo.snapshot().repository)?;
-    repo.grant(&reader.recipient()?, &[repo.entries(info.id)?[0].version])?;
+    repo.grant(&reader.recipient()?, &[repo.entries(info.id)?[0].version])?
+        .delivery?;
     for cut in *b"rpogc" {
         let target = Memory::default();
         let mut state = common::TestAnchor::default();

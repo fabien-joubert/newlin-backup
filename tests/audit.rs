@@ -68,6 +68,75 @@ fn delivery_outage_and_revocation() -> Result<()> {
     Ok(())
 }
 
+enum GrantCall {
+    Direct,
+    Delegable,
+    Accept,
+}
+
+fn delivery_failure(call: GrantCall) -> Result<()> {
+    let mem = Memory::default();
+    let anchor = common::TestAnchor::default();
+    let owner = Owner::generate()?;
+    let secret = *owner.secret();
+    let mut repo = RepositoryWriter::create(mem.clone(), owner, anchor.clone())?;
+    let v = repo.add(&b"data"[..], b"")?;
+    let recipient = ReaderKey::generate(repo.snapshot().repository)?;
+    let to = recipient.recipient()?;
+    let viewer = Reader::open(mem.clone(), recipient)?;
+    let delegate = ReaderKey::generate(repo.snapshot().repository)?;
+    if matches!(call, GrantCall::Accept) {
+        repo.grant_delegable_once(OperationId::generate()?, &delegate.recipient()?, &[v])?
+            .delivery?;
+    }
+    let before = repo.snapshot();
+    drop(repo);
+    let mut repo = RepositoryWriter::open(
+        Fault(mem.clone(), b'g'),
+        Owner::from_secret(&secret)?,
+        anchor.clone(),
+    )?;
+    let result = match call {
+        GrantCall::Direct => repo.grant(&to, &[v]),
+        GrantCall::Delegable => repo.grant_delegable(&to, &[v]),
+        GrantCall::Accept => repo.accept(&delegate.request(before, &to, &[v])?),
+    };
+    let committed = repo.snapshot();
+    assert_eq!(committed.sequence, before.sequence + 1);
+    assert_eq!(viewer.versions(1)?, None);
+    drop(repo);
+
+    // A later revocation cannot undo a decision already in the signed journal.
+    let mut repo = RepositoryWriter::open(mem, Owner::from_secret(&secret)?, anchor)?;
+    assert_eq!(repo.snapshot(), committed);
+    let revoked = repo.revoke(&to)?;
+    repo.deliver_pending()?;
+    repo.deliver_pending()?;
+    assert_eq!(repo.snapshot(), revoked);
+    assert_eq!(viewer.versions(1)?, Some(vec![v]));
+    assert_eq!(viewer.versions(2)?, None);
+    let receipt = result?;
+    assert_eq!(receipt.ordinal, 1);
+    assert_eq!(receipt.snapshot, committed);
+    assert_eq!(receipt.delivery.unwrap_err().kind(), io::ErrorKind::Other);
+    Ok(())
+}
+
+#[test]
+fn grant_delivery_failure() -> Result<()> {
+    delivery_failure(GrantCall::Direct)
+}
+
+#[test]
+fn grant_delegable_delivery_failure() -> Result<()> {
+    delivery_failure(GrantCall::Delegable)
+}
+
+#[test]
+fn accept_delivery_failure() -> Result<()> {
+    delivery_failure(GrantCall::Accept)
+}
+
 #[test]
 fn missing_payload_at_grant() -> Result<()> {
     let mem = Memory::default();

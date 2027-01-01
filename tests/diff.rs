@@ -221,8 +221,12 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
     let new = repo.entries(b)?;
     let key = ReaderKey::generate(repo.snapshot().repository)?;
     let recipient = key.recipient()?;
-    let x = repo.grant(&recipient, &[old[0].version, old[1].version])?;
-    let y = repo.grant(&recipient, &[new[0].version])?;
+    let receipt = repo.grant(&recipient, &[old[0].version, old[1].version])?;
+    receipt.delivery?;
+    let x = receipt.ordinal;
+    let receipt = repo.grant(&recipient, &[new[0].version])?;
+    receipt.delivery?;
+    let y = receipt.ordinal;
     let reader = Reader::open(mem, key)?;
     let view = DiffView::Granted(&reader, &[x, y, x]);
     let result = diff::snapshots((&view, a), (&view, b), DiffMode::Verify, |change| {

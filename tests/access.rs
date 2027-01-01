@@ -18,7 +18,9 @@ fn offline_scope() -> Result<()> {
     let a = repo.add(&b"shared"[..], b"chosen")?;
     let b = repo.add(&b"shared"[..], b"classified")?;
     let c = repo.add(&b"other private content"[..], b"hidden")?;
-    assert_eq!(repo.grant(&public, &[a])?, 1);
+    let receipt = repo.grant(&public, &[a])?;
+    receipt.delivery?;
+    assert_eq!(receipt.ordinal, 1);
     assert!(repo.grant(&public, &[c, c]).is_err());
     drop(repo);
     drop(key);
@@ -62,12 +64,12 @@ fn delegation_and_revocation() -> Result<()> {
     let bob = ReaderKey::generate(id)?;
     let pa = alice.recipient()?;
     let pb = bob.recipient()?;
-    repo.grant(&pa, &[a, b])?;
+    repo.grant(&pa, &[a, b])?.delivery?;
     assert!(
         repo.accept(&alice.request(repo.snapshot(), &pb, &[a])?)
             .is_err()
     );
-    repo.grant_delegable(&pa, &[a])?;
+    repo.grant_delegable(&pa, &[a])?.delivery?;
     assert!(
         repo.accept(&alice.request(repo.snapshot(), &pa, &[a])?)
             .is_err()
@@ -80,7 +82,9 @@ fn delegation_and_revocation() -> Result<()> {
     let mut bad = request.clone();
     *bad.last_mut().unwrap() ^= 1;
     assert!(repo.accept(&bad).is_err());
-    assert_eq!(repo.accept(&request)?, 1);
+    let receipt = repo.accept(&request)?;
+    receipt.delivery?;
+    assert_eq!(receipt.ordinal, 1);
     assert!(repo.accept(&request).is_err());
     assert!(
         repo.accept(&bob.request(repo.snapshot(), &pa, &[a])?)
@@ -180,7 +184,7 @@ fn verify_all_batches_and_history() -> Result<()> {
     for _ in 0..4 {
         repo.add(&b"data"[..], b"")?;
     }
-    repo.grant(&key.recipient()?, &[v])?;
+    repo.grant(&key.recipient()?, &[v])?.delivery?;
     let mut seen = Vec::new();
     assert_eq!(
         repo.verify_all(2, |n| {

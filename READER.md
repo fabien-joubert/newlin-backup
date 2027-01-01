@@ -34,7 +34,7 @@ Here `Open` uses the nonce prefix and authenticates the ciphertext and AAD befor
 
 ## Find a snapshot path
 
-A reader can always scan the catalog and validate its manifests. To avoid the scan, follow the [optional navigation format](FORMAT.md#optional-navigation-index). Select the first child whose upper key covers the requested key. Check the matching leaf and its boundaries. Validate the resulting rank in the V4 catalog before restoring. A failed page read cannot prove an absent path. A restricted reader derives its projection exclusively from its signed deliveries.
+An owner or repository-wide reader can scan the catalog and validate its manifests. To avoid the scan, follow the [optional navigation format](FORMAT.md#optional-navigation-index). Select the first child whose upper key covers the requested key. Check the matching leaf and its boundaries. Validate the resulting rank in the V4 catalog before restoring. A failed page read cannot prove an absent path. A restricted reader derives its projection exclusively from its [signed deliveries](#read-a-restricted-grant).
 
 ## Look up a version
 
@@ -49,11 +49,13 @@ In table 4 consume the optional all-zero policy row and the headers at `(0, sequ
 
 Each member value is a **version ID**. Use it as the key in table 0. Its value is the 112-byte capability of a manifest segment. The manifest contains the name. Matching a stream by name can therefore require opening every manifest. Standalone low-level versions are accessible by ID without a catalog entry.
 
+**Complete catalog validation.** Walk the members of one snapshot in ordinal order. Check that each manifest names the exact snapshot and matches its tree or stream kind. Reject repeated names. In a tree, require each non-root parent to have appeared earlier as a directory. The root is implicit. These ordering and completeness checks require the full catalog.
+
 ## Restore the file
 
 For a capability `C` and segment kind `t`, check the [offsets and widths](FORMAT.md#data-and-random-access). Read from `p + hex(C.pack_id)` the half-open interval `[offset, offset + length)`. Require exactly `length` bytes and match their full digest to `C.digest`. Return `Open(C.key, R(t, repository), bytes)`. Recover a damaged pack as a whole before slicing it again.
 
-For a manifest require `version == C.pack_id[0:4] || C.digest[4:32]`. Read kind 8, decode `R(9)` and validate the metadata size and depth. Decode any nonempty `R(40)` context and its `R(41)` descriptor. A member must name the exact snapshot and match its tree or stream kind. A zero-byte directory has no file content. Reject repeated names or a child whose directory has not appeared.
+For a manifest require `version == C.pack_id[0:4] || C.digest[4:32]`. Read kind 8, decode `R(9)` and validate the metadata size and depth. Decode any nonempty `R(40)` context and its `R(41)` descriptor. For a lookup by snapshot and path, require the exact snapshot ID, name and entry kind. A zero-byte directory has no file content.
 
 ```text
 walk(rows, depth, start, limit):
@@ -122,5 +124,7 @@ Inputs are the authenticated 32-byte repository public key and the recipient's p
 2. Starting at ordinal 1 read `g + hex(H(R(21, rid, BE64(ordinal))))`. Parse `R(23)`, then its `R(22)` header. Check the repository, recipient ID and exact ordinal. Fetch `c` at the header's decision sequence. Check its signature, public key and sequence. Its decision digest must equal `H` of the complete delivery bytes. A mailbox alone gives no authority.
 3. Decapsulate with `crypto_kem_xwing_dec` and the reader's X-Wing secret key. Use the resulting 32-byte shared secret directly to open the ciphertext with `R(24, header_bytes, encapsulation)` as AAD. Require 1 through 1,024 complete 112-byte capabilities and no remainder.
 4. Derive each version ID from its manifest capability. Use only a capability present in the selected grant. Follow [Restore the file](#restore-the-file) directly, without a private catalog or version index. A missing grant ends ordinary enumeration. A malformed grant fails. The recipient cannot independently reconstruct a damaged pack from owner parity.
+
+**A grant can contain a child alone.** If the only granted version names `photos/photo-01`, validate its entire relative path and restore its bytes without requiring a manifest for `photos`. The path reveals the parent name but grants no access to the parent or to `photos/photo-00`. A path lookup must resolve uniquely within the selected grants for the requested snapshot. Absence from that selection says nothing about other entries in the snapshot.
 
 The publishing process may authorize future grants or reject them. A recipient who already has a capability can keep it. See [trust boundaries](GUARANTEES.md#authority-and-access) and the [grant example](VECTORS.md#open-a-grant).

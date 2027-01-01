@@ -5,18 +5,15 @@ use super::*;
 pub(crate) struct Rescue<'a> {
     sources: &'a [&'a dyn ReadStore],
     catalogs: Vec<(usize, Catalog)>,
-    later: Vec<Catalog>,
+    owner: &'a ViewKey,
+    head: Snapshot,
     observer: Mutex<Observer<'static>>,
 }
 impl<'a> Rescue<'a> {
-    pub fn new(sources: &'a [&'a dyn ReadStore], owner: &ViewKey, head: Snapshot) -> Self {
+    pub fn new(sources: &'a [&'a dyn ReadStore], owner: &'a ViewKey, head: Snapshot) -> Self {
         let mut catalogs = Vec::new();
-        let mut later = Vec::new();
         let mut observer = Observer::new(head, CheckScope::Repository, None);
         for (i, s) in sources.iter().enumerate() {
-            if let Ok(Some(c)) = Catalog::later(*s, owner, head) {
-                later.push(c);
-            }
             match Catalog::find(*s, owner, head) {
                 Ok(Some(c)) => catalogs.push((i, c)),
                 Ok(None) => {}
@@ -29,7 +26,8 @@ impl<'a> Rescue<'a> {
         Self {
             sources,
             catalogs,
-            later,
+            owner,
+            head,
             observer: Mutex::new(observer),
         }
     }
@@ -66,12 +64,41 @@ impl<'a> Rescue<'a> {
                 }
             }
         }
-        for catalog in self.catalogs.iter().map(|(_, c)| c).chain(&self.later) {
-            if let Some((g, o)) = catalog.member(name)
-                && o.digest == digest
-                && let Ok(raw) = read::reconstruct(self.sources, g, o, &mut obs)
-            {
+        let mut recover = |catalog: &Catalog| {
+            let (group, object) = catalog.member(name)?;
+            if object.digest != digest {
+                return None;
+            }
+            read::reconstruct(self.sources, group, object, &mut obs).ok()
+        };
+        for (_, catalog) in &self.catalogs {
+            if let Some(raw) = recover(catalog) {
                 return Ok(Some(raw));
+            }
+        }
+        // Never include later protection in the destination. Fully validate
+        // one catalog at a time, including its own head and the requested pin.
+        let pinned = commit_name(self.head.sequence);
+        for source in self.sources {
+            let Ok(upper) = source.last_protection() else {
+                continue;
+            };
+            let found = positions::descend(self.head.sequence, upper, &mut |n| {
+                for level in LEVELS {
+                    if let Ok(Some(dir)) = Directory::at_level(*source, self.owner, n, level)
+                        && let Ok(catalog) = Catalog::load(*source, self.owner, dir)
+                        && catalog
+                            .member(&pinned)
+                            .is_some_and(|(_, o)| o.digest == self.head.digest)
+                        && let Some(raw) = recover(&catalog)
+                    {
+                        return Ok(Some(raw));
+                    }
+                }
+                Ok::<_, io::Error>(None)
+            })?;
+            if found.is_some() {
+                return Ok(found);
             }
         }
         Ok(None)
