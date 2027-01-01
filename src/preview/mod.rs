@@ -147,6 +147,13 @@ impl DryRunReport {
     }
 }
 /// Output from one explicit execution. Inspect each salvage result.
+#[cfg_attr(
+    windows,
+    allow(
+        clippy::large_enum_variant,
+        reason = "One result per plan, never per file. Keep the public reports inline."
+    )
+)]
 pub enum PlanResult {
     Tree(TreeRestoreReport, IntegrityReport),
     File(FileInfo),

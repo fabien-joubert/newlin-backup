@@ -133,6 +133,11 @@ struct Scanner<'a, 'b> {
 }
 
 enum Children {
+    // Windows keeps a large search buffer in ReadDir. Keep it out of
+    // ordered traversal frames without allocating on other platforms.
+    #[cfg(windows)]
+    Live(Box<fs::ReadDir>),
+    #[cfg(not(windows))]
     Live(fs::ReadDir),
     Ordered(std::vec::IntoIter<OsString>),
 }
@@ -232,6 +237,8 @@ impl Scanner<'_, '_> {
             }
         };
         if !ordered {
+            #[cfg(windows)]
+            let entries = Box::new(entries);
             return Ok(Some(Children::Live(entries)));
         }
         let mut names = Vec::new();
