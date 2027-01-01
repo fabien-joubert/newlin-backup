@@ -53,3 +53,5 @@ On success, the files in `restored` match the bytes saved in that snapshot. Open
 Before restoring, you can [check a file or snapshot](../../../INTEGRITY.md) or [compare a saved file with a local file](../../../DIFF.md).
 
 On error, some files may already exist. Keep the original backup, fix the problem and resume in the same private folder. If damage prevents a full restore, [inventory the files you can still recover](../../../SALVAGE.md).
+
+See [What if…?](what-if.md) for help with interruptions, lost keys and damaged backups.

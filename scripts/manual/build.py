@@ -21,10 +21,15 @@ GUIDE = {
     "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
     "scripts/manual/guide/features.md": ("Guide", "Features"),
     "scripts/manual/guide/how-it-works.md": ("Guide", "How it works"),
+    "scripts/manual/guide/use-cases.md": ("Guide", "Use cases"),
+    "scripts/manual/guide/choosing-your-settings.md": ("Guide", "Choosing your settings"),
     "scripts/manual/guide/backup.md": ("Guide", "Backup"),
     "scripts/manual/guide/restore.md": ("Guide", "Restore"),
+    "scripts/manual/guide/what-if.md": ("Guide", "What if…?"),
     "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),
     "scripts/manual/guide/backends.md": ("Guide", "Backends"),
+    "scripts/manual/guide/performance-and-storage.md": ("Guide", "Performance & storage"),
+    "scripts/manual/guide/faq.md": ("Guide", "FAQ"),
     "DEPENDENCIES.md": ("Guide", "Dependencies"),
     "PROOFS.md": ("Reference", "Mathematical proofs"),
     "API.md": ("Reference", "API Reference"),
@@ -76,13 +81,23 @@ def page(source):
     return Path(source).stem.lower() + ".html"
 
 
+GUIDE_DIAGRAMS = {
+    "introduction": ("introduction",),
+    "how-it-works": ("block-reuse", "reconstruction", "check-levels"),
+    "use-cases": ("export-stream",),
+    "choosing-your-settings": ("parity-levels",),
+    "backup": ("backup",),
+    "restore": ("restore",),
+    "what-if": ("backup-interruption",),
+    "performance-and-storage": ("snapshot-growth",),
+}
+
+
 def diagrams(source):
-    if source == "scripts/manual/guide/how-it-works.md":
-        names = ("block-reuse", "reconstruction", "check-levels")
-    elif source in TECHNICAL or Path(source).stem in ("introduction", "backup", "restore"):
+    if source in TECHNICAL:
         names = (Path(source).stem.lower(),)
     else:
-        return ()
+        names = GUIDE_DIAGRAMS.get(Path(source).stem, ())
     return tuple(f"scripts/manual/figures/{name}.svg" for name in names)
 
 

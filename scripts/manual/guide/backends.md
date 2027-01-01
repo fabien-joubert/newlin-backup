@@ -17,3 +17,5 @@ Your S3 credentials let you reach the objects. You still need the repository pas
 ## Why just two?
 
 The goal is to cover offline and remote storage with the same rules for reading, listing and safely creating objects. Keeping two built-in adapters lets us test these rules directly on each one.
+
+See [Performance & storage](performance-and-storage.md) to estimate space, transfer costs and restore times for your own files.
