@@ -305,7 +305,7 @@ pub(crate) fn atomic_status<T>(
             opts.mode(0o600);
         }
         let mut file = opts.create_new(true).write(true).open(&tmp)?;
-        let stage = (|| {
+        let stage: Result<T> = (|| {
             let value = write(&mut file)?;
             file.flush()?;
             file.sync_all()?;
