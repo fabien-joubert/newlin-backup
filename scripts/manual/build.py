@@ -318,7 +318,7 @@ def render(source, markdown, api_types, *, download=""):
 <div class="layout">
 <header>
 <a class="brand" href="index.html">Newlin</a>
-<span class="motto">Continuity by design.</span>
+<span class="motto">Rust library for encrypted backups</span>
 <details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}{more}{download}</nav></details>
 </header>
 <div class="rail">

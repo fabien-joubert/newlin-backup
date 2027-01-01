@@ -1,5 +1,7 @@
 # Features
 
+Newlin lets your Rust app save, compare and restore encrypted snapshots much like you would work with commits in Git. Snapshots share unchanged blocks across versions of any file, from a text document to a virtual disk image.
+
 ## Back up your data
 
 - [Back up a folder](backup.md) or save a stream of data, such as a database export.

@@ -1,16 +1,24 @@
 # Newlin
 
-**Continuity by design.**
+Newlin is a **Rust backup library** for applications that save and restore files on [local disk](docs/guide/backends.md#local-disk) or [S3-compatible storage](docs/guide/backends.md#s3-compatible-storage).
 
-[![CI](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml)
+**Git-like history for encrypted backups, built into your Rust app.**
 
-A Rust library for encrypted, self-contained backups on disk or S3-compatible storage. Keep the repository and the original secret. You can restore or append from a fresh machine without a local database.
+To reduce writes, Newlin reuses unchanged blocks even inside large files. [Deduplication](docs/guide/how-it-works.md#saving-a-second-version) and [authenticated encryption](docs/guide/how-it-works.md#who-can-read-the-book) are on by default. Built-in [access controls](docs/reference/GUARANTEES.md#authority-and-access) let you share selected snapshots without handing over the owner key.
+
+Newlin supports **Linux, macOS and Windows**. We [test restores across all three operating systems](docs/guide/introduction.md#what-has-been-tested) and use [mathematical proofs](docs/reference/PROOFS.md) to show when a restore reproduces every byte.
+
+**[Add Newlin to your Rust app →](#installation)**
+
+**Continuity by design.** With the repository and its owner key, your app can restore files and keep making backups on a new machine, even if the original computer is gone. [See the philosophy behind Newlin →](docs/guide/faq.md#why-is-it-called-newlin)
 
 [Read the manual](https://fabien-joubert.github.io/newlin-backup/) · [Download the offline ZIP](https://fabien-joubert.github.io/newlin-backup/newlin-backup-v5.zip) · [Rust API](https://fabien-joubert.github.io/newlin-backup/api.html)
 
-See [Features](docs/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](docs/guide/how-it-works.md) follows a file from its first backup to recovery after damage. [Why Newlin?](docs/guide/faq.md#why-is-it-called-newlin) explains the name.
+See [Features](docs/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](docs/guide/how-it-works.md) follows a file from its first backup to recovery after damage.
 
-CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](docs/reference/GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
+[![CI](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml)
+
+Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](docs/reference/GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
 **Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](docs/reference/GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](docs/reference/GUARANTEES.md) and [what Newlin won’t do](docs/reference/WONTDO.md).
 

@@ -1,6 +1,6 @@
 # Use cases
 
-Newlin is a Rust library. An application decides what to save and when. The library stores encrypted versions and lets the application retrieve them later. Here are seven ways to use it.
+Newlin gives your Rust application a Git-like history of encrypted snapshots. Your application decides what to save and when. Here are seven ways to use it.
 
 ## Save documents every evening
 
