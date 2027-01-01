@@ -30,6 +30,7 @@ GUIDE = {
     "docs/guide/guarantees.md": ("Guide", "Guarantees"),
     "docs/guide/backends.md": ("Guide", "Backends"),
     "docs/guide/performance-and-storage.md": ("Guide", "Performance & storage"),
+    "docs/reference/WONTDO.md": ("Guide", "Won’t do"),
     "docs/guide/faq.md": ("Guide", "FAQ"),
     "docs/reference/DEPENDENCIES.md": ("Guide", "Dependencies"),
     "docs/reference/PROOFS.md": ("Reference", "Mathematical proofs"),

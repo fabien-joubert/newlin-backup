@@ -20,7 +20,7 @@ Newlin was originally called Steady Backup. The rename keeps the V5 format and e
 
 ## Can I run Newlin on its own?
 
-Newlin is a Rust library. An application supplies the interface and starts each backup. To run it every night, schedule the application. See [use cases](use-cases.md) for examples.
+Newlin is a Rust library. An application supplies the interface and starts each backup. To run it every night, schedule the application. See [use cases](use-cases.md) for examples and [Won’t do](../reference/WONTDO.md) for why scheduling stays in the application.
 
 ## Is this the same as syncing a folder?
 

@@ -12,7 +12,7 @@ See [Features](docs/guide/features.md) for a quick overview of what you can back
 
 CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](docs/reference/GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
-**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](docs/reference/GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](docs/reference/GUARANTEES.md) and [project scope](docs/reference/WONTDO.md).
+**Protocol V5** uses a unique owner key per repository. Review the [caller responsibilities](docs/reference/GUARANTEES.md#caller-responsibilities), test a restore and keep an independent copy. See the [limits](docs/reference/GUARANTEES.md) and [what Newlin won’t do](docs/reference/WONTDO.md).
 
 ## Installation
 

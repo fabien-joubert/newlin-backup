@@ -4,7 +4,7 @@ Start with the [introduction](guide/introduction.md), [features](guide/features.
 
 ## Source map
 
-- [Guide](guide/) contains the introductory chapters and [FAQ](guide/faq.md).
+- [Guide](guide/) contains the introductory chapters and [FAQ](guide/faq.md). [Won’t do](reference/WONTDO.md) explains the project’s boundaries.
 - [Reference](reference/) covers the [V5 format](reference/FORMAT.md), [reader](reference/READER.md), [guarantees](reference/GUARANTEES.md) and [proofs](reference/PROOFS.md).
 - [Figures](figures/) contains standalone SVG diagrams. Each needs a title, description, Markdown alt text and caption.
 - [Evidence](evidence/) preserves verification records. Keep historical outputs unchanged.
