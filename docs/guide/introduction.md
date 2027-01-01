@@ -25,6 +25,8 @@ Newlin is a **Rust backup library** that lets your application save, compare and
 
 A **repository** holds all the backups you make in one place. Each backup adds a **snapshot**, a record of the files as the library read them. If you edit a document tomorrow and back up again, you can still restore today’s version.
 
+[Inside a V5 repository](repository-layout.md) follows one snapshot from the files on disk to the bytes of a restored stream.
+
 ## What do I need to get it back?
 
 Keep the repository and the original key. A fresh machine with the library and access to those objects can find your snapshots. You can lose the old computer and its cache. Losing the secret can make every copy unreadable.

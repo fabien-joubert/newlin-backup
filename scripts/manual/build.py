@@ -22,39 +22,39 @@ GUIDE = {
     "docs/guide/introduction.md": ("Guide", "Introduction"),
     "docs/guide/features.md": ("Guide", "Features"),
     "docs/guide/how-it-works.md": ("Guide", "How it works"),
+    "docs/guide/repository-layout.md": ("Guide", "Inside a V5 repository"),
     "docs/guide/use-cases.md": ("Guide", "Use cases"),
     "docs/guide/choosing-your-settings.md": ("Guide", "Choosing your settings"),
-    "docs/guide/backup.md": ("Guide", "Backup"),
-    "docs/guide/restore.md": ("Guide", "Restore"),
-    "docs/guide/what-if.md": ("Guide", "What if…?"),
-    "docs/guide/guarantees.md": ("Guide", "Guarantees"),
-    "docs/guide/backends.md": ("Guide", "Backends"),
-    "docs/guide/performance-and-storage.md": ("Guide", "Performance & storage"),
-    "docs/reference/WONTDO.md": ("Guide", "Won’t do"),
-    "docs/guide/faq.md": ("Guide", "FAQ"),
-    "docs/reference/DEPENDENCIES.md": ("Guide", "Dependencies"),
-    "docs/reference/PROOFS.md": ("Reference", "Mathematical proofs"),
-    "docs/reference/API.md": ("Reference", "API Reference"),
+    "docs/guide/backup.md": ("Using Newlin", "Backup"),
+    "docs/guide/restore.md": ("Using Newlin", "Restore"),
+    "docs/guide/what-if.md": ("Using Newlin", "What if…?"),
+    "docs/guide/guarantees.md": ("Using Newlin", "Guarantees"),
+    "docs/guide/backends.md": ("Using Newlin", "Backends"),
+    "docs/guide/performance-and-storage.md": ("Using Newlin", "Performance & storage"),
+    "docs/reference/WONTDO.md": ("Using Newlin", "Won’t do"),
+    "docs/guide/faq.md": ("Using Newlin", "FAQ"),
+    "docs/reference/DEPENDENCIES.md": ("Rust library", "Dependencies"),
+    "docs/reference/API.md": ("Rust library", "API Reference"),
 }
 TECHNICAL = {
-    "docs/reference/PREVIEW.md": ("Guide", "Preview a restore"),
-    "docs/reference/RESTORE.md": ("Guide", "Restore a backup"),
-    "docs/reference/NAVIGATION.md": ("Guide", "Browse a snapshot"),
-    "docs/reference/DIFF.md": ("Guide", "Compare backups"),
-    "docs/reference/SALVAGE.md": ("Guide", "Salvage files"),
-    "docs/reference/INTEGRITY.md": ("Guide", "Verify integrity"),
-    "docs/reference/PARITY.md": ("Guide", "Protection & inspection"),
-    "docs/reference/ARCHITECTURE.md": ("Guide", "Architecture & integrity"),
-    "docs/reference/GUARANTEES.md": ("Guide", "Threats & guarantees"),
+    "docs/reference/PREVIEW.md": ("Advanced use", "Preview a restore"),
+    "docs/reference/RESTORE.md": ("Advanced use", "Restore in detail"),
+    "docs/reference/NAVIGATION.md": ("Advanced use", "Browse a snapshot"),
+    "docs/reference/DIFF.md": ("Advanced use", "Compare backups"),
+    "docs/reference/SALVAGE.md": ("Advanced use", "Salvage files"),
+    "docs/reference/INTEGRITY.md": ("Advanced use", "Verify integrity"),
+    "docs/reference/PARITY.md": ("Advanced use", "Protection & inspection"),
+    "docs/reference/ARCHITECTURE.md": ("Advanced use", "Architecture & integrity"),
+    "docs/reference/GUARANTEES.md": ("Advanced use", "Threats & guarantees"),
     "docs/reference/FORMAT.md": ("Specification", "Storage format"),
     "docs/reference/READER.md": ("Specification", "Implementing a reader"),
     "docs/reference/ALGORITHMS.md": ("Specification", "Algorithms & complexity"),
-    "docs/reference/PROOFS.md": ("Reference", "Mathematical proofs"),
-    "docs/reference/PARITY-PROOF.md": ("Reference", "Parity reconstruction"),
-    "docs/reference/AUDIT-PROOF.md": ("Reference", "Audit verdicts & resume"),
-    "docs/reference/NAMING.md": ("Reference", "Restored names & proof"),
-    "docs/reference/PUBLICATION-PROOF.md": ("Reference", "Atomic publication"),
-    "docs/reference/VECTORS.md": ("Reference", "Test vectors"),
+    "docs/reference/PROOFS.md": ("Proofs & tests", "Mathematical proofs"),
+    "docs/reference/PARITY-PROOF.md": ("Proofs & tests", "Parity reconstruction"),
+    "docs/reference/AUDIT-PROOF.md": ("Proofs & tests", "Audit verdicts & resume"),
+    "docs/reference/NAMING.md": ("Proofs & tests", "Restored names & proof"),
+    "docs/reference/PUBLICATION-PROOF.md": ("Proofs & tests", "Atomic publication"),
+    "docs/reference/VECTORS.md": ("Proofs & tests", "Test vectors"),
 }
 CHAPTERS = GUIDE | TECHNICAL
 PROOF_FILES = (
@@ -208,8 +208,21 @@ class Links(HTMLParser):
         super().__init__()
         self.ids = set()
         self.urls = []
+        self.menus = {}
+        self.menu = None
+
+    def handle_endtag(self, tag):
+        if tag == "nav":
+            self.menu = None
 
     def handle_starttag(self, tag, attrs):
+        if tag == "nav":
+            self.menu = dict(attrs).get("aria-label")
+            self.menus[self.menu] = []
+        elif tag == "a" and self.menu in ("Chapters", "Mobile chapters"):
+            link = dict(attrs)
+            if link.get("href", "").endswith(".html"):
+                self.menus[self.menu].append((link["href"], link.get("aria-current")))
         for key, value in attrs:
             if key == "style":
                 raise ValueError(f"inline CSS on {tag} violates the offline policy")
@@ -229,7 +242,15 @@ def validate(files):
             parsed.feed(data.decode())
             parsed.close()
             pages[name] = parsed
+    chapters = [page(source) for source in CHAPTERS]
+    if set(GUIDE) & set(TECHNICAL):
+        raise ValueError("a chapter belongs to both menus")
     for name, parsed in pages.items():
+        current = name if name in chapters else "api.html"
+        expected = [(url, "page" if url == current else None) for url in chapters]
+        for menu in ("Chapters", "Mobile chapters"):
+            if parsed.menus.get(menu) != expected:
+                raise ValueError(f"{name}: inconsistent navigation in {menu}")
         for url in parsed.urls:
             link = urlsplit(url)
             target = link.path or name
@@ -239,16 +260,19 @@ def validate(files):
                 raise ValueError(f"{name}: missing section {url}")
 
 
-def navigation(current, sections):
+def navigation(current):
     items = []
     section = None
-    for n, (source, (group, title)) in enumerate(sections.items(), 1):
+    for n, (source, (group, title)) in enumerate(CHAPTERS.items(), 1):
         if group != section:
-            items.append(f'<p class="label">{group}</p>')
+            if section:
+                items.append("</details>")
+            expanded = " open" if group == CHAPTERS[current][0] else ""
+            items.append(f'<details{expanded}><summary>{html.escape(group)}</summary>')
             section = group
         active = ' aria-current="page"' if current == source else ""
         items.append(f'<a href="{page(source)}"{active}><span>{n:02}</span>{html.escape(title)}</a>')
-    return "".join(items)
+    return "".join(items) + "</details>"
 
 
 def guarantee_matrix(body):
@@ -290,19 +314,22 @@ def render(source, markdown, api_types, *, download=""):
     )
     contents = "".join(f'<a href="#{key}">{text}</a>' for key, text in renderer.sections)
     technical = source in TECHNICAL
-    sections = TECHNICAL if technical else GUIDE
     current = "docs/reference/API.md" if source.startswith("docs/reference/API-") else source
-    index = list(sections).index(current)
-    group, title = sections[current]
-    next_page = list(sections)[(index + 1) % len(sections)]
+    order = list(CHAPTERS)
+    index = order.index(current)
+    group, title = CHAPTERS[current]
+    group = html.escape(group)
+    previous = order[index - 1] if index else None
+    following = order[index + 1] if index + 1 < len(order) else None
     if current != source:
         title = markdown.splitlines()[0].removeprefix("# ")
         group = '<a href="api.html">API Reference</a>'
-        next_page = "docs/reference/API.md"
-    next_title = html.escape(sections[next_page][1])
-    nav = navigation(current, sections)
-    more = ('<a href="index.html">← Simple guide</a>' if technical else
-            '<a href="restore-details.html">Technical manual ↗</a>')
+        previous, following = current, None
+    back = (f'<a rel="prev" href="{page(previous)}">← {html.escape(CHAPTERS[previous][1])}</a>'
+            if previous else "")
+    onward = (f'<a rel="next" href="{page(following)}">{html.escape(CHAPTERS[following][1])} →</a>'
+              if following else "")
+    nav = navigation(current)
     toc = (f'<nav aria-label="Sections"><p class="label">On this page</p>{contents}</nav>'
            if contents else "")
     kind = "technical" if technical else "api" if current == "docs/reference/API.md" else "guide"
@@ -321,21 +348,21 @@ def render(source, markdown, api_types, *, download=""):
 <header>
 <a class="brand" href="index.html">Newlin</a>
 <span class="motto">Rust library for encrypted backups</span>
-<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}{more}{download}</nav></details>
+<details><summary>Chapters</summary><nav aria-label="Mobile chapters">{nav}{download}</nav></details>
 </header>
 <div class="rail">
 <nav class="chapters" aria-label="Chapters">{nav}</nav>
 <div class="edition">Protocol V5 · Under review</div>
 </div>
 <main id="main">
-<div class="overline"><span>{index + 1:02} / {len(sections):02}</span> {group}</div>
+<div class="overline"><span>{index + 1:02} / {len(order):02}</span> {group}</div>
 <article>{body}</article>
-<footer><a href="#main">Back to top ↑</a><a href="{page(next_page)}">{next_title} →</a></footer>
+<footer>{back}<a href="#main">Back to top ↑</a>{onward}</footer>
 </main>
 <aside>
 {toc}
 <div class="resources">
-{download}{more}
+{download}
 <a href="text/{source}">Markdown source ↗</a>
 <a href="text/LICENSE.txt">MPL-2.0 ↗</a>
 </div>

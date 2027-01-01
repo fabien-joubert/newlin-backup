@@ -18,7 +18,7 @@ Newlin is a **Rust backup library** that lets your application save, compare and
 
 [Read the manual](https://fabien-joubert.github.io/newlin-backup/) · [Download the offline ZIP](https://fabien-joubert.github.io/newlin-backup/newlin-backup-v5.zip) · [Rust API](https://fabien-joubert.github.io/newlin-backup/api.html)
 
-See [Features](docs/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](docs/guide/how-it-works.md) follows a file from its first backup to recovery after damage.
+See [Features](docs/guide/features.md) for a quick overview of what you can back up, restore and verify. [Inside a V5 repository](docs/guide/repository-layout.md) shows where snapshots, keys and file contents live. [How it works](docs/guide/how-it-works.md) follows a file from its first backup to recovery after damage.
 
 [![CI](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/fabien-joubert/newlin-backup/actions/workflows/ci.yml)
 

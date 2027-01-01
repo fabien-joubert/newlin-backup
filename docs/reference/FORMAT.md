@@ -1,5 +1,7 @@
 # Protocol V5 storage specification
 
+For a worked example with disk paths, S3 keys and pack offsets, start with [Inside a V5 repository](../guide/repository-layout.md).
+
 The first integer in every V5 record is the fixed tag `05`. Verify canonical encoding before accepting any record. For an ordered procedure use [Implementing a reader](READER.md). Compare intermediate results with the [reference vectors](VECTORS.md).
 
 A repository occupies one object namespace. The journal includes the encrypted snapshot catalog. No external pin, cache, index or publication state is needed for normal use. Reject unknown formats and occupied incomplete namespaces before preparing writes. Numbers below are decimal unless stated otherwise.

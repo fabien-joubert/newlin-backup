@@ -62,8 +62,12 @@ header {
   font: bold .77rem/1.45 var(--mono);
   letter-spacing: .035em;
 }
-header details { display: none }
+header > details { display: none }
 summary { cursor: pointer }
+nav details { border-bottom: 1px solid var(--rule) }
+nav summary { padding: .8rem 0; color: var(--ink); text-transform: uppercase }
+nav summary:hover, nav details[open] > summary { color: var(--acid) }
+nav details[open] { padding-bottom: .5rem }
 .rail, aside { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding-block: 2.4rem }
 .rail { grid-area: chapters; border-left: 1px solid var(--rule); padding-left: 1.3rem }
 .label, .overline, th { text-transform: uppercase }
@@ -106,7 +110,8 @@ figure a:hover img { border-color: var(--acid) }
 figcaption, footer { display: flex; justify-content: space-between; gap: .85rem; font-size: .89rem; line-height: 1.5 }
 figcaption { margin-top: .65rem; color: var(--muted) }
 figcaption a { font: bold .76rem/1.7 var(--mono); white-space: nowrap }
-footer { margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--rule) }
+footer { flex-wrap: wrap; margin-top: 3rem; padding-top: 1.4rem; border-top: 1px solid var(--rule) }
+footer a[rel="next"] { margin-left: auto; text-align: right }
 footer a { font-weight: bold; text-decoration: none }
 ol, ul { padding-left: 1.35rem }
 li { padding-left: .25rem }
@@ -168,9 +173,9 @@ td code, .api td a { overflow-wrap: anywhere }
   .brand { font-size: 1.4rem }
   .brand::before { height: 1.15rem }
   .rail { display: none }
-  header details { display: block; flex: 1 }
-  header details[open] { flex-basis: 100% }
-  header summary { margin-left: auto; width: fit-content; padding: .5rem 0 .5rem .5rem }
+  header > details { display: block; flex: 1 }
+  header > details[open] { flex-basis: 100% }
+  header > details > summary { margin-left: auto; width: fit-content; padding: .5rem 0 .5rem .5rem }
   main { padding-top: 1.75rem }
   h1 { font-size: clamp(2rem,8vw,3.3rem) }
   h2 { margin-top: 2rem; font-size: 1.35rem }
