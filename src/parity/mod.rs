@@ -44,6 +44,8 @@ mod positions;
 pub use inspect::{GroupMargin, ProtectionCoverage};
 mod read;
 mod repair;
+mod savings;
+pub(crate) use savings::ParityInventory;
 mod scrub;
 mod search;
 mod weights;

@@ -64,6 +64,20 @@ Use a stable source tree. Choose a new or empty restore directory outside the re
 
 The crate root exposes `Owner`, repository handles, local storage, IDs and snapshot information. Import specialized types from their modules.
 
+Call `newlin::version()` without opening a repository to read `name`, `cargo_version` and `spec_version` (5).
+Use `repo.storage_savings()?` for all published versions at the open position, including standalone additions.
+Use `repo.snapshot_savings(id)?` for the incremental cost of one backup when it was published.
+
+Both return `StorageSavings`. For 1,000 logical bytes reduced to 600 unique raw bytes and 300 payload bytes,
+`deduplication.bytes` is 400 and `zstd.bytes` is 300. Their `logical_percent` values add to 70%.
+The Zstd `stage_percent` is 50% of the 600 bytes it received. Raw blocks contribute zero compression savings.
+A zero denominator gives `None`. For an entirely reused backup, Zstd saves zero bytes and its stage rate is undefined.
+
+`overhead` separates metadata, index pages, block envelopes, parity and any unassigned pack bytes.
+Only the global report includes shared checkpoints, all published parity generations and unassigned bytes.
+Optional navigation caches, retry staging, abandoned writes and filesystem allocation are outside this inventory.
+These read-only scans can require many remote reads. An unreadable required object fails the report.
+
 | Module | Purpose |
 | --- | --- |
 | `backup` | [Diagnose sources](docs/guide/backup.md), publish trees and named streams, manage retries and compression |

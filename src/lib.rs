@@ -7,6 +7,29 @@ pub use crypto::Owner;
 pub use disk::Disk;
 pub use record::Snapshot;
 pub use repository::{Repository, RepositoryWriter};
+pub use savings::{StorageGain, StorageOverhead, StorageSavings};
+
+/// Build identity, independent of any repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionInfo {
+    pub name: &'static str,
+    pub cargo_version: &'static str,
+    /// V5 is represented by 5.
+    pub spec_version: u16,
+}
+
+/// Return the library name, Cargo version and supported specification in O(1), without I/O.
+///
+/// ```
+/// assert_eq!(newlin::version().spec_version, 5);
+/// ```
+pub const fn version() -> VersionInfo {
+    VersionInfo {
+        name: env!("CARGO_PKG_NAME"),
+        cargo_version: env!("CARGO_PKG_VERSION"),
+        spec_version: PROTOCOL,
+    }
+}
 
 /// Protocol specification implemented by this library.
 ///
@@ -60,6 +83,7 @@ mod record;
 mod repository;
 mod resume;
 mod salvage;
+mod savings;
 mod session;
 mod verify;
 mod virtual_file;
