@@ -108,13 +108,17 @@ jobs:
       - name: Check all targets with the declared minimum Rust
         run: cargo +1.90.0 check --locked --all-targets --features s3
 
+  test-host:
+    uses: ./.github/workflows/windows-host.yml
+
   test:
+    needs: test-host
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-latest' && needs.test-host.outputs.host || matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,14 +187,18 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  restore-host:
+    needs: test
+    uses: ./.github/workflows/windows-host.yml
+
   portability:
     name: Restore both foreign fixtures on ${{ matrix.os }}
-    needs: test
+    needs: restore-host
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-latest' && needs.restore-host.outputs.host || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

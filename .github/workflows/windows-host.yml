@@ -1,0 +1,35 @@
+name: Select Windows runner
+on:
+  workflow_call:
+    outputs:
+      host:
+        value: ${{ jobs.select.outputs.host }}
+
+permissions: {}
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Environment variables are read at job start, including after the test matrix.
+    environment:
+      name: newlin-runner
+      deployment: false
+    outputs:
+      host: ${{ steps.pick.outputs.host }}
+    steps:
+      - id: pick
+        if: >-
+          github.repository == 'fabien-joubert/newlin-backup' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          IDLE_AT: ${{ vars.NEWLIN_WINDOWS_IDLE_AT }}
+        run: |
+          host=windows-latest
+          now=$(date +%s)
+          if [[ "$IDLE_AT" =~ ^[1-9][0-9]{9}$ ]] && (( IDLE_AT <= now && now - IDLE_AT <= 60 )); then
+            host=newlin-windows-x64
+          fi
+          echo "host=$host" >> "$GITHUB_OUTPUT"
