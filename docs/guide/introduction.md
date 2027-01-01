@@ -1,12 +1,16 @@
 # Introduction
 
-Newlin is a **Rust backup library** for applications that save and restore files on [local disk](backends.md#local-disk) or [S3-compatible storage](backends.md#s3-compatible-storage).
+Newlin is a **Rust backup library** that lets your application save, compare and restore versions of files and folders.
 
 **Git-like history for encrypted backups, built into your Rust app.**
 
-To reduce writes, Newlin reuses unchanged blocks even inside large files. [Deduplication](how-it-works.md#saving-a-second-version) and [authenticated encryption](how-it-works.md#who-can-read-the-book) are on by default. Built-in [access controls](../reference/GUARANTEES.md#authority-and-access) let you share selected snapshots without handing over the owner key.
-
-Newlin supports **Linux, macOS and Windows**. We [test restores across all three operating systems](#what-has-been-tested) and use [mathematical proofs](../reference/PROOFS.md) to show when a restore reproduces every byte.
+- **Linux, macOS and Windows.** We [test restores across platforms](#what-has-been-tested) by having each system restore backups made on the other two.
+- **Local or remote storage.** Use the same backup and restore API for a [local drive](backends.md#local-disk) or an [S3-compatible service](backends.md#s3-compatible-storage).
+- **Runs inside your app.** Call the [Rust API](backup.md) directly. Local backups need no separate server or database.
+- **Deduplication by default.** Newlin [reuses unchanged blocks](how-it-works.md#saving-a-second-version) even within large files. It [rereads the source](performance-and-storage.md) on each backup.
+- **Encryption and access control.** [Authenticated encryption](how-it-works.md#who-can-read-the-book) protects file contents and paths by default. You can [share selected snapshots](../reference/GUARANTEES.md#authority-and-access) without revealing the owner key.
+- **Verifiable restores.** [Check a file or the entire repository](../reference/INTEGRITY.md) for damage, then [compare a restored folder](restore.md#check-the-restored-folder) with its snapshot. Our [mathematical proofs](../reference/PROOFS.md) explain when a restore reproduces every byte.
+- **Free and open source.** Newlin is available under the [Mozilla Public License 2.0](../../LICENSE).
 
 **[Add Newlin to your Rust app →](backup.md)**
 

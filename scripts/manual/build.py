@@ -196,6 +196,8 @@ class Chapter(mistune.HTMLRenderer):
             path = relative(self.source, path)
         if path in CHAPTERS or path.startswith("docs/reference/API-"):
             path = page(path)
+        elif path == "LICENSE":
+            path = "text/LICENSE.txt"
         elif path in FIXTURES or path in PROOF_FILES:
             path = "text/" + path
         return super().link(text, path + marker + fragment, title)
