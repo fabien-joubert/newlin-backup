@@ -19,6 +19,7 @@ NAME = "steady-backup-v4"
 OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
     "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
+    "scripts/manual/guide/features.md": ("Guide", "Features"),
     "scripts/manual/guide/backup.md": ("Guide", "Backup"),
     "scripts/manual/guide/restore.md": ("Guide", "Restore"),
     "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),

@@ -18,4 +18,4 @@ A **repository** holds all the backups you make in one place. Each backup adds a
 
 Keep the repository and the original password or key. A fresh machine with the library and access to those objects can find your snapshots. You can lose the old computer and its cache. Losing the secret can make every copy unreadable.
 
-Start by [backing up a folder](backup.md), then [restore it to a new folder](restore.md) and check the result before you rely on it.
+Explore the [features](features.md) or try your first backup. [Back up a folder](backup.md), then [restore it to a new folder](restore.md) and check the result before you rely on it.

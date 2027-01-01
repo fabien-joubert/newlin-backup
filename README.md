@@ -4,6 +4,8 @@
 
 A Rust library for encrypted, self-contained backups on disk or S3-compatible storage. Keep the repository and the original secret. You can restore or append from a fresh machine without a local database.
 
+See [Features](scripts/manual/guide/features.md) for a quick overview of what you can back up, restore and verify.
+
 CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
 **Protocol V4** is the first version we intend to stabilize through human review. It retains [two-way storage compatibility](COMPATIBILITY.md) with library 0.6.0. No migration is required. Review the [Rust API changes](CHANGELOG.md#rust-api-migration) before upgrading. Test your restores and keep an independent copy. V1 and V2 repositories are rejected. See the [guarantees and limits](GUARANTEES.md) and [project scope](WONTDO.md).
