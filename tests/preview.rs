@@ -118,7 +118,9 @@ fn selection_rights_and_streams() -> Result<()> {
         .version;
     let other = entries.iter().find(|e| e.name == "zero").unwrap().version;
     let key = ReaderKey::generate(repo.snapshot().repository)?;
-    let ordinal = repo.grant(&key.recipient()?, &[v])?;
+    let receipt = repo.grant(&key.recipient()?, &[v])?;
+    receipt.delivery?;
+    let ordinal = receipt.ordinal;
     let reader = Reader::open(store.clone(), key)?;
     let opts = DryRunOptions {
         level: DryRunLevel::Full,
@@ -337,7 +339,9 @@ fn report_conflict_and_restricted_progress_binding() -> Result<()> {
         .version;
     let key = ReaderKey::generate(repo.snapshot().repository)?;
     let other = ReaderKey::generate(repo.snapshot().repository)?;
-    let ordinal = repo.grant(&key.recipient()?, &[version])?;
+    let receipt = repo.grant(&key.recipient()?, &[version])?;
+    receipt.delivery?;
+    let ordinal = receipt.ordinal;
     let a = Reader::open(store.clone(), key)?;
     let b = Reader::open(store, other)?;
     let progress = Temp::new()?;

@@ -27,7 +27,7 @@ fn regroup_preserves_history_and_grants_and_leaves_no_orphans() -> Result<()> {
     let list = repo.snapshots()?;
     let version = repo.entries(list[19].id)?[0].version;
     let key = ReaderKey::generate(repo.snapshot().repository)?;
-    repo.grant(&key.recipient()?, &[version])?;
+    repo.grant(&key.recipient()?, &[version])?.delivery?;
     let standalone = repo.add(&b"unlisted"[..], b"private")?;
     repo.protect(Parity::Ten)?;
     let orphan = format!("p{}", "0".repeat(64));

@@ -18,22 +18,27 @@ impl<'a> Search<'a> {
             visited: BTreeSet::new(),
         }
     }
+    fn later(&mut self, pin: Snapshot, observer: &mut Observer<'_>) -> Result<Option<Vec<u8>>> {
+        positions::descend(pin.sequence, self.store.last_protection()?, &mut |n| {
+            self.position(n, Some(pin), observer)
+        })
+    }
+
     fn position(
         &mut self,
         sequence: u64,
         required_pin: Option<Snapshot>,
         observer: &mut Observer<'_>,
     ) -> Result<Option<Vec<u8>>> {
-        if observer
-            .budget
-            .is_some_and(|budget| observer.report.searched_positions >= budget)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "protection search budget reached",
-            ));
-        }
-        observer.report.searched_positions += 1;
+        observer.report.searched_positions =
+            positions::charge(observer.report.searched_positions, observer.budget).ok_or_else(
+                || {
+                    io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "protection search budget reached",
+                    )
+                },
+            )?;
         observer.send(IntegrityEvent::Searching { sequence })?;
         for level in LEVELS {
             for i in 0..COPIES {
@@ -141,26 +146,23 @@ pub(super) fn object(
             observer.report.protected_through = Some(pin);
             return Ok(Some(bytes));
         }
-        if pin == head {
-            let later = store.last_protection()?;
-            if later > pin.sequence
-                && let Some(bytes) = search.position(later, Some(pin), observer)?
-            {
-                observer.report.protected_through = Some(pin);
-                return Ok(Some(bytes));
-            }
+        if pin == head
+            && let Some(bytes) = search.later(pin, observer)?
+        {
+            observer.report.protected_through = Some(pin);
+            return Ok(Some(bytes));
         }
         if pin.sequence <= 1 {
             break;
         }
         // The normal opener may itself have needed parity for this root.
-        let (_, root) = read::open_root(
+        let (_, root) = read::open_root_observed(
             store,
             owner,
             pin.sequence,
             head.sequence,
             Some(pin),
-            &mut Vec::new(),
+            observer,
         )?;
         pin.sequence -= 1;
         pin.digest = root.previous;
@@ -180,18 +182,13 @@ pub(super) fn journal(
 ) -> Result<Vec<u8>> {
     let name = commit_name(sequence);
     let mut search = Search::new(store, owner, &name);
-    if pin.is_some() {
-        let later = store.last_protection()?;
-        if later > last
-            && let Some(bytes) = search.position(later, pin, observer)?
-        {
-            return Ok(bytes);
-        }
-    }
-    for n in (sequence..=last).rev() {
-        if let Some(bytes) = search.position(n, pin, observer)? {
-            return Ok(bytes);
-        }
-    }
-    Err(invalid("no usable protection for missing journal entry"))
+    let upper = if pin.is_some() {
+        last.max(store.last_protection()?)
+    } else {
+        last
+    };
+    positions::descend(sequence.saturating_sub(1), upper, &mut |n| {
+        search.position(n, pin, observer)
+    })?
+    .ok_or_else(|| invalid("no usable protection for missing journal entry"))
 }

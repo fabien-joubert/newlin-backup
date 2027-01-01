@@ -47,7 +47,8 @@ fn write() -> Result<()> {
         .find(|e| e.name == "report.bin")
         .unwrap()
         .version;
-    repo.grant(&key.recipient()?, &[version])?;
+    repo.grant_once(OperationId::generate()?, &key.recipient()?, &[version])?
+        .delivery?;
     repo.protect(Parity::RECOMMENDED)?;
     fs::write(
         path.join("reader"),

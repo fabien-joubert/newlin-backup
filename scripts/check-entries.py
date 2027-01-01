@@ -24,6 +24,7 @@ MODULES = {
     "layout": SRC / "pack" / "layout.rs",
     "assembly": SRC / "assembly.rs",
     "weights": SRC / "parity" / "weights.rs",
+    "positions": SRC / "parity" / "positions.rs",
 }
 REQUIRED = {
     "gates": {"allows", "release", "ready"},
@@ -37,6 +38,7 @@ REQUIRED = {
     "assembly": {"consume", "matches_file", "finish", "stripe_prefix", "stream_prefix", "exact_restore"},
     "weights": {"multiply", "cancel", "vandermonde", "reconstruct", "systematic",
                 "exact_recovery", "exact_object", "one_short", "valid_positions", "row"},
+    "positions": {"descend", "charge"},
 }
 VERSION = "0.2026.06.07.cd03505"
 
@@ -138,7 +140,14 @@ GATES = [
     ("allow strict drift", "if !strict", "if strict"),
     ("miss final byte", "while i < planned.len()", "while i + 1 < planned.len()"),
 ]
-FAULTS = {"gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
+POSITIONS = [
+    ("omit nearest position", "while at > floor", "while at > floor && at - floor > 1"),
+    ("skip intermediate", "Ok(None) => at -= 1,", "Ok(None) => at -= 2,"),
+    ("repeat latest", "probe.visit(at)", "probe.visit(upper)"),
+    ("exceed search budget", "if used >= max", "if used > max"),
+    ("reject last visit", "if used == u64::MAX", "if used >= u64::MAX - 1"),
+]
+FAULTS = {"positions": POSITIONS, "gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
           "decision": DECISION, "sampling": SAMPLING}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
@@ -146,6 +155,7 @@ TEST_ONLY = {
 }
 # Semantically identical controls must pass both checks.
 CONTROL = {
+    "positions": ("equivalent order", "while at > floor", "while floor < at"),
     "gates": ("equivalent equality", "seen == expected", "expected == seen"),
     "naming": ("equivalent bound", "n == 0 || n > limit", "n == 0 || limit < n"),
     "publication": ("equivalent equality", "if a[i] != b[i] {", "if b[i] != a[i] {"),

@@ -13,7 +13,7 @@ fn authenticated_ranges_and_explicit_reimport() -> Result<()> {
     libsodium_rs::random::fill_bytes(&mut bytes);
     let id = repo.add_with(&bytes[..], b"sample", Compression::Raw)?;
     let empty = repo.add(&[][..], b"")?;
-    repo.grant(&key.recipient()?, &[id])?;
+    repo.grant(&key.recipient()?, &[id])?.delivery?;
     let reader = Reader::open(mem.clone(), key)?;
     assert!(reader.open_file(1, empty).is_err());
     let mut file = reader.open_file(1, id)?;
@@ -55,7 +55,7 @@ fn caches_are_scoped_and_never_used_for_audits() -> Result<()> {
     let key = ReaderKey::generate(repo.snapshot().repository)?;
     let v = repo.add(&b"demo"[..], b"one")?;
     let hidden = repo.add(&b"demo"[..], b"two")?;
-    repo.grant(&key.recipient()?, &[v])?;
+    repo.grant(&key.recipient()?, &[v])?.delivery?;
     let guest = Reader::open(mem.clone(), key)?;
     let session = guest.read_session(1, ReadOptions::default())?;
     let owner = repo.read_session(ReadOptions::default())?;
@@ -117,7 +117,7 @@ fn namespace_filters_files_before_listing_or_open() -> Result<()> {
         repo.add(&b"data"[..], b"visible")?,
         repo.add(&b"data"[..], b"hidden")?,
     ]);
-    repo.grant(&key.recipient()?, &[names.0[0]])?;
+    repo.grant(&key.recipient()?, &[names.0[0]])?.delivery?;
     let reader = Reader::open(mem, key)?;
     let session = reader.read_session(1, ReadOptions::default())?;
     let fs = session.filesystem(&names);

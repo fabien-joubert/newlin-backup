@@ -56,4 +56,10 @@ Replace `Repository::init` with `Repository::open` and run the same code. The li
 
 If the connection drops, reopen the repository and check the snapshot list before retrying. To [retry without duplicating a backup](../../../PUBLICATION-PROOF.md), use `backup_once` with an operation ID saved before the first attempt. With optional parity, `ProtectionIncomplete` means the snapshot already exists. [Resume protection](../../../PARITY.md#resume-after-a-protection-failure) for that snapshot.
 
+## Share selected versions
+
+After you authenticate a recipient, call `grant` with the versions they may read. Keep the returned receipt. Its `ordinal` identifies the grant and its `snapshot` identifies the signed decision. Check `receipt.delivery` separately. If delivery fails, the decision still stands, even after revocation. Call `deliver_pending()` when the mailbox is available again.
+
+The same rule applies to `grant_delegable` and `accept`. If your application needs to retry publication after a lost response, use the [operation ID variants](../../../GUARANTEES.md#authority-and-access) from the first attempt.
+
 Next, [restore your folder](restore.md).

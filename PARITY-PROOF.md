@@ -56,6 +56,35 @@ The counts sum `C(n + m, k)` over distinct group dimensions and the stated value
 
 **Verification cost.** On macOS ARM64, the median of five Verus runs during local builds was 3.20 seconds. A separate run used about 252 MiB of resident memory. These measurements concern the verifier. Normal builds omit the mathematical sequences and lemmas.
 
+## Searching later protection
+
+Suppose the reader selects publication A. B protects A, then C adds another
+protection directory. If C is still listed but unreadable, stopping at C can
+miss the usable directory at B. The [search](PARITY.md#search-older-protection)
+can use B to recover an object while keeping A as the selected publication.
+
+Verus checks two functions in the [production traversal](src/parity/positions.rs).
+For a selected sequence `floor` and an advertised upper bound `upper`,
+`descend` visits a prefix of `upper, upper − 1, …, floor + 1`. Returning
+`Ok(None)` requires visiting exactly `max(0, upper − floor)` positions, in
+order, with no gaps or repeats. An empty interval needs no probe. The loop
+uses constant counter space and at most one probe per position in the interval.
+`charge` increments the visit count exactly once if the increment fits in
+`u64` and the optional position limit allows it. Otherwise it refuses the visit.
+
+The proof assumes each callback records the requested position. It does
+not establish that an adapter advertises the right bound, charges every
+lookup, authenticates the right journal pin or returns every usable object.
+A position can require multiple S3 requests. The [unit tests](src/parity/positions_tests.rs)
+check stopping on success or error, exhaustion and arithmetic boundaries.
+Both Verus and the tests rejected five selected mutations and accepted an
+equivalent comparison. Reproduce the checks with the pinned Verus toolchain.
+
+```sh
+python3 scripts/check-entries.py --module positions --mutations
+cargo test --locked --release --test parity intermediate_protection
+```
+
 ## What still needs to hold
 
 - The authenticated directory must identify the intended group, member order, sizes and digests. One missing member makes its entire input unit unavailable to this decoder. Losing several members in one unit still costs one position.

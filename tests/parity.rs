@@ -442,7 +442,7 @@ fn scoped_reader_needs_owner_and_repair_keeps_grants() -> Result<()> {
     let shared = repo.add(&b"shared"[..], b"")?;
     let pack = keys(&s, 'p')[0].clone();
     let private = repo.add(&b"private"[..], b"")?;
-    repo.grant(&key.recipient()?, &[shared])?;
+    repo.grant(&key.recipient()?, &[shared])?.delivery?;
     repo.protect(Parity::Ten)?;
     lose(&s, &pack);
     let limited = Reader::open(s.clone(), key)?;
@@ -795,6 +795,168 @@ fn historical_pin_can_use_future_parity_without_copying_future_versions() -> Res
     assert_eq!(r.snapshot(), earlier);
     assert!(keys(&copy, 'q').is_empty());
     assert_eq!(Repository::open_read_only(copy, KEY)?.snapshots()?.len(), 1);
+    Ok(())
+}
+
+// A has no protection. B covers it. C is still the largest listed sequence
+// even though every copy of its protection root fails authentication.
+fn intermediate_protection(
+    journal: bool,
+    check: impl FnOnce(&Memory, ViewKey, Snapshot, Snapshot, Id) -> Result<()>,
+) -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let id = save(&mut w, b"first")?.id;
+    let version = w.entries(id)?[0].version;
+    let a = w.snapshot();
+    let pack = keys(&s, 'p').remove(0);
+    w.set_parity(Parity::Ten);
+    save(&mut w, b"second")?;
+    let b = w.snapshot();
+    let roots = keys(&s, 'q');
+    save(&mut w, b"third")?;
+    let c = w.snapshot();
+    for key in keys(&s, 'q') {
+        if !roots.contains(&key) {
+            damage(&s, &key);
+        }
+    }
+    assert_eq!(s.last_protection()?, c.sequence);
+    if journal {
+        lose(&s, &format!("c{:016x}", a.sequence));
+    } else {
+        lose(&s, &pack);
+    }
+    let before = s.0.lock().unwrap().clone();
+    check(&s, w.view_key()?, a, b, version)?;
+    assert_eq!(*s.0.lock().unwrap(), before);
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_restores_pack_with_exact_budget() -> Result<()> {
+    intermediate_protection(false, |s, key, a, b, version| {
+        let r = Repository::open_at(s.clone(), key, a)?;
+        let mut out = vec![];
+        let mut visits = vec![];
+        let (_, report) = r
+            .restore_with_search(
+                version,
+                &mut out,
+                Some(3),
+                Some(&mut |event| {
+                    if let IntegrityEvent::Searching { sequence } = event {
+                        visits.push(sequence);
+                    }
+                    Ok(())
+                }),
+            )
+            .map_err(|e| e.cause)?;
+        assert_eq!(visits, [a.sequence, s.last_protection()?, b.sequence]);
+        assert_eq!(report.searched_positions, 3);
+        assert_eq!(report.snapshot, a);
+        assert_eq!(report.recoveries.last().unwrap().directory, b);
+        assert_eq!(out, b"first");
+        let err = r
+            .restore_with_search(version, io::sink(), Some(2), None)
+            .err()
+            .unwrap();
+        assert!(err.report.search_incomplete);
+        assert_eq!(err.report.searched_positions, 2);
+        assert_eq!(err.cause.kind(), io::ErrorKind::Interrupted);
+        Ok(())
+    })
+}
+
+#[test]
+fn intermediate_protection_reopens_exact_journal_pin() -> Result<()> {
+    intermediate_protection(true, |s, key, a, _, version| {
+        let r = Repository::open_at(
+            s.clone(),
+            ViewKey::from_secret(key.repository(), key.secret())?,
+            a,
+        )?;
+        assert_eq!(r.snapshot(), a);
+        assert_eq!(r.snapshots()?.len(), 1);
+        let mut out = vec![];
+        r.restore(version, &mut out)?;
+        assert_eq!(out, b"first");
+        let mut wrong = a;
+        wrong.digest[7] ^= 1;
+        assert!(Repository::open_at(s.clone(), key, wrong).is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn intermediate_protection_recovers_only_pinned_history() -> Result<()> {
+    for journal in [false, true] {
+        intermediate_protection(journal, |s, key, a, _, version| {
+            let copy = Memory::default();
+            let r = recover_to(&[s], copy.clone(), key, a)?;
+            assert_eq!(r.snapshot(), a);
+            assert_eq!(r.snapshots()?.len(), 1);
+            assert!(keys(&copy, 'q').is_empty());
+            let mut out = vec![];
+            r.restore(version, &mut out)?;
+            assert_eq!(out, b"first");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_excludes_unrelated_signed_branch() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let id = save(&mut w, b"common")?.id;
+    let version = w.entries(id)?[0].version;
+    let pack = keys(&s, 'p').remove(0);
+    let other = Memory::default();
+    *other.0.lock().unwrap() = s.0.lock().unwrap().clone();
+    save(&mut w, b"selected")?;
+    let pin = w.snapshot();
+
+    // The branch shares the missing pack and signing key, but it contains
+    // a different publication at the requested sequence.
+    let mut branch = Repository::open(other.clone(), KEY)?;
+    save(&mut branch, b"other")?;
+    branch.set_parity(Parity::Ten);
+    save(&mut branch, b"later")?;
+    for (name, value) in other.0.lock().unwrap().iter() {
+        if matches!(name.as_bytes()[0], b'q' | b'k' | b'y' | b'b') {
+            s.0.lock().unwrap().insert(name.clone(), value.clone());
+        }
+    }
+    assert!(s.last_protection()? > pin.sequence);
+    lose(&s, &pack);
+    let r = Repository::open_at(s.clone(), w.view_key()?, pin)?;
+    assert!(r.restore(version, io::sink()).is_err());
+    assert!(recover_to(&[&s], Memory::default(), w.view_key()?, pin).is_err());
+    Ok(())
+}
+
+#[test]
+fn intermediate_protection_nested_journal_obeys_file_budget() -> Result<()> {
+    let s = Memory::default();
+    let mut w = Repository::init(s.clone(), KEY)?;
+    let id = save(&mut w, b"first")?.id;
+    let version = w.entries(id)?[0].version;
+    let pack = keys(&s, 'p').remove(0);
+    w.protect(Parity::Ten)?;
+    save(&mut w, b"second")?;
+    let pin = w.snapshot();
+    let r = Repository::open_at(s.clone(), w.view_key()?, pin)?;
+    lose(&s, &pack);
+    lose(&s, &format!("c{:016x}", pin.sequence));
+    let err = r
+        .restore_with_search(version, io::sink(), Some(1), None)
+        .err()
+        .unwrap();
+    assert_eq!(err.cause.kind(), io::ErrorKind::Interrupted);
+    assert!(err.report.search_incomplete);
+    assert_eq!(err.report.searched_positions, 1);
     Ok(())
 }
 

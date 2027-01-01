@@ -200,7 +200,7 @@ fn read_latency() -> Result<()> {
             })
             .collect::<Result<Vec<_>>>()
     })?;
-    repo.grant(&reader.recipient()?, &versions)?;
+    repo.grant(&reader.recipient()?, &versions)?.delivery?;
     let guest = Reader::open(Disk::new(&path.0)?, reader)?;
     let mut raw = vec![0; 32 * 1024 * 1024];
     libsodium_rs::random::fill_bytes(&mut raw);

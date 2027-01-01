@@ -412,6 +412,43 @@ fn damaged_pages_are_local_and_foreign_roots_cannot_attest_absence() -> Result<(
 }
 
 #[test]
+fn child_only_grant_restores_without_parent_or_sibling_access() -> Result<()> {
+    let s = Store::default();
+    let mut writer = Repository::init(s.clone(), KEY)?;
+    let snap = tree(&mut writer, 0)?;
+    let entries = writer.entries(snap.id)?;
+    let find = |name: &str| entries.iter().find(|e| e.name == name).unwrap();
+    let child = find("photos/photo-01");
+    let key = ReaderKey::generate(writer.snapshot().repository)?;
+    let receipt = writer.grant(&key.recipient()?, &[child.version])?;
+    receipt.delivery?;
+    let ordinal = receipt.ordinal;
+    drop(writer);
+
+    s.reset();
+    let reader = Reader::open(s.clone(), key)?;
+    assert_eq!(reader.entries(ordinal)?, std::slice::from_ref(child));
+    let mut bytes = Vec::new();
+    let info = reader.restore(ordinal, child.version, &mut bytes)?;
+    assert_eq!(info.entry.as_ref(), Some(child));
+    assert_eq!(bytes, [1, 255, 0, 13]);
+
+    let view = reader.browse(snap.id, &[ordinal], tiny(true))?;
+    bytes.clear();
+    view.restore_path(&child.name, &mut bytes)?;
+    assert_eq!(bytes, [1, 255, 0, 13]);
+    for name in ["photos", "photos/photo-00"] {
+        assert!(matches!(view.lookup(name)?, PathLookup::Absent));
+        bytes.clear();
+        let denied = find(name).version;
+        assert!(reader.restore(ordinal, denied, &mut bytes).is_err());
+        assert!(bytes.is_empty());
+    }
+    assert_eq!(s.count('o') + s.count('i') + s.count('j'), 0);
+    Ok(())
+}
+
+#[test]
 fn grants_never_open_the_global_index_and_cursors_do_not_delegate() -> Result<()> {
     let s = Store::default();
     let mut w = Repository::init(s.clone(), KEY)?;
@@ -420,8 +457,12 @@ fn grants_never_open_the_global_index_and_cursors_do_not_delegate() -> Result<()
     let version = |name: &str| entries.iter().find(|e| e.name == name).unwrap().version;
     let key = ReaderKey::generate(w.snapshot().repository)?;
     let who = key.recipient()?;
-    let a = w.grant(&who, &[version("photos/photo-00")])?;
-    let b = w.grant(&who, &[version("photos/photo-01")])?;
+    let receipt = w.grant(&who, &[version("photos/photo-00")])?;
+    receipt.delivery?;
+    let a = receipt.ordinal;
+    let receipt = w.grant(&who, &[version("photos/photo-01")])?;
+    receipt.delivery?;
+    let b = receipt.ordinal;
     let reader = Reader::open(s.clone(), key)?;
     s.reset();
     let one = reader.browse(snap.id, &[a], tiny(true))?;

@@ -105,18 +105,18 @@ pub(crate) fn mailbox(delivery: &[u8]) -> Result<String> {
     name(&array(id)?, u64::from_be_bytes(array(n)?))
 }
 
-/// The decision is durable even if its independent mailbox write failed.
+/// A confirmed journal decision and the outcome of delivering it to the reader.
+/// A delivery error does not roll back the decision. Retry delivery with
+/// `deliver_pending` instead of issuing a new grant.
+#[must_use = "the grant is committed, check receipt.delivery separately"]
 #[derive(Debug)]
 pub struct GrantReceipt {
+    /// One-based position in this recipient's mailbox.
     pub ordinal: u64,
+    /// Signed journal position that committed the decision.
     pub snapshot: Snapshot,
+    /// Whether delivery was confirmed. A failed confirmation can be retried.
     pub delivery: Result<()>,
-}
-impl GrantReceipt {
-    fn delivered(self) -> Result<u64> {
-        self.delivery?;
-        Ok(self.ordinal)
-    }
 }
 fn outcome(sequence: u64, n: u64) -> Id {
     let mut row = [0; 32];
@@ -215,12 +215,12 @@ impl<S: WriteStore> RepositoryWriter<S> {
             delivery: self.deliver(&bytes),
         })
     }
-    /// Check g distinct versions, then publish and deliver read access. Delivery can fail after
-    /// commit. O(g log(g+1) + bytes verified) plus index work, O(g) capabilities and bounded
-    /// buffers.
-    pub fn grant(&mut self, recipient: &Recipient, versions: &[Id]) -> Result<u64> {
-        self.grant_once(OperationId::generate()?, recipient, versions)?
-            .delivered()
+    /// Check g distinct versions and publish read access. An Ok receipt confirms the decision
+    /// even if delivery failed. Check receipt.delivery separately. Use grant_once with a saved
+    /// operation ID for retryable publication. O(g log(g+1) + bytes verified) plus index work,
+    /// O(g) capabilities and bounded buffers.
+    pub fn grant(&mut self, recipient: &Recipient, versions: &[Id]) -> Result<GrantReceipt> {
+        self.grant_once(OperationId::generate()?, recipient, versions)
     }
     /// Bind a read grant to an operation ID and report delivery separately. O(g log(g+1) + bytes
     /// verified) for g versions plus index work, O(g) capabilities. A replay reuses the decision.
@@ -521,18 +521,20 @@ impl<S: WriteStore> RepositoryWriter<S> {
         self.commit_operation(roots, &op, outcome(seq, 0), vec![])
     }
     /// Explicit opt-in. The recipient can request read access for others only.
+    /// An Ok receipt confirms the mandate even if delivery failed. Check receipt.delivery
+    /// separately. Use grant_delegable_once with a saved operation ID for retries.
     /// Record mandates alongside g verified versions. O(g log(g+1) + bytes verified) plus index
     /// work and O(g) capabilities. Delegation still requires publisher approval.
-    pub fn grant_delegable(&mut self, to: &Recipient, versions: &[Id]) -> Result<u64> {
-        self.grant_delegable_once(OperationId::generate()?, to, versions)?
-            .delivered()
+    pub fn grant_delegable(&mut self, to: &Recipient, versions: &[Id]) -> Result<GrantReceipt> {
+        self.grant_delegable_once(OperationId::generate()?, to, versions)
     }
     /// Authorize exactly one signed request against the current checkpoint.
+    /// An Ok receipt confirms the decision even if delivery failed. Check receipt.delivery
+    /// separately. Use accept_once with a saved operation ID for retries.
     /// Check each mandate and issue read access only. O(g log(g+1) + bytes verified) for g
     /// versions plus index work, O(g) capabilities.
-    pub fn accept(&mut self, request: &[u8]) -> Result<u64> {
-        self.accept_once(OperationId::generate()?, request)?
-            .delivered()
+    pub fn accept(&mut self, request: &[u8]) -> Result<GrantReceipt> {
+        self.accept_once(OperationId::generate()?, request)
     }
     /// Bind the signed request to one decision. On retry, return that outcome even if the head
     /// moved. O(g log(g+1) + bytes verified) for g new selections plus index work and O(g)

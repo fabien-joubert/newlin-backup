@@ -105,21 +105,32 @@ impl Directory {
     }
     pub fn at(store: &dyn ReadStore, owner: &ViewKey, seq: u64) -> Result<Option<Self>> {
         for p in LEVELS {
-            let mut bad = false;
-            for i in 0..COPIES {
-                let (value, damage) = read::candidate(store, &root_name(seq, p, i))?;
-                if damage != Damage::Missing {
-                    bad = true;
-                }
-                if let Some(raw) = value
-                    && let Ok(d) = Self::parse(owner, seq, p, &raw)
-                {
-                    return Ok(Some(d));
-                }
+            if let Some(dir) = Self::at_level(store, owner, seq, p)? {
+                return Ok(Some(dir));
             }
-            if bad {
-                return Err(invalid("all protection heads damaged"));
+        }
+        Ok(None)
+    }
+    pub fn at_level(
+        store: &dyn ReadStore,
+        owner: &ViewKey,
+        seq: u64,
+        level: Parity,
+    ) -> Result<Option<Self>> {
+        let mut bad = false;
+        for i in 0..COPIES {
+            let (value, damage) = read::candidate(store, &root_name(seq, level, i))?;
+            if damage != Damage::Missing {
+                bad = true;
             }
+            if let Some(raw) = value
+                && let Ok(d) = Self::parse(owner, seq, level, &raw)
+            {
+                return Ok(Some(d));
+            }
+        }
+        if bad {
+            return Err(invalid("all protection heads damaged"));
         }
         Ok(None)
     }
@@ -313,21 +324,6 @@ impl Catalog {
         Directory::find(store, owner, pin)?
             .map(|dir| Self::load(store, owner, dir))
             .transpose()
-    }
-    /// A later signed catalog can supply bytes for a trusted historical pin.
-    /// Its directory is never published to a destination at the older pin.
-    pub fn later(store: &dyn ReadStore, owner: &ViewKey, pin: Snapshot) -> Result<Option<Self>> {
-        let n = store.last_protection()?;
-        if n <= pin.sequence {
-            return Ok(None);
-        }
-        let Some(dir) = Directory::at(store, owner, n)? else {
-            return Ok(None);
-        };
-        let c = Self::load(store, owner, dir)?;
-        Ok(c.member(&commit_name(pin.sequence))
-            .is_some_and(|(_, o)| o.digest == pin.digest)
-            .then_some(c))
     }
     pub fn member(&self, name: &str) -> Option<(&Group, &Object)> {
         let group = &self.groups[*self.members.get(name)?];

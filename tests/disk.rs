@@ -297,7 +297,8 @@ fn two_directory_snapshots_and_reader_scope() -> std::io::Result<()> {
     let streams = repo.entries(export.id)?;
     let stream = streams[0].version;
     let reader = ReaderKey::generate(owner.identity()?)?;
-    repo.grant(&reader.recipient()?, &[stream, public.version])?;
+    repo.grant(&reader.recipient()?, &[stream, public.version])?
+        .delivery?;
     repo.rebuild_indexes()?;
     drop(repo);
     let read = Reader::open(lab.disk(), reader)?;

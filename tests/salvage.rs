@@ -167,14 +167,14 @@ fn scoped_inventory_crosses_a_missing_grant_without_expanding_access() -> Result
     let a = save(&mut w, "same", b"A")?;
     let b = save(&mut w, "same", b"B")?;
     let denied = save(&mut w, "private", b"B")?;
-    w.grant(&recipient, &[a])?;
+    w.grant(&recipient, &[a])?.delivery?;
     let first = keys(&s, 'g');
-    w.grant(&recipient, &[denied])?;
+    w.grant(&recipient, &[denied])?.delivery?;
     let missing = keys(&s, 'g')
         .into_iter()
         .find(|k| !first.contains(k))
         .unwrap();
-    w.grant(&recipient, &[b])?;
+    w.grant(&recipient, &[b])?.delivery?;
     s.0.lock().unwrap().remove(&missing).unwrap();
     let salvage = Salvage::restricted(s.clone(), key)?;
     assert_eq!(salvage.entries().len(), 2);
@@ -280,7 +280,7 @@ fn unreadable_tip_does_not_hide_an_earlier_recipient_decision() -> Result<()> {
     let mut w = Repository::init(Disk::new(&root)?, KEY)?;
     let key = ReaderKey::generate(w.snapshot().repository)?;
     let version = save(&mut w, "allowed", b"verified")?;
-    w.grant(&key.recipient()?, &[version])?;
+    w.grant(&key.recipient()?, &[version])?.delivery?;
     save(&mut w, "private", b"verified")?;
     drop(w);
     let tip = root.join("04").join("c0000000000000004");

@@ -133,7 +133,8 @@ fn append_and_check() -> Result<()> {
         }
         assert_eq!(packs.len(), 1);
         fs::write(path.join("first-pack"), &packs[0])?;
-        repo.grant(&key.recipient()?, &[version])?;
+        repo.grant_once(OperationId::generate()?, &key.recipient()?, &[version])?
+            .delivery?;
         repo.revoke(&key.recipient()?)?;
         repo.protect(levels[0])?;
     } else {
