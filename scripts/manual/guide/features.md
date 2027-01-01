@@ -21,3 +21,5 @@
 - [Compare a restored folder](restore.md#check-the-restored-folder) with the saved snapshot.
 - Store [extra recovery data](../../../PARITY.md) to rebuild some missing or damaged parts of a backup.
 - [Salvage intact files](../../../SALVAGE.md) from a damaged repository.
+
+Next, see [how it works](how-it-works.md) with two versions of the same file.

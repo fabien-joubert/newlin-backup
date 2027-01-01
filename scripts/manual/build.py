@@ -20,6 +20,7 @@ OUTPUT = ROOT / "dist" / NAME
 GUIDE = {
     "scripts/manual/guide/introduction.md": ("Guide", "Introduction"),
     "scripts/manual/guide/features.md": ("Guide", "Features"),
+    "scripts/manual/guide/how-it-works.md": ("Guide", "How it works"),
     "scripts/manual/guide/backup.md": ("Guide", "Backup"),
     "scripts/manual/guide/restore.md": ("Guide", "Restore"),
     "scripts/manual/guide/guarantees.md": ("Guide", "Guarantees"),
@@ -75,10 +76,14 @@ def page(source):
     return Path(source).stem.lower() + ".html"
 
 
-def diagram(source):
-    if source in TECHNICAL or Path(source).stem in ("introduction", "backup", "restore"):
-        return f"scripts/manual/figures/{Path(source).stem.lower()}.svg"
-    return None
+def diagrams(source):
+    if source == "scripts/manual/guide/how-it-works.md":
+        names = ("block-reuse", "reconstruction", "check-levels")
+    elif source in TECHNICAL or Path(source).stem in ("introduction", "backup", "restore"):
+        names = (Path(source).stem.lower(),)
+    else:
+        return ()
+    return tuple(f"scripts/manual/figures/{name}.svg" for name in names)
 
 
 def relative(source, link):
@@ -110,14 +115,13 @@ class Chapter(mistune.HTMLRenderer):
         self.sections = []
         self.source = source
         self.api_types = api_types
-        self.diagram = diagram(source)
-        self.has_diagram = False
+        self.pending_diagrams = set(diagrams(source))
 
     def image(self, text, url, title=None):
         url = relative(self.source, url)
-        if url != self.diagram or self.has_diagram or not text.strip() or not title:
-            raise ValueError(f"expected one labeled diagram at {self.diagram}")
-        self.has_diagram = True
+        if url not in self.pending_diagrams or not text.strip() or not title:
+            raise ValueError(f"{self.source}: unexpected, repeated or unlabeled diagram {url}")
+        self.pending_diagrams.remove(url)
         path = "text/" + url
         image = super().image(text, path)
         return (f'<figure><a href="{path}">{image}</a>'
@@ -235,8 +239,8 @@ def render(source, markdown, api_types):
     # Mistune emits inline styles for aligned table cells. Keep the offline
     # policy strict and put the corresponding rules in the local stylesheet.
     body = convert(markdown).replace('style="text-align:right"', 'class="numeric"')
-    if renderer.diagram and not renderer.has_diagram:
-        raise ValueError(f"{source}: missing diagram")
+    if renderer.pending_diagrams:
+        raise ValueError(f"{source}: missing diagrams {sorted(renderer.pending_diagrams)}")
     if source == "GUARANTEES.md":
         body = guarantee_matrix(body)
     if source == "DEPENDENCIES.md":
@@ -330,8 +334,7 @@ def build():
         chapter = markdown.partition("<!-- end of offline chapter -->")[0].rstrip() + "\n"
         files["text/" + source] = chapter.encode()
         # Preserve the Markdown's relative image links inside the ZIP.
-        path = diagram(source)
-        if path:
+        for path in diagrams(source):
             data = (ROOT / path).read_bytes()
             check_svg(data)
             files["text/" + path] = data

@@ -4,7 +4,7 @@
 
 A Rust library for encrypted, self-contained backups on disk or S3-compatible storage. Keep the repository and the original secret. You can restore or append from a fresh machine without a local database.
 
-See [Features](scripts/manual/guide/features.md) for a quick overview of what you can back up, restore and verify.
+See [Features](scripts/manual/guide/features.md) for a quick overview of what you can back up, restore and verify. [How it works](scripts/manual/guide/how-it-works.md) follows a file from its first backup to recovery after damage.
 
 CI builds and tests the library on Linux, macOS and Windows. Backup and restore use safe Rust. The disk adapter isolates the operating system calls that require `unsafe`. The [guarantee matrix](GUARANTEES.md#guarantee-matrix) distinguishes unit tests, Verus proofs and assumptions.
 
