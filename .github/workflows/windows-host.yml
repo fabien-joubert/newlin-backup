@@ -29,7 +29,8 @@ jobs:
         run: |
           host=windows-latest
           now=$(date +%s)
-          if [[ "$IDLE_AT" =~ ^[1-9][0-9]{9}$ ]] && (( IDLE_AT <= now && now - IDLE_AT <= 60 )); then
+          # Allow a small clock difference between this host and the Windows PC.
+          if [[ "$IDLE_AT" =~ ^[1-9][0-9]{9}$ ]] && (( IDLE_AT <= now + 15 && now - IDLE_AT <= 60 )); then
             host=newlin-windows-x64
           fi
           echo "host=$host" >> "$GITHUB_OUTPUT"
