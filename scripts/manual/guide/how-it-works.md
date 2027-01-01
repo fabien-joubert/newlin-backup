@@ -73,4 +73,4 @@ During a restore, Steady Backup can automatically rebuild missing pieces when en
 
 To keep using the backup, [create a repaired copy](../../../PARITY.md#repair-a-separate-copy) in a separate repository and verify it. If the history itself is broken, [salvage](../../../SALVAGE.md) can still recover individual files whose contents can be verified. You might get the book back without knowing whether the rest of the folder survived.
 
-Try it with a small folder. [Make a backup](backup.md), edit one file, back up again and [restore the first version](restore.md) to a new folder.
+Explore [seven use cases](use-cases.md) or try it with a small folder. [Make a backup](backup.md), edit one file, back up again and [restore the first version](restore.md) to a new folder.

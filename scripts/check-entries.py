@@ -16,6 +16,7 @@ import time
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 MODULES = {
+    "durability": SRC / "durability.rs",
     "gates": SRC / "preview" / "gates.rs",
     "naming": SRC / "filesystem" / "naming.rs",
     "publication": SRC / "publication.rs",
@@ -27,6 +28,7 @@ MODULES = {
     "positions": SRC / "parity" / "positions.rs",
 }
 REQUIRED = {
+    "durability": {"prepare"},
     "gates": {"allows", "release", "ready"},
     "naming": {"retry", "permitted", "publish", "retained", "distinct", "complete"},
     "publication": {"next", "exact", "classify", "publish", "install", "one_successor",
@@ -107,6 +109,14 @@ SAMPLING = [
     ("freeze first slot", "if draw < slots.len()", "if draw > 0 && draw < slots.len()"),
     ("overwrite first slot", "slots[draw as usize] = item;", "slots[0] = item;"),
 ]
+DURABILITY = [
+    ("skip recreated shard", "Some(id) if !created &&", "Some(id) if true &&"),
+    ("ignore device", "id[0] == current[0]", "true"),
+    ("ignore inode", "id[1] == current[1]", "true"),
+    ("cache failed sync", "*cached = None;", "*cached = Some(current);"),
+    ("ignore sync error", "root.sync()?;", "let _ = root.sync();"),
+    ("forget success", "*cached = Some(current);", "*cached = None;"),
+]
 PUBLICATION = [
     ("exhaust too soon", "if n == u64::MAX {", "if n >= u64::MAX - 1 {"),
     ("ignore first byte", "if a[i] != b[i] {", "if i != 0 && a[i] != b[i] {"),
@@ -148,7 +158,7 @@ POSITIONS = [
     ("reject last visit", "if used == u64::MAX", "if used >= u64::MAX - 1"),
 ]
 FAULTS = {"positions": POSITIONS, "gates": GATES, "naming": NAMING, "publication": PUBLICATION, "layout": LAYOUT, "assembly": ASSEMBLY, "weights": WEIGHTS,
-          "decision": DECISION, "sampling": SAMPLING}
+          "decision": DECISION, "sampling": SAMPLING, "durability": DURABILITY}
 # Splitting precedes the verified page check. Only Rust sees the actual tail.
 TEST_ONLY = {
     "layout": [("drop tail in adapter", "check(rows, tail.len(),", "check(rows, 0,")],
@@ -164,6 +174,7 @@ CONTROL = {
     "layout": ("equivalent depth", "depth > 8", "depth >= 9"),
     "assembly": ("equivalent start", "span.start != pos", "pos != span.start"),
     "weights": ("equivalent maximum", "n > 20", "n >= 21"),
+    "durability": ("equivalent equality", "id[0] == current[0]", "current[0] == id[0]"),
 }
 
 

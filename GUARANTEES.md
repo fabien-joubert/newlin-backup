@@ -17,6 +17,7 @@ The numbers follow the [short guide](scripts/manual/guide/guarantees.md). Each l
 | 03 · Confidentiality | Outside | The proofs assume correct cryptography and protected keys. Sizes and access patterns can leak. |
 | 04 · [Repository integrity](INTEGRITY.md) | Tested | Corruption tests cover altered objects and broken links. Authentication and complete history discovery are outside Verus. |
 | 05 · [Atomic publication](PUBLICATION-PROOF.md) | Conditional | A retained, create-only journal admits one successor per position. Dependencies must be ready before the root. |
+| 05 · [Unix directory synchronization](PUBLICATION-PROOF.md#unix-directory-synchronization) | Proved | The write gate retries a failed root sync and reuses a success only for a matching device and inode with no reported creation. Correct directory observations and durable OS writes remain assumptions. |
 | 06 · [Write checks](ARCHITECTURE.md#what-a-successful-operation-establishes) | Tested | Tests exercise object creation and readback. A later deletion can invalidate an earlier observation. |
 | 06 · [Root comparison](PUBLICATION-PROOF.md#what-verus-checks-in-rust) | Proved | The autonomous writer’s comparison accepts exactly equal lengths and bytes. A truthful read remains essential. |
 | 07 · [Parity](PARITY-PROOF.md) | Conditional | The reconstruction theorem requires enough distinct surviving positions, authentic inputs and the specified layout. |
