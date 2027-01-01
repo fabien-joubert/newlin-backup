@@ -23,9 +23,13 @@ defaults:
     shell: bash
 
 jobs:
+  test-host:
+    uses: ./.github/workflows/ci-hosts.yml
+
   manual:
     name: Verify the V5 manual
-    runs-on: ubuntu-24.04
+    needs: test-host
+    runs-on: ${{ needs.test-host.outputs.linux || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +76,8 @@ jobs:
 
   proofs:
     name: Verify the V5 proofs and mutation tests
-    runs-on: ubuntu-24.04
+    needs: test-host
+    runs-on: ${{ needs.test-host.outputs.linux || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +97,8 @@ jobs:
 
   dependencies:
     name: Check minimum Rust and locked dependencies
-    runs-on: ubuntu-24.04
+    needs: test-host
+    runs-on: ${{ needs.test-host.outputs.linux || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - name: Install pinned tools
@@ -108,9 +114,6 @@ jobs:
       - name: Check all targets with the declared minimum Rust
         run: cargo +1.90.0 check --locked --all-targets --features s3
 
-  test-host:
-    uses: ./.github/workflows/windows-host.yml
-
   test:
     needs: test-host
     name: Test (${{ matrix.os }})
@@ -118,7 +121,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os == 'windows-latest' && needs.test-host.outputs.host || matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'windows-latest' && needs.test-host.outputs.windows ||
+          matrix.os == 'ubuntu-24.04' && needs.test-host.outputs.linux || matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,7 +194,7 @@ jobs:
 
   restore-host:
     needs: test
-    uses: ./.github/workflows/windows-host.yml
+    uses: ./.github/workflows/ci-hosts.yml
 
   portability:
     name: Restore both foreign fixtures on ${{ matrix.os }}
@@ -198,7 +203,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os == 'windows-latest' && needs.restore-host.outputs.host || matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'windows-latest' && needs.restore-host.outputs.windows ||
+          matrix.os == 'ubuntu-24.04' && needs.restore-host.outputs.linux || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

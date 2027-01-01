@@ -1,0 +1,45 @@
+name: Select CI runners
+on:
+  workflow_call:
+    outputs:
+      windows:
+        value: ${{ jobs.select.outputs.windows }}
+      linux:
+        value: ${{ jobs.select.outputs.linux }}
+
+permissions: {}
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    # Environment variables are read at job start, including after the test matrix.
+    environment:
+      name: newlin-runner
+      deployment: false
+    outputs:
+      windows: ${{ steps.pick.outputs.windows }}
+      linux: ${{ steps.pick.outputs.linux }}
+    steps:
+      - id: pick
+        if: >-
+          github.repository == 'fabien-joubert/newlin-backup' &&
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          WINDOWS_IDLE_AT: ${{ vars.NEWLIN_WINDOWS_IDLE_AT }}
+          LINUX_IDLE_AT: ${{ vars.NEWLIN_LINUX_IDLE_AT }}
+        run: |
+          now=$(date +%s)
+          select_host() {
+            local os=$1 idle_at=$2 hosted=$3
+            # Allow for clock skew between GitHub and the PC.
+            if [[ "$idle_at" =~ ^[1-9][0-9]{9}$ ]] && (( idle_at <= now + 15 && now - idle_at <= 60 )); then
+              echo "$os=newlin-$os-x64"
+            else
+              echo "$os=$hosted"
+            fi
+          }
+          select_host windows "$WINDOWS_IDLE_AT" windows-latest >> "$GITHUB_OUTPUT"
+          select_host linux "$LINUX_IDLE_AT" ubuntu-24.04 >> "$GITHUB_OUTPUT"
