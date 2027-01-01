@@ -1,8 +1,8 @@
-Steady Backup V3 | Atomic publication
+Steady Backup V5 | Atomic publication
 
 macOS ARM64, Rust 1.95.0 and Verus 0.2026.06.07.cd03505.
 See PUBLICATION-PROOF.md for reproduction commands and assumptions.
-src/publication.rs    15 verified, 0 errors
+src/publication.rs    16 verified, 0 errors
 
 Two writers at the same journal key, five schedules per backend.
 Each row passed on Disk and on the local S3 HTTP test server.
@@ -22,19 +22,19 @@ changed input under a committed operation ID and verifies both versions.
 Mutation campaign. FAIL means the fault was rejected. Times in seconds.
 
 publication             Unit + build   Verus
-unchanged               pass  0.40s   pass  0.82s
-exhaust too soon        FAIL  0.38s   FAIL  0.85s
-ignore first byte       FAIL  0.42s   FAIL  0.76s
-lose committed row      FAIL  0.38s   FAIL  0.91s
-wrong replay result     FAIL  0.44s   FAIL  0.73s
-reuse conflicting id    FAIL  0.37s   FAIL  0.85s
-lose create failure     FAIL  0.48s   FAIL  0.80s
-ignore readback         FAIL  0.39s   FAIL  0.76s
-skip sequence           FAIL  0.36s   FAIL  0.89s
-skip parent             FAIL  0.39s   FAIL  0.77s
-ignore failed publish   FAIL  0.36s   FAIL  0.58s
-allow dirty writer      FAIL  0.21s   FAIL  0.48s
-lose new head           FAIL  0.24s   FAIL  0.46s
-block good writer       FAIL  0.23s   FAIL  0.46s
-equivalent equality     pass  0.27s   pass  0.50s
+unchanged               pass  0.32s   pass  0.77s
+exhaust too soon        FAIL  0.46s   FAIL  0.84s
+ignore first byte       FAIL  0.43s   FAIL  0.74s
+lose committed row      FAIL  0.42s   FAIL  0.72s
+wrong replay result     FAIL  0.56s   FAIL  0.73s
+reuse conflicting id    FAIL  0.45s   FAIL  0.79s
+lose create failure     FAIL  0.44s   FAIL  0.77s
+ignore readback         FAIL  0.44s   FAIL  0.67s
+skip sequence           FAIL  0.43s   FAIL  0.79s
+skip parent             FAIL  0.43s   FAIL  0.82s
+ignore failed publish   FAIL  0.43s   FAIL  0.75s
+allow dirty writer      FAIL  0.41s   FAIL  0.73s
+lose new head           FAIL  0.40s   FAIL  0.71s
+block good writer       FAIL  0.52s   FAIL  0.73s
+equivalent equality     pass  0.49s   pass  0.78s
 Expected results for 13 core faults, 0 outside the proof and one equivalent edit.

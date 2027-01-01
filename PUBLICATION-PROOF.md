@@ -4,9 +4,21 @@
 
 ![Two writers race for journal position two. The first reply is lost. After reopening, the winner is visible and the second writer can retry at position three.](scripts/manual/figures/publication-proof.svg "One shared store, two positions. A lost reply leaves the published record in place.")
 
+## First publication
+
+Let H(i) be the retained journal just before attempt i in one namespace. Initialization proposes a signed root G with sequence 1, a zero predecessor, empty indexes and no operation row. The [Verus lemma `genesis_cut`](src/publication.rs) specializes the journal transition to this case.
+
+- If H(i) is empty and the attempt reaches its exclusive installation point, H(i+1) = [G].
+- Otherwise H(i+1) = H(i). This also covers a stale initializer that observed an empty listing before another writer won.
+- For every later cut j ≥ i+1, an installed G remains H(j)[0]. The retained-prefix lemma preserves every earlier element. As the prefix now has length at least one, no later attempt based on zero can append a second genesis.
+
+The executable `install` checks the sequence and predecessor, then `publish` requires a successful create and byte-for-byte readback. A lost acknowledgement permits two outcomes, absence or durable installation. No caller can infer absence from the error alone. Reopen with the saved key before deciding how to proceed.
+
+The model assumes atomic exclusive creation and retention of published bytes. The encoding of G, signature verification, hardware flushes, namespace listings and refusal of preparation remnants are outside this lemma. Tests exercise those boundaries with store faults, process exits, S3 loopback and concurrent writers. They cannot establish physical power-loss behavior on arbitrary hardware.
+
 ## Where the backup becomes visible
 
-A V4 writer prepares the data, manifests and index pages first. It signs a root containing the next sequence number, the previous root digest and the new index roots. For an identified backup, those indexes include the operation result. **Exclusive creation of that signed root publishes the decision.** The writer reads the root back before reporting success.
+A V5 writer prepares the data, manifests and index pages first. It signs a root containing the next sequence number, the previous root digest and the new index roots. For an identified backup, those indexes include the operation result. **Exclusive creation of that signed root publishes the decision.** The writer reads the root back before reporting success.
 
 A reader following the journal sees the old prefix or that prefix extended by one whole decision at this step. Several writers can prepare objects at once. Only one byte string can occupy a given journal key in one retained namespace. A losing writer can leave unused encrypted objects.
 
@@ -52,7 +64,7 @@ Verus checks the production [prepare function](src/durability.rs) for one cache 
 
 The proof assumes the adapter locks and selects the right entry, supplies accurate creation and identity observations, and propagates errors before staging. The root and shard namespace must remain private and stable. External replacement with a recycled identity cannot be distinguished by device and inode alone. The tests simulate synchronization errors. They cannot establish physical persistence after power loss. Actual persistence depends on the operating system, filesystem and device honoring successful synchronization.
 
-For S distinct shard names, each instance uses O(S) memory and O(log(S + 1)) lookup work per write. S is at most 1,296. With stable directories and no errors, each instance needs one root synchronization per shard for this check. Confirmation of existing objects has its own synchronization rules. Read-only calls do not populate this cache. The check changes no V4 bytes.
+For S distinct shard names, each instance uses O(S) memory and O(log(S + 1)) lookup work per write. S is at most 1,296. With stable directories and no errors, each instance needs one root synchronization per shard for this check. Confirmation of existing objects has its own synchronization rules. Read-only calls do not populate this cache. The check changes no V5 bytes.
 
 ```sh
 "$VERUS" --crate-type=lib src/durability.rs
@@ -64,12 +76,12 @@ cargo test --locked --release --lib disk::durability
 
 - The disk or S3-compatible store must create atomically and exclusively, retain existing objects and return faithful reads. A reader must have access to the relevant history. A provider can hide a valid suffix. Two independent writable copies can diverge.
 - This result covers journal visibility. It does not freeze a changing input directory, ensure continued readability of old blocks, guarantee delivery of a reply or guarantee that any particular writer eventually wins.
-- The autonomous V4 path requires no external coordinator. The optional anchor has a separate pending-record protocol outside this proof. Parity, path indexes and mailbox delivery have their own completion conditions.
+- The autonomous V5 path requires no external coordinator. The optional anchor has a separate pending-record protocol outside this proof. Parity, path indexes and mailbox delivery have their own completion conditions.
 - An ID protects only the intent it identifies. Losing it, retrying with a fresh ID or repeating external side effects falls outside the at-most-once result.
 
 ## Cost and reproduction
 
-For a signed root of R bytes, the decision uses O(R) comparison time, one bounded O(R) readback buffer and O(1) control state. The journal layer requests one exclusive create and, on success, one readback. The S3 adapter can perform its own confirmation read. Opening, preparing data, checking the tip, indexing and replaying input add separate costs. No extra storage operations or V4 fields are introduced by the proofs. The history sequences exist only in Verus.
+For a signed root of R bytes, the decision uses O(R) comparison time, one bounded O(R) readback buffer and O(1) control state. The journal layer requests one exclusive create and, on success, one readback. The S3 adapter can perform its own confirmation read. Opening, preparing data, checking the tip, indexing and replaying input add separate costs. No extra storage operations or V5 fields are introduced by the proofs. The history sequences exist only in Verus.
 
 The [unit tests](src/publication_tests.rs) cover sequence exhaustion, divergent parents, replay identity and failed confirmation. The [two-writer tests](src/publication_races.rs) stop both clients just before creating the same root. They exercise an open race, a cut before creation, a lost reply, a denied read and a changed last byte on disk and through a local S3 HTTP server. The fault injection wraps the backend. The existing crash suite also terminates a real child process around writes. Neither test simulates a physical power failure.
 

@@ -1,14 +1,15 @@
 mod common;
 use common::Memory;
 use std::io::{self, Result};
-use steady_backup::{access::*, backup::*, parity::*, store::*, *};
+use steady_backup::{backup::*, parity::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[47; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[47; 32]).unwrap());
 
 #[test]
 fn configured_policy_survives_reopen_rebuild_and_replication() -> Result<()> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     assert_eq!(repo.check().unwrap().protection, ProtectionStatus::Disabled);
     repo.configure_parity(Parity::RECOMMENDED)?;
     let policy = repo.snapshot();
@@ -19,7 +20,7 @@ fn configured_policy_survives_reopen_rebuild_and_replication() -> Result<()> {
         repo.check().unwrap().protection,
         ProtectionStatus::Incomplete
     );
-    let mut reopened = Repository::open(s.clone(), KEY)?;
+    let mut reopened = Repository::open(s.clone(), &KEY)?;
     assert_eq!(reopened.parity(), Parity::Ten);
     let first = reopened.backup(&mut [Stream::new("one", &mut &b"first"[..])])?;
     assert_eq!(first.protection.unwrap().request.backup, Some(first.id));
@@ -31,16 +32,16 @@ fn configured_policy_survives_reopen_rebuild_and_replication() -> Result<()> {
     let second = reopened.backup(&mut [Stream::new("two", &mut &b"second"[..])])?;
     assert_eq!(second.protection.unwrap().request.level, Parity::Twenty);
     reopened.rebuild_indexes()?;
-    assert_eq!(Repository::open(s.clone(), KEY)?.parity(), Parity::Twenty);
+    assert_eq!(Repository::open(s.clone(), &KEY)?.parity(), Parity::Twenty);
     reopened.protect(Parity::Twenty)?;
     let dest = Memory::default();
     let (reader, report) = reopened.repair(dest.clone())?;
     assert_eq!(report.protected_through, Some(reopened.snapshot()));
     assert_eq!(reader.saved_parity()?, Parity::Twenty);
     assert_eq!(reader.check().unwrap().active, Some(Parity::Twenty));
-    let mut dest_repo = Repository::open(dest.clone(), KEY)?;
+    let mut dest_repo = Repository::open(dest.clone(), &KEY)?;
     dest_repo.configure_parity(Parity::Off)?;
-    assert_eq!(Repository::open(dest, KEY)?.parity(), Parity::Off);
+    assert_eq!(Repository::open(dest, &KEY)?.parity(), Parity::Off);
     assert_eq!(dest_repo.snapshots()?.len(), 2);
     assert_eq!(
         dest_repo.check().unwrap().protection,
@@ -52,7 +53,7 @@ fn configured_policy_survives_reopen_rebuild_and_replication() -> Result<()> {
 #[test]
 fn cancellable_backup_has_unambiguous_outcomes_and_can_resume_after_restart() -> Result<()> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let mut stop = |_| Err(io::ErrorKind::Interrupted.into());
     let result = repo.backup_with_options(
@@ -77,7 +78,7 @@ fn cancellable_backup_has_unambiguous_outcomes_and_can_resume_after_restart() ->
     let Err(BackupError::ProtectionIncomplete(failure)) = failed else {
         panic!("expected a committed backup")
     };
-    let mut repo = Repository::open(s, KEY)?;
+    let mut repo = Repository::open(s, &KEY)?;
     assert_eq!(repo.parity(), Parity::Ten);
     assert_eq!(
         repo.check().unwrap().protection,
@@ -179,7 +180,7 @@ impl WriteStore for Meter {
 #[test]
 fn discovery_cost_and_authenticated_checkpoint() -> Result<()> {
     let s = Meter::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     repo.backup(&mut [Stream::new("one", &mut &b"first"[..])])?;
     repo.set_parity(Parity::Off);
@@ -194,9 +195,9 @@ fn discovery_cost_and_authenticated_checkpoint() -> Result<()> {
     let reads = s.reset().0;
     println!("100 unprotected publications after parity, estimate {reads} object reads");
     assert!(reads <= 40);
-    let full = Repository::open(s.clone(), KEY)?;
+    let full = Repository::open(s.clone(), &KEY)?;
     let normal = s.reset().0;
-    let fast = Repository::open_since(s.clone(), KEY, checkpoint)?;
+    let fast = Repository::open_since(s.clone(), &KEY, checkpoint)?;
     let accelerated = s.reset().0;
     println!("open {normal} reads, trusted checkpoint {accelerated} reads");
     assert_eq!(fast.snapshot(), full.snapshot());
@@ -204,17 +205,17 @@ fn discovery_cost_and_authenticated_checkpoint() -> Result<()> {
     assert!(accelerated + 90 < normal);
     let mut wrong = checkpoint;
     wrong.digest[0] ^= 1;
-    assert!(Repository::open_since(s.clone(), KEY, wrong).is_err());
+    assert!(Repository::open_since(s.clone(), &KEY, wrong).is_err());
     let mut ahead = repo.snapshot();
     ahead.sequence += 1;
-    assert!(Repository::open_read_only_since(s, KEY, ahead).is_err());
+    assert!(Repository::open_read_only_since(s, &KEY, ahead).is_err());
     Ok(())
 }
 
 #[test]
 fn replication_skips_accepted_pages_and_packs_but_copies_the_delta() -> Result<()> {
     let s = Meter::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     for i in 0..20 {
         repo.backup(&mut [Stream::new("item", &mut &[i; 1024][..])])?;
@@ -251,7 +252,7 @@ fn replication_skips_accepted_pages_and_packs_but_copies_the_delta() -> Result<(
     );
     let delta_bytes = target.reset().1;
     assert!(delta_bytes > 0 && delta_bytes < previous);
-    let copy = Repository::open_read_only(target, KEY)?;
+    let copy = Repository::open_read_only(target, &KEY)?;
     let mut out = vec![];
     copy.restore((id, "extra"), &mut out)?;
     assert_eq!(out, b"delta");
@@ -289,11 +290,11 @@ impl WriteStore for Quota {
 fn out_of_space_never_loses_the_previous_snapshot_or_duplicates_a_retry() -> Result<()> {
     for cut in b"pocykbq" {
         let s = Memory::default();
-        let mut original = Repository::init(s.clone(), KEY)?;
+        let mut original = Repository::init(s.clone(), &KEY)?;
         let prior = original
             .backup(&mut [Stream::new("one", &mut &b"first"[..])])?
             .id;
-        let mut w = Repository::open(Quota(s.clone(), *cut), KEY)?;
+        let mut w = Repository::open(Quota(s.clone(), *cut), &KEY)?;
         w.set_parity(Parity::Ten);
         let op = OperationId::generate()?;
         let options = BackupOptions {
@@ -308,7 +309,7 @@ fn out_of_space_never_loses_the_previous_snapshot_or_duplicates_a_retry() -> Res
             )
             .unwrap_err();
         assert_eq!(err.cause().kind(), io::ErrorKind::StorageFull);
-        let mut fresh = Repository::open(s.clone(), KEY)?;
+        let mut fresh = Repository::open(s.clone(), &KEY)?;
         let mut bytes = vec![];
         fresh.restore((prior, "one"), &mut bytes)?;
         assert_eq!(bytes, b"first");
@@ -337,77 +338,5 @@ fn out_of_space_never_loses_the_previous_snapshot_or_duplicates_a_retry() -> Res
         assert_eq!(fresh.snapshots()?.len(), 2);
         assert!(fresh.check().unwrap().healthy());
     }
-    Ok(())
-}
-
-#[test]
-fn read_windows_020_fixture_then_extend_without_losing_grants() -> Result<()> {
-    // Public, disposable credentials and object bytes from the Windows 0.2.0 job.
-    let bytes = include_bytes!("fixtures/v3-windows-0.2.0.bin");
-    let key = Credentials::Key(bytes[..32].try_into().unwrap());
-    let reader = ReaderKey::from_secret(
-        bytes[32..64].try_into().unwrap(),
-        bytes[64..96].try_into().unwrap(),
-    )?;
-    let s = Memory::default();
-    let mut objects = &bytes[96..];
-    while let Some((&len, rest)) = objects.split_first() {
-        let (key, rest) = rest.split_at(usize::from(len));
-        let size = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
-        let (value, remaining) = rest[4..].split_at(size);
-        s.create(std::str::from_utf8(key).unwrap(), value)?;
-        objects = remaining;
-    }
-    let raw = s.0.lock().unwrap().clone();
-    let mut repo = Repository::open(s.clone(), key)?;
-    assert_eq!(repo.parity(), Parity::Ten);
-    let list = repo.snapshots()?;
-    assert_eq!(list.len(), 2);
-    assert_eq!(repo.verify_all(16, |_| Ok(()))?.snapshots(), 2);
-    // The old fixture granted access after the last protected backup.
-    assert_eq!(
-        repo.check().unwrap().protection,
-        ProtectionStatus::Incomplete
-    );
-    let mut output = vec![];
-    let info = repo.restore((list[1].id, "export"), &mut output)?;
-    assert_eq!(info.metadata, b"binary");
-    assert_eq!(output.len(), 5_000_123);
-    assert!(
-        output
-            .iter()
-            .enumerate()
-            .all(|(i, b)| *b == (i % 251) as u8)
-    );
-    assert_eq!(raw, *s.0.lock().unwrap());
-    // Reconstruct from the actual Windows parity before creating any new
-    // parity with this build. The original fixture stays unchanged.
-    let damaged = Memory::default();
-    let pack = raw.keys().find(|k| k.starts_with('p')).unwrap();
-    for (name, value) in &raw {
-        if name != pack {
-            damaged.create(name, value)?;
-        }
-    }
-    let old = Repository::open_read_only(damaged, key)?;
-    let (recovered, report) = old.repair(Memory::default())?;
-    assert!(
-        report
-            .incidents
-            .iter()
-            .any(|i| i.object == *pack && i.resolution == Resolution::Reconstructed)
-    );
-    assert_eq!(recovered.storage().get(pack)?.unwrap(), raw[pack]);
-    assert_eq!(recovered.verify_all(16, |_| Ok(()))?.snapshots(), 2);
-
-    repo.backup(&mut [Stream::new("new", &mut &b"new"[..])])?;
-    assert!(repo.check().unwrap().healthy());
-    let guest = Reader::open(s, reader)?;
-    let allowed = guest.entries(1)?;
-    assert_eq!(allowed.len(), 1);
-    assert_eq!(allowed[0].name, "report.bin");
-    let mut contents = vec![];
-    guest.restore(1, allowed[0].version, &mut contents)?;
-    assert_eq!(contents, output);
     Ok(())
 }

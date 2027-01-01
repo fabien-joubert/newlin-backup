@@ -7,7 +7,8 @@ use std::{
     path::PathBuf,
 };
 use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
-const KEY: Credentials<'static> = Credentials::Key(&[36; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[36; 32]).unwrap());
 fn save(w: &mut RepositoryWriter<impl WriteStore>, name: &str, mut bytes: &[u8]) -> Result<Id> {
     let info = w.backup_streams(&mut [Stream::new(name, &mut bytes)])?;
     Ok(w.entries(info.id)?[0].version)
@@ -41,7 +42,7 @@ impl Drop for Temp {
 #[test]
 fn old_protection_recovers_new_version_and_never_switches_snapshots() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     let first = save(&mut w, "old", b"shared bytes")?;
     let old = w.snapshot();
@@ -59,7 +60,7 @@ fn old_protection_recovers_new_version_and_never_switches_snapshots() -> Result<
         objects.retain(|name, _| !name.starts_with('k') || pages.contains(name));
     }
     let before = s.0.lock().unwrap().clone();
-    let repo = Repository::open_read_only(s.clone(), KEY)?;
+    let repo = Repository::open_read_only(s.clone(), &KEY)?;
     let mut out = vec![];
     let (info, report) = repo
         .restore_reported(recent, &mut out, None)
@@ -93,12 +94,12 @@ fn old_protection_recovers_new_version_and_never_switches_snapshots() -> Result<
 #[test]
 fn signed_sibling_directory_is_not_an_ancestor() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let v = save(&mut w, "common", b"original")?;
     let pack = keys(&s, 'p').pop().unwrap();
     let other = Memory::default();
     *other.0.lock().unwrap() = s.0.lock().unwrap().clone();
-    let mut fork = Repository::open(other.clone(), KEY)?;
+    let mut fork = Repository::open(other.clone(), &KEY)?;
     fork.set_parity(Parity::Ten);
     save(&mut fork, "branch", b"branched")?;
     save(&mut w, "main", b"not branched")?;
@@ -117,7 +118,7 @@ fn signed_sibling_directory_is_not_an_ancestor() -> Result<()> {
 fn disconnected_history_and_older_protection_are_separate_evidence() -> Result<()> {
     for budget in [0, 1] {
         let s = Memory::default();
-        let mut w = Repository::init(s.clone(), KEY)?;
+        let mut w = Repository::init(s.clone(), &KEY)?;
         w.configure_protection_cache(budget, None)?;
         w.set_parity(Parity::Ten);
         let a = save(&mut w, "report.pdf", b"correct bytes")?;
@@ -131,8 +132,8 @@ fn disconnected_history_and_older_protection_are_separate_evidence() -> Result<(
         s.0.lock().unwrap().remove(&pack).unwrap();
         s.0.lock().unwrap().remove("c0000000000000003").unwrap();
         let before = s.0.lock().unwrap().clone();
-        assert!(Repository::open_read_only(s.clone(), KEY).is_err());
-        let inventory = Salvage::open(s.clone(), KEY)?;
+        assert!(Repository::open_read_only(s.clone(), &KEY).is_err());
+        let inventory = Salvage::open(s.clone(), &KEY)?;
         assert!(inventory.issues().contains(&SalvageIssue::Disconnected(4)));
         assert_eq!(
             inventory
@@ -161,7 +162,7 @@ fn disconnected_history_and_older_protection_are_separate_evidence() -> Result<(
 #[test]
 fn scoped_inventory_crosses_a_missing_grant_without_expanding_access() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let key = ReaderKey::generate(w.snapshot().repository)?;
     let recipient = key.recipient()?;
     let a = save(&mut w, "same", b"A")?;
@@ -202,7 +203,7 @@ fn scoped_inventory_crosses_a_missing_grant_without_expanding_access() -> Result
 #[test]
 fn intact_manifest_is_not_a_complete_file_and_names_are_never_paths() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let a = save(&mut w, "../outside", b"version one")?;
     let old = keys(&s, 'p');
     let b = save(&mut w, "../outside", b"version two")?;
@@ -228,7 +229,7 @@ fn independent_index_and_bootstrap_failures_do_not_hide_good_files() -> Result<(
     let temp = Temp::new()?;
     let root = temp.0.join("objects");
     fs::create_dir(&root)?;
-    let mut writer = Repository::init(Disk::new(&root)?, KEY)?;
+    let mut writer = Repository::init(Disk::new(&root)?, &KEY)?;
     let first = save(&mut writer, "a", b"first")?;
     save(&mut writer, "middle", b"middle")?;
     let last = save(&mut writer, "b", b"last")?;
@@ -236,7 +237,7 @@ fn independent_index_and_bootstrap_failures_do_not_hide_good_files() -> Result<(
     for seq in [1, 3] {
         fs::remove_file(root.join(format!("{seq:02x}")).join(format!("c{seq:016x}")))?;
     }
-    let salvage = Salvage::open(Disk::new(&root)?, KEY)?;
+    let salvage = Salvage::open(Disk::new(&root)?, &KEY)?;
     assert!(salvage.extract(&[first], root.join("bad")).is_err());
     assert!(
         salvage
@@ -244,7 +245,6 @@ fn independent_index_and_bootstrap_failures_do_not_hide_good_files() -> Result<(
             .iter()
             .all(|e| e.result.is_ok())
     );
-    assert!(Salvage::open(Disk::new(&root)?, Credentials::Password(b"impossible")).is_err());
     Ok(())
 }
 
@@ -253,7 +253,7 @@ fn unreadable_shard_does_not_hide_unrelated_versions() -> Result<()> {
     let temp = Temp::new()?;
     let root = temp.0.join("objects");
     fs::create_dir(&root)?;
-    let mut w = Repository::init(Disk::new(&root)?, KEY)?;
+    let mut w = Repository::init(Disk::new(&root)?, &KEY)?;
     let version = save(&mut w, "survivor", b"verified")?;
     drop(w);
     let unavailable = (0..256)
@@ -261,8 +261,8 @@ fn unreadable_shard_does_not_hide_unrelated_versions() -> Result<()> {
         .find(|path| !path.exists())
         .unwrap();
     fs::write(unavailable, b"not a directory")?;
-    assert!(Repository::open_read_only(Disk::new(&root)?, KEY).is_err());
-    let inv = Salvage::open(Disk::new(&root)?, KEY)?;
+    assert!(Repository::open_read_only(Disk::new(&root)?, &KEY).is_err());
+    let inv = Salvage::open(Disk::new(&root)?, &KEY)?;
     assert!(
         inv.issues()
             .contains(&SalvageIssue::Listing(io::ErrorKind::InvalidData))
@@ -277,7 +277,7 @@ fn unreadable_tip_does_not_hide_an_earlier_recipient_decision() -> Result<()> {
     let temp = Temp::new()?;
     let root = temp.0.join("objects");
     fs::create_dir(&root)?;
-    let mut w = Repository::init(Disk::new(&root)?, KEY)?;
+    let mut w = Repository::init(Disk::new(&root)?, &KEY)?;
     let key = ReaderKey::generate(w.snapshot().repository)?;
     let version = save(&mut w, "allowed", b"verified")?;
     w.grant(&key.recipient()?, &[version])?.delivery?;
@@ -300,7 +300,7 @@ fn unreadable_tip_does_not_hide_an_earlier_recipient_decision() -> Result<()> {
 #[test]
 fn weaker_successor_does_not_clear_an_earlier_request() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Twenty);
     let mut stop = |event| match event {
         IntegrityEvent::Progress {
@@ -319,7 +319,7 @@ fn weaker_successor_does_not_clear_an_earlier_request() -> Result<()> {
     };
     let prior = failure.request;
     drop(w);
-    let mut w = Repository::open(s.clone(), KEY)?;
+    let mut w = Repository::open(s.clone(), &KEY)?;
     w.set_parity(Parity::Five);
     let receipt = w
         .backup(&mut [Stream::new("two", &mut &b"bytes"[..])])
@@ -330,7 +330,7 @@ fn weaker_successor_does_not_clear_an_earlier_request() -> Result<()> {
     assert_eq!(previous.confirmed, Parity::Off);
     assert_eq!(receipt.protection.unwrap().request.level, Parity::Five);
     drop(w);
-    let mut w = Repository::open(s, KEY)?;
+    let mut w = Repository::open(s, &KEY)?;
     let gaps = w.protection_gaps()?;
     assert_eq!(gaps.len(), 1);
     assert_eq!(Some(gaps[0].backup), prior.backup);
@@ -348,7 +348,7 @@ fn weaker_successor_does_not_clear_an_earlier_request() -> Result<()> {
 #[test]
 fn inherited_shard_loss_and_interrupted_inspection() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     save(&mut w, "first", b"bytes")?;
     let old = w.snapshot();
@@ -430,7 +430,7 @@ impl WriteStore for Count {
 fn count_actual_old_page_reads_on_hot_and_saturated_writers() -> Result<()> {
     for budget in [0, 1, 1 << 20] {
         let s = Count::default();
-        let mut w = Repository::init(s.clone(), KEY)?;
+        let mut w = Repository::init(s.clone(), &KEY)?;
         w.configure_protection_cache(budget, None)?;
         w.set_parity(Parity::Ten);
         for n in 0..10 {
@@ -465,27 +465,27 @@ fn count_actual_old_page_reads_on_hot_and_saturated_writers() -> Result<()> {
 fn persistent_cache_is_optional_bound_and_never_replaces_the_tail() -> Result<()> {
     let temp = Temp::new()?;
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.configure_protection_cache(65536, Some(&temp.0))?;
     w.set_parity(Parity::Ten);
     for _ in 0..4 {
         save(&mut w, "one", b"constant")?;
     }
     drop(w);
-    let mut again = Repository::open(s.clone(), KEY)?;
+    let mut again = Repository::open(s.clone(), &KEY)?;
     again.configure_protection_cache(65536, Some(&temp.0))?;
     save(&mut again, "two", b"second")?;
     assert_eq!(again.protection_cache_stats().local_pages, 3);
     let clone = Memory::default();
     *clone.0.lock().unwrap() = s.0.lock().unwrap().clone();
-    let mut other = Repository::open(clone, KEY)?;
+    let mut other = Repository::open(clone, &KEY)?;
     other.configure_protection_cache(65536, Some(&temp.0))?;
     save(&mut other, "three", b"third")?;
     assert_eq!(other.protection_cache_stats().local_pages, 0);
     for item in fs::read_dir(&temp.0)? {
         fs::write(item?.path(), b"corrupt")?;
     }
-    let mut fresh = Repository::open(s.clone(), KEY)?;
+    let mut fresh = Repository::open(s.clone(), &KEY)?;
     fresh.configure_protection_cache(65536, Some(&temp.0))?;
     let old = keys(&s, 'k');
     save(&mut fresh, "three", b"third")?;
@@ -504,7 +504,7 @@ fn persistent_cache_is_optional_bound_and_never_replaces_the_tail() -> Result<()
 #[test]
 fn catalog_loss_preserves_independent_versions_and_unrelated_manifest_failures() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let snapshot = w.backup_streams(&mut [
         Stream::new("one", &mut &b"survivor"[..]),
         Stream::new("two", &mut &b"neighbor"[..]),
@@ -512,7 +512,7 @@ fn catalog_loss_preserves_independent_versions_and_unrelated_manifest_failures()
     let entries = w.entries(snapshot.id)?;
     let a = entries[0].version;
     let b = entries[1].version;
-    let whole = Salvage::open(s.clone(), KEY)?;
+    let whole = Salvage::open(s.clone(), &KEY)?;
     assert_eq!(
         whole.entries().find(|e| e.version == a).unwrap().ordinal,
         Some(1)
@@ -521,7 +521,7 @@ fn catalog_loss_preserves_independent_versions_and_unrelated_manifest_failures()
     let mut found = false;
     for key in keys(&s, 'o') {
         s.0.lock().unwrap().remove(&key);
-        let inv = Salvage::open(s.clone(), KEY)?;
+        let inv = Salvage::open(s.clone(), &KEY)?;
         if inv
             .issues()
             .iter()
@@ -544,7 +544,7 @@ fn catalog_loss_preserves_independent_versions_and_unrelated_manifest_failures()
     let pack = keys(&s, 'p').pop().unwrap();
     s.0.lock().unwrap().get_mut(&pack).unwrap().pop();
     assert!(w.entries(snapshot.id).is_err());
-    let inv = Salvage::open(s, KEY)?;
+    let inv = Salvage::open(s, &KEY)?;
     assert!(
         inv.issues()
             .iter()
@@ -560,7 +560,7 @@ fn catalog_loss_preserves_independent_versions_and_unrelated_manifest_failures()
 #[test]
 fn a_cached_prefix_does_not_certify_surviving_pages() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     save(&mut w, "first", b"bytes")?;
     let old = keys(&s, 'k');
@@ -571,7 +571,7 @@ fn a_cached_prefix_does_not_certify_surviving_pages() -> Result<()> {
     assert_eq!(w.last_protection().unwrap().inherited, Some(prior));
     assert!(!w.check().unwrap_err().report.complete);
     let tmp = Temp::new()?;
-    let inv = Salvage::open(s, KEY)?;
+    let inv = Salvage::open(s, &KEY)?;
     assert!(
         inv.extract_all(tmp.0.join("verified"))?
             .iter()

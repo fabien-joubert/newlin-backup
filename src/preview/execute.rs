@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::RefCell;
 impl<S: ReadStore> RestorePlan<'_, S> {
-    /// Revalidate the destination and V4 selection, then install exclusively.
+    /// Revalidate the destination and V5 selection, then install exclusively.
     /// O(n log(n+1) + bytes) tree work with scratch, bounded file buffers.
     /// Earlier files can remain on error. Inspect individual salvage outcomes.
     pub fn execute(

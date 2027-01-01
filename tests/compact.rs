@@ -7,8 +7,10 @@ use std::{
 };
 use steady_backup::{access::*, backup::*, parity::*, recovery::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[50; 32]);
-const FRESH: Credentials<'static> = Credentials::Key(&[51; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[50; 32]).unwrap());
+static FRESH: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[51; 32]).unwrap());
 
 fn payloads(store: &Memory) -> usize {
     store.0.lock().unwrap().values().map(Vec::len).sum()
@@ -17,7 +19,7 @@ fn payloads(store: &Memory) -> usize {
 #[test]
 fn regroup_preserves_history_and_grants_and_leaves_no_orphans() -> Result<()> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let mut data = vec![0; 65536];
     for _ in 0..20 {
@@ -55,7 +57,7 @@ fn regroup_preserves_history_and_grants_and_leaves_no_orphans() -> Result<()> {
     let new = payloads(&dst);
     println!("full regroup: {old} -> {new} bytes");
     assert!(new * 10 < old * 7);
-    let mut writer = Repository::open(dst, KEY)?;
+    let mut writer = Repository::open(dst, &KEY)?;
     assert_eq!(writer.parity(), Parity::Ten);
     writer.backup(&mut [Stream::new("next", &mut &b"after"[..])])?;
     assert!(writer.check().unwrap().healthy());
@@ -65,7 +67,7 @@ fn regroup_preserves_history_and_grants_and_leaves_no_orphans() -> Result<()> {
 #[test]
 fn regroup_keeps_stronger_manual_protection_and_allows_cancellation_during_copy() -> Result<()> {
     let source = Memory::default();
-    let mut repo = Repository::init(source.clone(), KEY)?;
+    let mut repo = Repository::init(source.clone(), &KEY)?;
     for i in 0..20u8 {
         repo.add_with(&[i; 8192][..], b"", Compression::Raw)?;
     }
@@ -96,7 +98,7 @@ fn regroup_keeps_stronger_manual_protection_and_allows_cancellation_during_copy(
 #[test]
 fn retention_keeps_order_metadata_and_content_even_after_media_loss() -> Result<()> {
     let source = Memory::default();
-    let mut repo = Repository::init(source.clone(), KEY)?;
+    let mut repo = Repository::init(source.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let mut list = vec![];
     for i in 0..4 {
@@ -117,7 +119,7 @@ fn retention_keeps_order_metadata_and_content_even_after_media_loss() -> Result<
     source.0.lock().unwrap().remove(&lost);
     let before = source.0.lock().unwrap().clone();
     let dst = Memory::default();
-    let (all, full) = repo.compact_snapshots(dst.clone(), FRESH, Retention::All, Parity::Ten)?;
+    let (all, full) = repo.compact_snapshots(dst.clone(), &FRESH, Retention::All, Parity::Ten)?;
     assert!(full.integrity.healthy());
     assert_ne!(all.snapshot().repository, repo.snapshot().repository);
     assert!(
@@ -125,12 +127,12 @@ fn retention_keeps_order_metadata_and_content_even_after_media_loss() -> Result<
             .iter()
             .any(|i| i.object == lost && i.resolution == Resolution::Reconstructed)
     );
-    assert!(Repository::open(dst, KEY).is_err());
+    assert!(Repository::open(dst, &KEY).is_err());
     for keep in [
         Retention::Latest(2),
         Retention::Only(vec![list[3].id, list[2].id]),
     ] {
-        let (r, report) = repo.compact_snapshots(Memory::default(), FRESH, keep, Parity::Five)?;
+        let (r, report) = repo.compact_snapshots(Memory::default(), &FRESH, keep, Parity::Five)?;
         assert_eq!(report.omitted_snapshots, 2);
         assert!(r.snapshot_info(list[0].id).is_err());
         let new = r.snapshots()?;
@@ -156,7 +158,7 @@ fn retention_keeps_order_metadata_and_content_even_after_media_loss() -> Result<
 #[test]
 fn fail_closed_on_invalid_target_selection_or_interruption() -> Result<()> {
     let src = Memory::default();
-    let mut w = Repository::init(src.clone(), KEY)?;
+    let mut w = Repository::init(src.clone(), &KEY)?;
     let id = w
         .backup(&mut [Stream::new("item", &mut &b"content"[..])])?
         .id;
@@ -168,16 +170,16 @@ fn fail_closed_on_invalid_target_selection_or_interruption() -> Result<()> {
         Retention::Only(vec![SnapshotId([0; 32])]),
     ] {
         assert!(
-            w.compact_snapshots(target.clone(), FRESH, spec, Parity::Off)
+            w.compact_snapshots(target.clone(), &FRESH, spec, Parity::Off)
                 .is_err()
         );
     }
     assert!(
-        w.compact_snapshots(target.clone(), KEY, Retention::All, Parity::Ten)
+        w.compact_snapshots(target.clone(), &KEY, Retention::All, Parity::Ten)
             .is_err()
     );
     assert!(
-        w.compact_snapshots(src.clone(), FRESH, Retention::All, Parity::Ten)
+        w.compact_snapshots(src.clone(), &FRESH, Retention::All, Parity::Ten)
             .is_err()
     );
     assert!(w.compact(src.clone()).is_err());
@@ -186,7 +188,7 @@ fn fail_closed_on_invalid_target_selection_or_interruption() -> Result<()> {
     assert!(
         w.compact_snapshots_with_progress(
             target.clone(),
-            FRESH,
+            &FRESH,
             Retention::All,
             Parity::Ten,
             Some(&mut stop)
@@ -195,7 +197,7 @@ fn fail_closed_on_invalid_target_selection_or_interruption() -> Result<()> {
     );
     assert!(w.compact(target).is_err());
     assert_eq!(*src.0.lock().unwrap(), before);
-    let mut another = Repository::open(src, KEY)?;
+    let mut another = Repository::open(src, &KEY)?;
     another.add(io::empty(), b"")?;
     assert!(w.compact(Memory::default()).is_err());
     Ok(())
@@ -213,13 +215,13 @@ fn disk_retention_preserves_empty_dirs_and_timestamps() -> Result<()> {
         fs::write(root.join("input/data"), b"contents")?;
         fs::create_dir(root.join("objects"))?;
         fs::create_dir(root.join("new"))?;
-        let mut repo = Repository::init(Disk::new(root.join("objects"))?, KEY)?;
+        let mut repo = Repository::init(Disk::new(root.join("objects"))?, &KEY)?;
         let saved = repo.backup(&root.join("input"))?;
         assert!(repo.usage()?.bytes > 0);
         let entries = repo.entries(saved.id)?;
         let (r, report) = repo.compact_snapshots(
             Disk::new(root.join("new"))?,
-            FRESH,
+            &FRESH,
             Retention::Latest(1),
             Parity::Ten,
         )?;

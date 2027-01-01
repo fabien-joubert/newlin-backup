@@ -10,7 +10,7 @@ No. Sync tools can carry a deletion over to another device. A backup adds a snap
 
 ## Do I need the old computer or a local database?
 
-No. For an ordinary restore you need a compatible reader, the intact repository and the original password or key. For remote storage you also need permission to reach it. A cache can be lost without losing the backup.
+No. For an ordinary restore you need a compatible reader, the intact repository and the original key. For remote storage you also need permission to reach it. A cache can be lost without losing the backup.
 
 ## Can I restore on a different operating system?
 
@@ -22,21 +22,17 @@ A folder backup keeps ordinary file contents, relative names, empty subfolders a
 
 ## Can I keep only the last 30 backups?
 
-Yes. You can copy the latest 30 snapshots, or a specific selection, into a new empty repository with a fresh password or key. This creates a new history and new snapshot IDs. Reissue any reader grants you still need.
+Yes. You can copy the latest 30 snapshots, or a specific selection, into a new empty repository with a fresh key. This creates a new history and new snapshot IDs. Reissue any reader grants you still need.
 
 The original stays in place. Allow space for both copies and test the new one before retiring the old one. Deleting individual objects by hand can break several snapshots that share them.
 
-## Can I change the password?
+## Can I change the key?
 
-You can copy all user snapshots into a fresh repository under a new password. Keep the new secret separately and test a restore. The old password still opens the original copy. A new password cannot recall data someone already received.
+You can copy all user snapshots into a fresh repository under a new key. Keep the new secret separately and test a restore. The old key still opens the original copy. A new key cannot recall data someone already received.
 
 ## Can I share just one file?
 
 Yes. [Grant read access](../../../GUARANTEES.md#authority-and-access) to the specific version. The recipient uses their own key and needs access to the stored objects. Future revisions require a new grant.
-
-## Can I use an existing repository from version 0.6.0?
-
-Yes. Protocol V4 and library 0.6.0 can read and add backups to each other’s repositories without migration. V1 and V2 repositories are rejected. The [compatibility policy](../../../COMPATIBILITY.md) covers stored data. Application code may need changes when you upgrade.
 
 ## Is parity enough if I lose the drive?
 
@@ -46,4 +42,4 @@ No. The recovery pieces live with the data they protect. A lost drive or deleted
 
 [Restore a folder](restore.md) to a new location, compare it with the saved snapshot and open a few files in the application that created them. For a database, test an import. A successful test covers what you tried at that time. Repeat it periodically.
 
-V4 is still under review. Independent security review and production durability testing remain outstanding. Keep another copy of important data. See [What if…?](what-if.md) for interruptions, missing keys and damaged backups.
+V5 is still under review. Independent security review and production durability testing remain outstanding. Keep another copy of important data. See [What if…?](what-if.md) for interruptions, missing keys and damaged backups.

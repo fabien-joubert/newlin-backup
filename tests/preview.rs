@@ -7,7 +7,8 @@ use std::{
     path::PathBuf,
 };
 use steady_backup::{access::*, audit::*, backup::*, recovery::*, restore::*, *};
-const KEY: Credentials<'static> = Credentials::Key(&[47; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[47; 32]).unwrap());
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Result<Self> {
@@ -26,7 +27,7 @@ impl Drop for Temp {
 }
 fn fixture(n: usize) -> Result<(Memory, RepositoryWriter<Memory>, SnapshotId)> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     let temp = Temp::new()?;
     fs::create_dir(temp.0.join("empty"))?;
     fs::create_dir(temp.0.join("sub"))?;
@@ -150,7 +151,7 @@ fn selection_rights_and_streams() -> Result<()> {
     assert_eq!(r.logical_bytes, 6);
     run.into_plan()?.execute_stream(&mut output)?;
     assert_eq!(&output[3..], b"opaque");
-    let inventory = Salvage::open(store, KEY)?;
+    let inventory = Salvage::open(store, &KEY)?;
     let mut salvage = inventory.dry_run_extract(Some(&[v]), root.0.join("saved"), opts)?;
     assert_eq!(salvage.advance(|_| Ok(()))?.verified_files, 1);
     let PlanResult::Salvage(rows) = salvage

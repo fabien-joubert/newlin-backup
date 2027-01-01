@@ -84,7 +84,7 @@ fn rehearse(source: &Path, scratch: &Path) -> Result<()> {
     let result = (|| {
         let start = Instant::now();
         let owner = Owner::generate()?;
-        let key = Credentials::Key(owner.secret());
+        let key = &owner;
         let primary = private_child(&work)?;
         let replica = private_child(&work)?;
         let mut writer = Repository::init(Disk::new(&primary)?, key)?;

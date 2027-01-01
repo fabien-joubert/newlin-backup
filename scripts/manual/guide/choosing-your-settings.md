@@ -1,6 +1,6 @@
 # Choosing your settings
 
-For a first trial, use a small, stable folder and a private directory on a separate drive. Keep the default compression, save the password or key separately and restore the folder before trying a larger backup.
+For a first trial, use a small, stable folder and a private directory on a separate drive. Keep the default compression, save the key separately and restore the folder before trying a larger backup.
 
 ## Where should the copy live?
 
@@ -8,12 +8,11 @@ Choose [local disk](backends.md#local-disk) if you need to restore without a net
 
 Choose [S3-compatible storage](backends.md#s3-compatible-storage) if you need a remote copy. Allow for upload time, requests and the cost of downloading a full restore. A dedicated bucket or prefix keeps backup objects separate from other data.
 
-## Password or generated key?
+## Where should the owner key live?
 
-- **Password.** A practical choice when a person opens the backup. Use a long, unique password and keep a recoverable copy in a password manager.
-- **Generated key.** A good fit for a service that can retrieve a secret automatically. Store the generated key before creating the repository. Keep a separate way to retrieve it if that service goes down.
+Generate an owner key with `Owner::generate()`. Keep the seed in a protected keychain or secret manager and an independent recovery copy outside the repository. Test recovery before relying on the backup.
 
-Both choices encrypt the backup. Test access from another machine. Your S3 login and the secret that opens your backup serve different purposes.
+Your S3 login and the key that opens your backup serve different purposes.
 
 ## How much compression?
 
@@ -49,7 +48,7 @@ Keep an independent copy at every level. Parity stored alongside a backup can di
 
 These are examples to test with your own files.
 
-- **Family photos on a separate drive.** Try a password, compression off and 10% parity. Check the drive before putting it away and keep another copy elsewhere.
+- **Family photos on a separate drive.** Try an owner key, compression off and 10% parity. Check the drive before putting it away and keep another copy elsewhere.
 - **Nightly text exports to S3.** Try a generated key, level 1 and 10% parity. Have the application check each new export and rehearse a full import.
 - **A second offline archive of documents.** Try level 1 and 20% parity if the extra space is available. Verify the whole archive and test a restore on another computer.
 

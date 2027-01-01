@@ -101,7 +101,7 @@ impl Anchor {
         let Some(bytes) = self.sink.load()? else {
             return Ok(None);
         };
-        let raw = open(&self.key, b"steady-anchor-v3", &bytes)?;
+        let raw = open(&self.key, b"steady-anchor-v5", &bytes)?;
         let [location, pin, pending] = decode(&raw, 32)?;
         if location != self.location {
             return Err(invalid("wrong publication target"));
@@ -111,7 +111,7 @@ impl Anchor {
     pub fn save(&mut self, head: Snapshot, pending: &[u8]) -> Result<()> {
         let bytes = seal(
             &self.key,
-            b"steady-anchor-v3",
+            b"steady-anchor-v5",
             &encode(32, &[&self.location, &head.to_bytes(), pending]),
         )?;
         if bytes.len() > MAX_OBJECT {

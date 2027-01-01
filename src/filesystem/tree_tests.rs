@@ -22,7 +22,7 @@ impl Drop for Lab {
 fn fixture(path: &Path, names: &[&str]) -> Result<(RepositoryWriter<Disk>, SnapshotId)> {
     let store = path.join("objects");
     fs::create_dir(&store)?;
-    let mut repo = Repository::init(Disk::new(store)?, Credentials::Key(&[21; 32]))?;
+    let mut repo = Repository::init(Disk::new(store)?, &Owner::from_secret(&[21; 32])?)?;
     let (info, _) = repo.publish_snapshot(
         SnapshotKind::Tree,
         None,
@@ -260,7 +260,7 @@ fn crash_at_report_boundary() -> Result<()> {
         let root = Path::new(&path);
         let repo = Repository::open_read_only(
             Disk::new(root.join("objects"))?,
-            Credentials::Key(&[21; 32]),
+            &Owner::from_secret(&[21; 32])?,
         )?;
         let id = repo.latest()?.unwrap().id;
         let cut = env::var("STEADY_RENAME_CUT").unwrap();

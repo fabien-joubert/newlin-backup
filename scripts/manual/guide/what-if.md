@@ -2,6 +2,10 @@
 
 An error can arrive after a snapshot has been saved. Keep the original files, any backup receipt and the operation ID if you have one. Reopen the repository and check what is there before starting another backup.
 
+## The power goes out during creation
+
+Use the owner key you saved before `init` and try `Repository::open`. If the first publication succeeded, continue with that repository. If the store is empty, retry `init`. An empty subdirectory, temporary file or S3 probe counts as occupied. Preserve partial contents and choose a new empty destination. Resolve read errors before drawing any conclusion about what was saved.
+
 ## The power goes out during a backup
 
 Steady Backup writes data first, then adds a signed record that makes the new snapshot visible. Earlier snapshots stay in place as long as the storage keeps its existing data.
@@ -36,11 +40,11 @@ For a stream sent to another application, discard the entire failed output and s
 
 ## My computer is gone
 
-If the repository survived elsewhere, use a compatible application on another machine. Supply the original password or key and, for S3, storage access. [Restore to a new folder](restore.md) and check the result. Losing the only drive containing both the source and its backup can mean losing both.
+If the repository survived elsewhere, use a compatible application on another machine. Supply the original key and, for S3, storage access. [Restore to a new folder](restore.md) and check the result. Losing the only drive containing both the source and its backup can mean losing both.
 
-## I lose my password or key
+## I lose my key
 
-There is no password reset. Look for an independent copy of the secret. An existing reader may still be able to recover versions they were granted. Without a usable secret, the encrypted contents can remain unreadable even if every stored piece is intact.
+There is no key reset. Look for an independent copy of the secret. An existing reader may still be able to recover versions they were granted. Without a usable secret, the encrypted contents can remain unreadable even if every stored piece is intact.
 
 ## A block shared by several backups is damaged
 

@@ -1,7 +1,7 @@
 use super::*;
 use std::io::{BufWriter, Write};
 
-/// Policy for automatic tree destinations. No effect on V4 or explicit files.
+/// Policy for automatic tree destinations. No effect on V5 or explicit files.
 #[derive(Clone, Debug)]
 pub struct TreeRestoreOptions {
     /// Byte ceiling per metadata buffer (sort, shared queues, active batch).
@@ -187,7 +187,7 @@ impl<'a> Journal<'a> {
         } else {
             "directory"
         };
-        // V4 path components exclude control characters, quotes and backslashes.
+        // V5 path components exclude control characters, quotes and backslashes.
         // Generated components must satisfy the same JSON string invariant.
         if [&e.name[..], to]
             .iter()

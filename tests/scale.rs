@@ -19,7 +19,7 @@ fn large_stream_snapshot() -> Result<()> {
     ));
     fs::create_dir(&path)?;
     let path = Scratch(path);
-    let key = Credentials::Key(owner.secret());
+    let key = &owner;
     let mut repo = Repository::init(Disk::new(&path.0)?, key)?;
     let names: Vec<_> = (0..32_769).map(|i| format!("export-{i}")).collect();
     let payloads: Vec<_> = (0u64..1024).map(u64::to_be_bytes).collect();
@@ -283,7 +283,7 @@ fn two_million_protected_files() -> Result<()> {
     const COUNT: usize = 2_000_000;
     const BATCH: usize = 100_000;
     let owner = Owner::generate()?;
-    let key = Credentials::Key(owner.secret());
+    let key = &owner;
     let path = std::env::temp_dir().join(format!(
         "steady-large-{}",
         libsodium_rs::utils::bin2hex(&owner.identity()?)

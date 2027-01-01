@@ -20,23 +20,23 @@ The normal opener requires the journal link. Salvage authenticates publication 4
 
 ## Build the inventory
 
-Use a reader that includes the salvage API. The stored records remain compatible with library 0.6.0. No previous machine state, writer, or cache is required.
+No previous machine state, writer, or cache is required.
 
-| Credentials | Entry point | Recovery scope |
+| Key | Entry point | Recovery scope |
 | --- | --- | --- |
-| Owner password or raw owner key | `Salvage::open(store, credentials)` | Signed private indexes and protection directories |
+| Owner key | `Salvage::open(store, &owner)` | Signed private indexes and protection directories |
 | Global read key | `Salvage::from_view(store, view_key)` | Same read scope without publishing authority |
 | Recipient key | `Salvage::restricted(store, reader_key)` | That recipient's validated deliveries only |
 | Recipient key and an ordinal bound | `Salvage::restricted_through(store, reader_key, last)` | Probe through `last` without listing the store |
 
-A password needs the signed unlock envelope. If the primary and all bootstrap copies are lost, the password alone cannot supply the owner key. A raw key or an existing global view key can still identify and authenticate surviving publications.
+The owner key or an existing view key can identify and authenticate surviving publications even if all genesis copies are lost. Treat every extraction as partial until checked.
 
 ```rust,no_run
-use steady_backup::{Credentials, Disk, recovery::Salvage};
+use steady_backup::{Owner, Disk, recovery::Salvage};
 use std::{io::Result, path::Path};
 
-fn inspect(objects: &Path, password: &[u8]) -> Result<Salvage<Disk>> {
-    let inventory = Salvage::open(Disk::new(objects)?, Credentials::Password(password))?;
+fn inspect(objects: &Path, owner: &Owner) -> Result<Salvage<Disk>> {
+    let inventory = Salvage::open(Disk::new(objects)?, owner)?;
     for issue in inventory.issues() {
         eprintln!("{issue:?}");
     }

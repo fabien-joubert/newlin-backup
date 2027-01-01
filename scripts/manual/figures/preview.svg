@@ -13,7 +13,7 @@
   <rect x="455" y="14" width="160" height="131" rx="9" fill="#fff" stroke="#89a69c"/>
   <g text-anchor="middle">
     <text x="95" y="64">Signed index</text>
-    <text x="95" y="159">V4 manifests</text>
+    <text x="95" y="159">V5 manifests</text>
     <text x="135" y="110" fill="#924116" font-size="14">if lost</text>
     <g fill="#fff">
       <path d="m304 55 9 9 19-21" fill="none" stroke="#a9e3ce" stroke-width="4"/>

@@ -11,7 +11,8 @@ use std::{
 };
 use steady_backup::{access::*, audit::*, backup::*, parity::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[45; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[45; 32]).unwrap());
 fn options(level: AuditLevel) -> AuditOptions {
     AuditOptions {
         level,
@@ -47,7 +48,7 @@ fn pack(mem: &Memory) -> String {
 #[test]
 fn targets_history_rights_and_sampling() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let v = repo.add(&b"shared"[..], b"standalone")?;
     let empty = repo.add(&b""[..], b"")?;
     let id = repo
@@ -151,7 +152,7 @@ fn targets_history_rights_and_sampling() -> Result<()> {
 #[test]
 fn same_size_corruption_and_loss_simulation() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let v = repo.add(&b"data"[..], b"")?;
     repo.protect(Parity::Twenty)?;
     let simulation = AuditOptions {
@@ -215,7 +216,7 @@ fn same_size_corruption_and_loss_simulation() -> Result<()> {
 #[test]
 fn restart_in_file_and_reject_wrong_campaign() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let mut random = 7u64;
     let data: Vec<_> = (0..(10 << 20))
         .map(|_| {
@@ -251,7 +252,7 @@ fn restart_in_file_and_reject_wrong_campaign() -> Result<()> {
     let mut last = 0;
     let mut inside = 0;
     for _ in 0..1000 {
-        let view = Repository::open_read_only(mem.clone(), KEY)?;
+        let view = Repository::open_read_only(mem.clone(), &KEY)?;
         let r = view.audit_pass(file, opt, &dir.0, budget)?;
         total += r.traffic.bytes;
         assert!(r.traffic.gets + r.traffic.ranges <= 1);
@@ -280,7 +281,7 @@ fn restart_in_file_and_reject_wrong_campaign() -> Result<()> {
     let other = Memory::default();
     *other.0.lock().unwrap() = mem.0.lock().unwrap().clone();
     assert!(
-        Repository::open_read_only(other, KEY)?
+        Repository::open_read_only(other, &KEY)?
             .audit_pass(file, opt, &dir.0, budget)
             .is_err()
     );
@@ -292,7 +293,7 @@ fn restart_in_file_and_reject_wrong_campaign() -> Result<()> {
 #[test]
 fn disk_inventory_and_overlapping_state() -> Result<()> {
     let dir = Temp::new()?;
-    let mut repo = Repository::init(Disk::new(&dir.0)?, KEY)?;
+    let mut repo = Repository::init(Disk::new(&dir.0)?, &KEY)?;
     let v = repo.add(&b"abc"[..], b"")?;
     let store = Disk::new(&dir.0)?;
     store.create(&format!("p{}", "0".repeat(64)), b"orphan")?;
@@ -319,7 +320,7 @@ fn disk_inventory_and_overlapping_state() -> Result<()> {
 #[test]
 fn historical_roots_and_exact_pin() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     for x in 0..8 {
         repo.add(&[x][..], b"")?;
     }
@@ -353,7 +354,7 @@ fn historical_roots_and_exact_pin() -> Result<()> {
 #[test]
 fn sample_resumes_without_replacing_failed_draws() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     for value in 0..12 {
         repo.add(&[value][..], b"")?;
     }
@@ -392,7 +393,7 @@ fn sample_resumes_without_replacing_failed_draws() -> Result<()> {
 fn fresh_process_resumes_with_no_network_prefix() -> Result<()> {
     if let Some(dir) = std::env::var_os("STEADY_AUDIT_RESTART_TEST") {
         let path = PathBuf::from(dir);
-        let repo = Repository::open_read_only(Disk::new(path.join("objects"))?, KEY)?;
+        let repo = Repository::open_read_only(Disk::new(path.join("objects"))?, &KEY)?;
         let version = repo.entries(repo.latest()?.unwrap().id)?[0].version;
         let r = repo.audit_pass(
             T::File(version),
@@ -411,7 +412,7 @@ fn fresh_process_resumes_with_no_network_prefix() -> Result<()> {
     let progress = dir.0.join("progress");
     fs::create_dir(&objects)?;
     fs::create_dir(&progress)?;
-    let mut repo = Repository::init(Disk::new(&objects)?, KEY)?;
+    let mut repo = Repository::init(Disk::new(&objects)?, &KEY)?;
     let bytes: Vec<_> = (0..12)
         .flat_map(|i| std::iter::repeat_n(i, 1 << 20))
         .collect();
@@ -466,12 +467,12 @@ fn last_block_failure_survives_restart() -> Result<()> {
         }
     }
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let bytes: Vec<_> = (0..12)
         .flat_map(|i| std::iter::repeat_n(i, 1 << 20))
         .collect();
     let id = repo.add(bytes.as_slice(), b"")?;
-    let spy = Repository::open_read_only(Probe(mem.clone(), Default::default()), KEY)?;
+    let spy = Repository::open_read_only(Probe(mem.clone(), Default::default()), &KEY)?;
     let last = spy.audit(
         T::FileBlock {
             version: id,
@@ -494,7 +495,7 @@ fn last_block_failure_survives_restart() -> Result<()> {
     assert_eq!(r.status, Paused);
     assert!(r.staged_bytes > 0);
     mem.0.lock().unwrap().get_mut(&key).unwrap()[off] ^= 1;
-    let reopened = Repository::open_read_only(mem, KEY)?;
+    let reopened = Repository::open_read_only(mem, &KEY)?;
     let error = reopened.audit_pass(
         T::File(id),
         options(Integrity),
@@ -532,7 +533,7 @@ fn recovered_genesis_is_visible_at_exact_pin() -> Result<()> {
 #[test]
 fn repository_progress_and_source_damage_are_independent() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     repo.add(&b"first"[..], b"")?;
     repo.add(&b"second"[..], b"")?;
     repo.protect(Parity::Ten)?;
@@ -579,7 +580,7 @@ fn repository_progress_and_source_damage_are_independent() -> Result<()> {
 #[test]
 fn navigation_damage_and_unrelated_manifest_are_scoped() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     repo.add(&b"outside"[..], b"")?;
     let name = pack(&mem);
     let id = repo
@@ -615,7 +616,7 @@ fn navigation_damage_and_unrelated_manifest_are_scoped() -> Result<()> {
 #[test]
 fn reconstructed_pack_can_be_evicted_before_its_manifest() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     // Exceed both the four-pack window and the two reconstruction slots.
     // One damaged member per separately protected append remains decodable.
     let mut damaged = Vec::new();
@@ -663,7 +664,7 @@ fn reconstructed_pack_can_be_evicted_before_its_manifest() -> Result<()> {
 #[test]
 fn empty_population_and_missing_sample_are_never_redrawn() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let opts = AuditOptions::sample(3);
     let empty = repo.audit(T::Repository, opts)?;
     assert_eq!(
@@ -742,10 +743,10 @@ fn first_denied_read_cannot_hide_a_later_corrupt_block() -> Result<()> {
         }
     }
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     repo.add(&b"first"[..], b"")?;
     repo.add(&b"second"[..], b"")?;
-    let read = Repository::open_read_only(Mixed(mem, AtomicBool::new(true)), KEY)?;
+    let read = Repository::open_read_only(Mixed(mem, AtomicBool::new(true)), &KEY)?;
     let report = read.audit(T::Repository, AuditOptions::sample(2))?;
     assert_eq!(report.unreadable, 2);
     assert_eq!(report.status, Incomplete(ErrorKind::PermissionDenied));
@@ -757,7 +758,7 @@ fn first_denied_read_cannot_hide_a_later_corrupt_block() -> Result<()> {
 #[test]
 fn progress_is_bound_to_directory_and_scope_and_never_extends_a_grant() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let private = repo.add(&b"owner"[..], b"")?;
     let shared = repo.add(&b"shared"[..], b"")?;
     let key = ReaderKey::generate(repo.snapshot().repository)?;

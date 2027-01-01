@@ -250,7 +250,7 @@ impl<'a, S: ReadStore> Catalog<'a, S> {
                         continue;
                     }
                     let mut row = item(rank, e, marker)?;
-                    // This suffix is private to the encrypted restore sort. V4
+                    // This suffix is private to the encrypted restore sort. V5
                     // manifests already authenticate it. Never take it from an index.
                     if self.digests {
                         row.0.reserve_exact(32);

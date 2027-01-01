@@ -2,7 +2,7 @@
     "fastcdc": "Split files at content-defined boundaries so edits can reuse unchanged blocks.",
     "libc": "Publish files without replacing existing names on Linux and macOS.",
     "libsodium-rs": "Provide random bytes, key derivation, encryption, hashing, signatures and key encapsulation.",
-    "minicbor": "Encode and check the small, deterministic CBOR records used by V4.",
+    "minicbor": "Encode and check the small, deterministic CBOR records used by V5.",
     "rustix": "Read Unix filesystem allocation units, available space and inode counts without creating files.",
     "rusty-s3": "Sign S3 requests and parse XML listings.",
     "ureq": "Send synchronous HTTPS requests using the system trust store.",

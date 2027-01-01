@@ -54,7 +54,7 @@ impl<S: ReadStore> Repository<S> {
         .map_err(|e| e.cause)
     }
 
-    /// Recheck each existing file against its V4 manifest. Emit synchronous
+    /// Recheck each existing file against its V5 manifest. Emit synchronous
     /// entry outcomes. An observer error stops the pass and leaves completed
     /// files for another attempt. Supply an unused custom report path per pass.
     /// O(n log(n+1) + bytes checked and restored) at bounded path lengths,

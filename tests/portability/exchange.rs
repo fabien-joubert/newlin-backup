@@ -11,7 +11,7 @@ fn sample() -> Vec<u8> {
 }
 
 pub(super) fn fixture() -> PathBuf {
-    PathBuf::from(env::var_os("STEADY_FIXTURE_V3").expect("disposable fixture directory"))
+    PathBuf::from(env::var_os("STEADY_FIXTURE_V5").expect("disposable fixture directory"))
 }
 
 #[test]
@@ -25,10 +25,7 @@ fn write() -> Result<()> {
     fs::create_dir(path.join("objects"))?;
     let owner = Owner::generate()?;
     fs::write(path.join("synthetic-secret"), owner.secret())?;
-    let mut repo = Repository::init(
-        Disk::new(path.join("objects"))?,
-        Credentials::Key(owner.secret()),
-    )?;
+    let mut repo = Repository::init(Disk::new(path.join("objects"))?, &owner)?;
     repo.set_parity(Parity::RECOMMENDED);
     let tree = repo.backup_tree(&source)?;
     assert_eq!(
@@ -54,7 +51,7 @@ fn write() -> Result<()> {
         path.join("reader"),
         [owner.identity()?, *key.secret()].as_flattened(),
     )?;
-    // Only the synthetic credentials travel with the object directory.
+    // Only the synthetic keys travel with the object directory.
     fs::remove_dir_all(source)?;
     Ok(())
 }
@@ -64,7 +61,7 @@ fn write() -> Result<()> {
 fn read() -> Result<()> {
     let path = fixture();
     let key = fs::read(path.join("synthetic-secret"))?.try_into().unwrap();
-    let open = || Repository::open(Disk::new(path.join("objects"))?, Credentials::Key(&key));
+    let open = || Repository::open(Disk::new(path.join("objects"))?, &Owner::from_secret(&key)?);
     let mut repo = open()?;
     assert!(repo.check_integrity(None).map_err(|e| e.cause)?.healthy());
     let snapshots = repo.snapshots()?;

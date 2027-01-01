@@ -25,7 +25,7 @@ pub enum DryRunLevel {
     /// Prefer the signed navigation index. Availability of payloads is unknown.
     #[default]
     Fast,
-    /// Authenticate the selected V4 manifests.
+    /// Authenticate the selected V5 manifests.
     Metadata,
     /// Decode to a sink, checking each complete length and digest.
     Full,

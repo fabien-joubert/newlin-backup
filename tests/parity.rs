@@ -10,7 +10,8 @@ use std::{
 };
 use steady_backup::{access::*, backup::*, browse::*, parity::*, recovery::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[21; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[21; 32]).unwrap());
 fn save(w: &mut RepositoryWriter<impl WriteStore>, mut bytes: &[u8]) -> Result<SnapshotInfo> {
     w.backup_streams(&mut [Stream::new("one", &mut bytes)])
 }
@@ -35,7 +36,7 @@ fn damage(s: &Memory, key: &str) {
 #[test]
 fn active_at_backup_and_singleton_cost() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     assert_eq!(w.parity(), Parity::Off);
     let id = save(&mut w, b"pre-existing")?.id;
     let v = w.entries(id)?[0].version;
@@ -92,7 +93,8 @@ fn active_at_backup_and_singleton_cost() -> Result<()> {
 
 #[test]
 fn opening_repairs_genesis_tip_and_index_without_writes() -> Result<()> {
-    for key in [KEY, Credentials::Password(b"disposable test password")] {
+    {
+        let key = &KEY;
         let s = Memory::default();
         let mut w = Repository::init(s.clone(), key)?;
         save(&mut w, b"first")?;
@@ -136,7 +138,7 @@ fn opening_repairs_genesis_tip_and_index_without_writes() -> Result<()> {
         assert!(copy.check_integrity(None).unwrap().healthy());
         assert_eq!(copy.verify()?, 2);
         let foreign = Memory::default();
-        Repository::init(foreign.clone(), Credentials::Key(&[8; 32]))?;
+        Repository::init(foreign.clone(), &Owner::from_secret(&[8; 32])?)?;
         s.0.lock().unwrap().insert(
             keys(&foreign, 'c')[0].replace('c', "b"),
             foreign.get("c0000000000000001")?.unwrap(),
@@ -157,7 +159,7 @@ fn failures_do_not_mask_source_or_overwrite_destination() -> Result<()> {
         }
     }
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     let info = save(&mut w, b"data")?;
     let v = w.entries(info.id)?[0].version;
@@ -188,7 +190,7 @@ fn failures_do_not_mask_source_or_overwrite_destination() -> Result<()> {
 #[test]
 fn increase_replicates_without_new_publication_and_keeps_old_groups() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let mut ids = Vec::new();
     for i in 0..20u8 {
         ids.push(save(&mut w, &[i; 90])?.id);
@@ -241,13 +243,13 @@ fn increase_replicates_without_new_publication_and_keeps_old_groups() -> Result<
             .any(|i| i.resolution == Resolution::Reconstructed)
     );
     for level in [Parity::Fifteen, Parity::Twenty] {
-        let mut writer = Repository::open(copy.clone(), KEY)?;
+        let mut writer = Repository::open(copy.clone(), &KEY)?;
         let before = keys(&copy, 'y');
         writer.protect(level)?;
         assert!(keys(&copy, 'y').len() > before.len());
         assert_eq!(writer.snapshot(), head);
     }
-    let mut writer = Repository::open(copy.clone(), KEY)?;
+    let mut writer = Repository::open(copy.clone(), &KEY)?;
     let strong = keys(&copy, 'y');
     writer.set_parity(Parity::Off);
     let unchanged = writer.estimate_protection(Parity::Off)?;
@@ -306,7 +308,7 @@ fn every_creation_boundary_can_resume_without_input_or_duplicate_backup() -> Res
                 n: Arc::new(AtomicUsize::new(cut)),
                 after,
             };
-            let mut w = Repository::init(fault, KEY)?;
+            let mut w = Repository::init(fault, &KEY)?;
             w.set_parity(Parity::Ten);
             let op = OperationId::generate()?;
             let retry = |w: &mut RepositoryWriter<Fault>| {
@@ -326,7 +328,7 @@ fn every_creation_boundary_can_resume_without_input_or_duplicate_backup() -> Res
             let info = w.latest()?.unwrap();
             assert_eq!(request.backup, Some(info.id));
             drop(w);
-            let mut w = Repository::open(s.clone(), KEY)?;
+            let mut w = Repository::open(s.clone(), &KEY)?;
             let mut changed = request;
             changed.level = Parity::Five;
             assert!(w.resume_protection(changed).is_err());
@@ -356,7 +358,7 @@ fn every_creation_boundary_can_resume_without_input_or_duplicate_backup() -> Res
 #[test]
 fn damage_to_redundancy_is_detected_even_if_data_is_intact() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     let id = save(&mut w, b"ok")?.id;
     for kind in ['q', 'k', 'b', 'y'] {
@@ -391,7 +393,7 @@ fn disk_tree_preserves_empty_dirs_and_does_not_overwrite() -> Result<()> {
         fs::create_dir_all(source.join("empty"))?;
         fs::create_dir(&objects)?;
         fs::write(source.join("text"), b"contents")?;
-        let mut w = Repository::init(Disk::new(&objects)?, KEY)?;
+        let mut w = Repository::init(Disk::new(&objects)?, &KEY)?;
         w.set_parity(Parity::Ten);
         let id = w.backup_tree(&source)?.id;
         drop(w);
@@ -403,7 +405,7 @@ fn disk_tree_preserves_empty_dirs_and_does_not_overwrite() -> Result<()> {
                 }
             }
         }
-        let repo = Repository::open_read_only(Disk::new(&objects)?, KEY)?;
+        let repo = Repository::open_read_only(Disk::new(&objects)?, &KEY)?;
         let out = path.join("restore");
         let (_, report) = repo.restore_reported(id, &out, None).unwrap();
         assert_eq!(report.incidents.len(), 1);
@@ -477,7 +479,7 @@ fn exact_pin_needs_no_listing_and_rejects_the_wrong_digest() -> Result<()> {
         }
     }
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_parity(Parity::Ten);
     let id = save(&mut w, b"verified")?.id;
     let head = w.snapshot();
@@ -506,7 +508,7 @@ fn sample(len: usize, mut n: u64) -> Vec<u8> {
 #[test]
 fn corrupted_late_extent_never_replays_output() -> Result<()> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     let data = sample(9 * 1024 * 1024 + 3, 42);
     repo.set_parity(Parity::Ten);
     let id = repo
@@ -539,7 +541,7 @@ fn old_request_cannot_be_redirected_to_a_later_or_foreign_backup() -> Result<()>
             n: Arc::new(AtomicUsize::new(1)),
             after: false,
         },
-        KEY,
+        &KEY,
     )?;
     repo.set_parity(Parity::Five);
     let failure = save(&mut repo, b"older").unwrap_err();
@@ -549,7 +551,7 @@ fn old_request_cannot_be_redirected_to_a_later_or_foreign_backup() -> Result<()>
         .downcast_ref::<ProtectionError>()
         .unwrap()
         .request;
-    let mut fresh = Repository::open(s.clone(), KEY)?;
+    let mut fresh = Repository::open(s.clone(), &KEY)?;
     assert_eq!(fresh.parity(), Parity::Five);
     fresh.set_parity(Parity::Off);
     save(&mut fresh, b"newer")?;
@@ -561,7 +563,7 @@ fn old_request_cannot_be_redirected_to_a_later_or_foreign_backup() -> Result<()>
         fresh.check_integrity(None).unwrap().protected_through,
         Some(req.snapshot)
     );
-    let mut foreign = Repository::init(Memory::default(), Credentials::Key(&[6; 32]))?;
+    let mut foreign = Repository::init(Memory::default(), &Owner::from_secret(&[6; 32])?)?;
     save(&mut foreign, b"older")?;
     assert!(foreign.resume_protection(req).is_err());
     let mut redirected = req;
@@ -582,7 +584,7 @@ fn protection_costs() -> Result<()> {
         ("near-full", 2, 15 * 1024 * 1024, false),
     ] {
         let s = Memory::default();
-        let mut repo = Repository::init(s.clone(), KEY)?;
+        let mut repo = Repository::init(s.clone(), &KEY)?;
         for i in 0..count {
             let input = if duplicate {
                 vec![42; len]
@@ -595,7 +597,7 @@ fn protection_costs() -> Result<()> {
         for p in [Parity::Five, Parity::Ten, Parity::Fifteen, Parity::Twenty] {
             let target = Memory::default();
             *target.0.lock().unwrap() = s.0.lock().unwrap().clone();
-            let mut writer = Repository::open(target.clone(), KEY)?;
+            let mut writer = Repository::open(target.clone(), &KEY)?;
             let start = Instant::now();
             let cost = writer.protect(p)?.cost;
             let build = start.elapsed();
@@ -639,7 +641,7 @@ fn transport_faults_and_denied_reads_are_not_silent() -> Result<()> {
         }
     }
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let id = save(&mut repo, b"verified")?.id;
     let v = repo.entries(id)?[0].version;
@@ -682,7 +684,7 @@ fn disk_protection_costs() -> Result<()> {
         Ok((payload, allocated))
     };
     let run = (|| -> Result<()> {
-        let mut writer = Repository::init(Disk::new(&path)?, KEY)?;
+        let mut writer = Repository::init(Disk::new(&path)?, &KEY)?;
         for i in 1..=20 {
             save(&mut writer, &sample(1024 * 1024, i))?;
         }
@@ -735,14 +737,14 @@ impl ReadStore for BadSector {
 #[test]
 fn media_errors_are_erasures_but_transport_and_access_failures_are_not() -> Result<()> {
     let store = Memory::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let id = save(&mut repo, b"valuable")?.id;
     let version = repo.entries(id)?[0].version;
     for kind in ['p', 'b', 'k', 'c', 'q', 'o', 'y'] {
         let name = keys(&store, kind).remove(0);
         let source = BadSector(store.clone(), name.clone(), None);
-        let read = Repository::open_read_only(source, KEY)?;
+        let read = Repository::open_read_only(source, &KEY)?;
         let mut out = vec![];
         read.restore(version, &mut out)?;
         assert_eq!(out, b"valuable");
@@ -761,7 +763,7 @@ fn media_errors_are_erasures_but_transport_and_access_failures_are_not() -> Resu
     ] {
         let read = Repository::open_read_only(
             BadSector(store.clone(), keys(&store, 'p').remove(0), Some(kind)),
-            KEY,
+            &KEY,
         )?;
         assert_eq!(
             read.check_file(version, None).err().unwrap().cause.kind(),
@@ -774,7 +776,7 @@ fn media_errors_are_erasures_but_transport_and_access_failures_are_not() -> Resu
 #[test]
 fn historical_pin_can_use_future_parity_without_copying_future_versions() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let id = save(&mut w, b"first")?.id;
     let earlier = w.snapshot();
     let pack = keys(&s, 'p').remove(0);
@@ -794,7 +796,10 @@ fn historical_pin_can_use_future_parity_without_copying_future_versions() -> Res
     assert_eq!(r.snapshots()?.len(), 1);
     assert_eq!(r.snapshot(), earlier);
     assert!(keys(&copy, 'q').is_empty());
-    assert_eq!(Repository::open_read_only(copy, KEY)?.snapshots()?.len(), 1);
+    assert_eq!(
+        Repository::open_read_only(copy, &KEY)?.snapshots()?.len(),
+        1
+    );
     Ok(())
 }
 
@@ -805,7 +810,7 @@ fn intermediate_protection(
     check: impl FnOnce(&Memory, ViewKey, Snapshot, Snapshot, Id) -> Result<()>,
 ) -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let id = save(&mut w, b"first")?.id;
     let version = w.entries(id)?[0].version;
     let a = w.snapshot();
@@ -909,7 +914,7 @@ fn intermediate_protection_recovers_only_pinned_history() -> Result<()> {
 #[test]
 fn intermediate_protection_excludes_unrelated_signed_branch() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let id = save(&mut w, b"common")?.id;
     let version = w.entries(id)?[0].version;
     let pack = keys(&s, 'p').remove(0);
@@ -920,7 +925,7 @@ fn intermediate_protection_excludes_unrelated_signed_branch() -> Result<()> {
 
     // The branch shares the missing pack and signing key, but it contains
     // a different publication at the requested sequence.
-    let mut branch = Repository::open(other.clone(), KEY)?;
+    let mut branch = Repository::open(other.clone(), &KEY)?;
     save(&mut branch, b"other")?;
     branch.set_parity(Parity::Ten);
     save(&mut branch, b"later")?;
@@ -940,7 +945,7 @@ fn intermediate_protection_excludes_unrelated_signed_branch() -> Result<()> {
 #[test]
 fn intermediate_protection_nested_journal_obeys_file_budget() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let id = save(&mut w, b"first")?.id;
     let version = w.entries(id)?[0].version;
     let pack = keys(&s, 'p').remove(0);
@@ -963,13 +968,13 @@ fn intermediate_protection_nested_journal_obeys_file_budget() -> Result<()> {
 #[test]
 fn intact_genesis_can_find_protection_without_bootstrap_copies() -> Result<()> {
     let s = Memory::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let id = save(&mut w, b"first")?.id;
     w.protect(Parity::Ten)?;
     for name in keys(&s, 'b') {
         lose(&s, &name);
     }
-    let r = Repository::open_read_only(s.clone(), KEY)?;
+    let r = Repository::open_read_only(s.clone(), &KEY)?;
     let rep = r.check_integrity(None).unwrap();
     assert_eq!(rep.incidents.len(), 5);
     assert_eq!(rep.protected_through, Some(w.snapshot()));
@@ -983,7 +988,7 @@ fn intact_genesis_can_find_protection_without_bootstrap_copies() -> Result<()> {
 #[test]
 fn seeded_corruption_matrix_respects_group_budget() -> Result<()> {
     let s = Memory::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     let mut versions = vec![];
     for i in 0..20u8 {
         let entry = save(&mut repo, &[i; 1024])?;
@@ -1046,7 +1051,7 @@ fn oversized_disk_object_uses_parity_without_rewriting_it() -> Result<()> {
     ));
     fs::create_dir(&path)?;
     let outcome = (|| {
-        let mut repo = Repository::init(Disk::new(&path)?, KEY)?;
+        let mut repo = Repository::init(Disk::new(&path)?, &KEY)?;
         repo.set_parity(Parity::Ten);
         let saved = save(&mut repo, b"valuable")?;
         drop(repo);
@@ -1065,7 +1070,7 @@ fn oversized_disk_object_uses_parity_without_rewriting_it() -> Result<()> {
             .write(true)
             .open(&packs[0])?
             .set_len(length)?;
-        let r = Repository::open_read_only(Disk::new(&path)?, KEY)?;
+        let r = Repository::open_read_only(Disk::new(&path)?, &KEY)?;
         let mut output = vec![];
         let (_, report) = r
             .restore_reported((saved.id, "one"), &mut output, None)

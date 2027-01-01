@@ -102,7 +102,7 @@ impl Inventory {
     }
 }
 
-// Catalog header and member keys are immutable in V4. In a damaged scan walk the
+// Catalog header and member keys are immutable in V5. In a damaged scan walk the
 // surviving signed index branches and reject conflicting values for the same key.
 fn rows<S: ReadStore>(
     tree: &Tree,

@@ -8,13 +8,13 @@ Choose `Disk` for a backup you can use without a network, for example on a separ
 
 Keep the repository outside the folder you back up. Two folders on the same drive share the risk of losing that drive.
 
-On Unix, a failed directory sync stops the write. You can retry even if the new folder is already visible. Steady Backup [checks the folder again](../../../PUBLICATION-PROOF.md#unix-directory-synchronization) before writing an object there. Durability still depends on the filesystem and drive honoring sync requests.
+On Unix, a failed directory sync stops the write. For an existing repository, reopen before retrying. If initial creation failed, follow the [initialization procedure](../../../GUARANTEES.md#initialization-and-recovery). Steady Backup [checks the folder again](../../../PUBLICATION-PROOF.md#unix-directory-synchronization) before writing an object there. Durability still depends on the filesystem and drive honoring sync requests.
 
 ## S3-compatible storage
 
-Choose `s3::S3` when you want a copy away from the machine. Enable the `s3` feature and dedicate a bucket or prefix to the repository. The service must support HTTPS, reliable listings, range reads and conditional creation. The library tests that a second write to the same test key is refused.
+Choose `s3::S3` when you want a copy away from the machine. Enable the `s3` feature and dedicate a bucket or prefix to the repository. The service must support HTTPS, reliable listings, range reads and conditional creation. The library tests that a second write to the same test key is refused. The probe stays in the prefix. Even a lone probe blocks another initialization.
 
-Your S3 credentials let you reach the objects. You still need the repository password or key to read the files. Keep an independent copy in case the account or bucket disappears.
+Your S3 credentials let you reach the objects. You still need the repository key to read the files. Keep an independent copy in case the account or bucket disappears.
 
 ## Why just two?
 

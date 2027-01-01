@@ -355,7 +355,7 @@ impl<S: ReadStore> Repository<S> {
         r.finish(&repo.store, result)?;
         Ok(r)
     }
-    /// Enumerate distinct block identities from the authenticated V4 index in key order.
+    /// Enumerate distinct block identities from the authenticated V5 index in key order.
     /// O(rows) plus run merging with a cursor per run. Callback errors stop the scan.
     pub fn visit_blocks(&self, mut visit: impl FnMut(Id) -> Result<()>) -> Result<()> {
         Tree::new(self, BLOCKS)?.scan(&self.store, None, |id, _| {

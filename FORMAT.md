@@ -1,20 +1,20 @@
-# Protocol V4 storage specification
+# Protocol V5 storage specification
 
-V4 freezes the encoding used by [library 0.6.0](COMPATIBILITY.md). The first integer in every record is the fixed tag `03`. Writing `04` would change authenticated data, including key derivation inputs. Reject it. For an ordered procedure use [Implementing a reader](READER.md). Compare intermediate results with the [reference vectors](VECTORS.md). The reference writer uses binary CBOR and encrypted manifests. Hex in this document is a display convention.
+The first integer in every V5 record is the fixed tag `05`. Verify canonical encoding before accepting any record. For an ordered procedure use [Implementing a reader](READER.md). Compare intermediate results with the [reference vectors](VECTORS.md).
 
-A repository is one object namespace. The journal includes both the unlock record and the encrypted snapshot catalog. No external pin, cache, index or publication state is needed for normal use. Reject V1, V2, unknown formats and occupied incomplete namespaces before preparing writes. There is no conversion path. Numbers below are decimal unless stated otherwise.
+A repository occupies one object namespace. The journal includes the encrypted snapshot catalog. No external pin, cache, index or publication state is needed for normal use. Reject unknown formats and occupied incomplete namespaces before preparing writes. Numbers below are decimal unless stated otherwise.
 
 ## Encoding and addressing
 
-Write `R(k, ...)` for a definite CBOR array containing the unsigned integers 3 and k followed by definite byte strings in the given order. Use the shortest possible headers. Nested records are encoded into byte strings first. No additional fields, trailing data, indefinite lengths or platform-sized integers are accepted. Integers inside strings are big-endian. Sequence numbers, offsets, logical ends and lengths occupy eight bytes unless a field explicitly specifies another width. The object and record bound is 16 MiB.
+Write `R(k, ...)` for a definite CBOR array containing the unsigned integers 5 and k followed by definite byte strings in the given order. Use the shortest possible headers. Nested records are encoded into byte strings first. No additional fields, trailing data, indefinite lengths or platform-sized integers are accepted. Integers inside strings are big-endian. Sequence numbers, offsets, logical ends and lengths occupy eight bytes unless a field explicitly specifies another width. The object and record bound is 16 MiB.
 
 In each CBOR header the high three bits select the major type. Only types 4 (array), 0 (unsigned integer) and 2 (byte string) occur in the positions above. The low five bits encode 0 through 23 directly, or select 24, 25 or 26 for the next 1, 2 or 4 big-endian bytes. Reject other values, overlong encodings, wrong counts or widths, arithmetic overflow and reads beyond the enclosing slice. The two discriminants are unsigned 16-bit values encoded at shortest width. Fixed-width integers *inside* strings include leading zeros. Signed values use two's complement.
 
 ```text
-R(50, u64(2), u8(10)) = 84 03 18 32 48 0000000000000002 41 0a
+R(50, u64(2), u8(10)) = 84 05 18 32 48 0000000000000002 41 0a
 ```
 
-![The four array items are tag 3, kind 50, publication 2 in eight bytes and parity 10 in one byte. The array and string headers are shown in dark green.](scripts/manual/figures/format.svg "A parity policy record with zero-based byte offsets.")
+![The four array items are tag 5, kind 50, publication 2 in eight bytes and parity 10 in one byte. The array and string headers are shown in dark green.](scripts/manual/figures/format.svg "A parity policy record with zero-based byte offsets.")
 
 `H(value)` is BLAKE2b-256. A keyed invocation uses a separate 32-byte key. IDs and digests occupy 32 bytes. Stored ciphertext consists of a fresh 24-byte nonce followed by libsodium XChaCha20-Poly1305-IETF combined output, including its 16-byte authentication tag. `Seal(key, aad, bytes)` denotes this layout. A signed container is `R(2, body, signature)`, with a detached 64-byte Ed25519 signature on the encoded body.
 
@@ -35,15 +35,15 @@ Storage keys use lowercase hex. Disk objects use a directory named by the last t
 | `r` | 64 hex digits | Private keyed operation or attempt locator, or a recovery marker |
 | `i` | 64 hex digits | Optional signed navigation root, located with a view key |
 | `j` | 64 hex digits | Random object holding independently authenticated navigation ranges |
-| `v3t` | 62 hex digits | Reserved S3 probe outside signed history |
+| `v5t` | 62 hex digits | Reserved S3 probe outside signed history |
 
-The genesis key is `c0000000000000001`. Read and validate this key before any write probe. The public header selects one unlock method. A new namespace must be empty apart from recognized S3 probes. Directory contents and object listings are never proof of a complete history.
+The genesis key is `c0000000000000001`. Validate it when present before any write probe. Creating a repository requires a completely empty namespace, including the absence of leftover S3 probes. Directory contents and object listings alone cannot establish completeness.
 
-## Unlock record and discovery
+## Owner key and discovery
 
-The key mode uses the single byte `00` as the unlock record. The caller supplies the random 32-byte owner seed. The password mode generates a fresh random owner seed and stores `R(39, salt, envelope)` with a random 16-byte salt. Derive a 32-byte wrapping key using libsodium Argon2id v1.3, opslimit 3 and memlimit 67,108,864 bytes (65,536 KiB, one lane, three passes, no extra secret or associated data). These parameters are fixed for this format. Passwords are nonempty byte strings. The 72-byte envelope is `Seal(wrapping_key, R(39, public_key, salt), owner_seed)`. Compare the derived owner identity to the public key before accepting either mode.
+The caller supplies a unique, random 32-byte owner seed. Derive the public verification key and compare it to the authenticated genesis identity. The repository contains neither the owner seed nor a wrapped copy. Refuse a different identity before preparing writes.
 
-Discovery obtains the highest visible publication from disk shards or a paginated S3 list. For protected stores it also checks the separate `q` prefix. A signed protection directory can identify a missing tip. When primary genesis is absent or damaged, read the `b` copies before password unlock. Reject contradictory valid bootstrap copies. Apply the same signature, unlock and identity checks. Never store plaintext credentials in protection objects.
+Discovery obtains the highest visible publication from disk shards or a paginated S3 list. For protected stores it also checks the separate `q` prefix. A signed protection directory can identify a missing tip. When primary genesis is absent or damaged, read the `b` copies before discovery continues. Reject contradictory valid bootstrap copies. Apply the same signature and identity checks. Never store plaintext secrets in protection objects.
 
 Verify the signed and encrypted roots at every sequence from one to the discovered bound. Check the origin, predecessor digests and the absence of an unlisted immediate successor. A gap requires an authenticated reconstruction. An inconclusive read, invalid chain or unresolved gap fails. A completely hidden suffix is undetectable on a fresh machine. Journal order determines the latest backup.
 
@@ -69,7 +69,7 @@ Every new manifest, reference page and block gets an independent random key. Pos
 
 ## Publication and replay
 
-A journal position is `R(1, public_key, sequence, H(signed_root))`. The signed root body is `R(3, header, encrypted_private)`. The header is `R(4, public_key, sequence, previous_digest, H(delivery), unlock_record)`. Genesis has an all-zero previous digest and the unlock record. Later roots use an empty unlock field. The private payload is `Seal(ROOTKEY1, header, R(14, directory, delivery))`. An empty delivery is a zero-length byte string. For genesis, both fields of `R(14)` have zero length. Its plaintext is `84 03 0e 40 40`. The previous digest of publication `i > 1` is `H` of the entire stored `R(2)` at `i - 1`, including the signature. For no grant, the decision digest is `H(empty)`.
+A journal position is `R(1, public_key, sequence, H(signed_root))`. The signed root body is `R(3, header, encrypted_private)`. The header is `R(4, public_key, sequence, previous_digest, H(delivery))`. Genesis has an all-zero previous digest. The private payload is `Seal(ROOTKEY1, header, R(14, directory, delivery))`. An empty delivery is a zero-length byte string. For genesis, both fields of `R(14)` have zero length. Its plaintext is `84 05 0e 40 40`. The previous digest of publication `i > 1` is `H` of the entire stored `R(2)` at `i - 1`, including the signature. For no grant, the decision digest is `H(empty)`.
 
 A directory is `R(5, versions, blocks, rights, operations, catalog, pack_inventory)`. Each table is `R(37, search_runs, journal_changes)`. Search runs are oldest first, each a one-byte generation and a 32-byte root ID. Generations run from 0 to 21, in non-increasing order with at most seven occurrences of any generation per table. Changes contain consecutive 32-byte delta roots from this publication only. Empty runs and changes are zero-length strings. Rebuilding the indexes replays deltas in publication order and publishes fresh search checkpoints without inventing new logical rows.
 
@@ -91,7 +91,7 @@ The private pack inventory covers this publication. It is empty or starts with a
 
 Every user backup publishes one ordered set of entries in the same root as its content, catalog and optional operation outcome. A rights decision, a low-level version and an index rebuild leave the set of user backups unchanged. A snapshot ID has the publication sequence in its first eight bytes and 24 random bytes. Always compare the complete ID.
 
-Starting with 0.3.0, an optional reserved catalog key of 32 zero bytes stores `R(50, sequence, rate)`. The sequence is the explicit configuration publication and the one-byte rate is 0, 5, 10, 15 or 20. This row contributes no user snapshot. The newest user header or explicit setting selects the policy. Without either, the setting is off. Existing repositories need no rewrite. Readers predating this extension cannot interpret the explicit configuration row, so upgrade all readers before using `configure_parity`.
+An optional reserved catalog key of 32 zero bytes stores `R(50, sequence, rate)`. The sequence is the explicit configuration publication and the one-byte rate is 0, 5, 10, 15 or 20. This row contributes no user snapshot. The newest user header or explicit setting selects the policy. Without either, the setting is off.
 
 Catalog keys concatenate two unsigned 64-bit integers and 16 zero bytes. A header at `(0, sequence)` stores `R(43, snapshot_id, flags, created_unix_seconds, entry_count)`. The first byte of flags is 1 for a directory tree and 2 for streams. A protected backup appends exactly one byte containing 5, 10, 15 or 20. A single byte of flags requests no parity. This recorded intent lets a replay finish protection after losing the commit response. Only the signed protection directory confirms coverage.
 
@@ -105,16 +105,16 @@ Header and policy sequences are in `[2, journal_head]`. Stream backups require a
 
 ## Optional navigation index
 
-Navigation indexes never modify a signed publication. A reader can ignore every `i` and `j` object. These objects are outside the journal, the recovery inventory and the parity groups. Losing them costs performance. They cannot grant access, change a snapshot or establish freshness. Full verification of V4 data does not certify their availability.
+Navigation indexes never modify a signed publication. A reader can ignore every `i` and `j` object. These objects are outside the journal, the recovery inventory and the parity groups. Losing them costs performance. They cannot grant access, change a snapshot or establish freshness. Full verification of V5 data does not certify their availability.
 
 ### Binding and publication
 
-Obtain the exact publication `P` of the snapshot by following authenticated predecessors from the selected head. Use the canonical `R(1, repository, sequence, digest)` for P. Match the entire snapshot ID and read the header from the selected V4 catalog. Derive two subkeys from the wide view seed by the same KDF rule as `INDEX002`. The eight ASCII bytes `PATHIDX1` derive the encryption key E and `PATHLOC1` derive the locator key L.
+Obtain the exact publication `P` of the snapshot by following authenticated predecessors from the selected head. Use the canonical `R(1, repository, sequence, digest)` for P. Match the entire snapshot ID and read the header from the selected V5 catalog. Derive two subkeys from the wide view seed by the same KDF rule as `INDEX002`. The eight ASCII bytes `PATHIDX1` derive the encryption key E and `PATHLOC1` derive the locator key L.
 
 1. Form the private binding `A = R(1003, P, snapshot_id, u64(count), u8(kind))`. The kind is 1 for a tree and 2 for streams. Never publish A in clear.
-2. For each one-byte slot t from 0 through 31, the key is `i` followed by the lowercase hex of keyed BLAKE2b-256 over `R(1004, A, u8(t))` using L. Probe in order to the first missing key. Keep the highest verified root encountered. Invalid occupied slots can be skipped. An inconclusive read or no usable root permits fallback to V4.
+2. For each one-byte slot t from 0 through 31, the key is `i` followed by the lowercase hex of keyed BLAKE2b-256 over `R(1004, A, u8(t))` using L. Probe in order to the first missing key. Keep the highest verified root encountered. Invalid occupied slots can be skipped. An inconclusive read or no usable root permits fallback to V5.
 3. At this key check the repository signature in `R(2, body, signature)`. Require `body = R(1005, ASCII(storage_key), u8(t), ciphertext)`. Decrypt the ciphertext with E and A to get `R(1006, u8(level), link)`. The level is at most 23. An empty tree has count zero, level zero and a zero-length link. Every other root references a page.
-4. Sign only after complete membership, ordinal, descriptor, parent and uniqueness checks. Ingest can use the rows the publisher itself just committed. A rebuild resolves V4 catalog ordinals 1 through count and authenticates each manifest. Read back newly created objects, then publish the root last. A replacement takes the next free slot. If none remains, signal failure and retain V4 access. A lost create response is accepted only after exact readback and durability confirmation.
+4. Sign only after complete membership, ordinal, descriptor, parent and uniqueness checks. Ingest can use the rows the publisher itself just committed. A rebuild resolves V5 catalog ordinals 1 through count and authenticates each manifest. Read back newly created objects, then publish the root last. A replacement takes the next free slot. If none remains, signal failure and retain V5 access. A lost create response is accepted only after exact readback and durability confirmation.
 
 ### Navigation pages
 
@@ -122,11 +122,11 @@ A link is `R(1002, object_id, u32(offset), u32(length), digest)`. The object nam
 
 A page is `R(1007, u8(level), records)` of at most 65,536 plaintext bytes. Concatenate a two-byte big-endian length and that many bytes for each record. Require at least one record and no trailing data. The level must decrease by one on every edge.
 
-- Level zero holds `R(1001, u64(ordinal), version_id, u64(size), descriptor)`. Use the exact `R(41, kind, name, timestamp)` descriptor and all validation rules from the V4 manifest. Ordinals must be positive and within count. Derive the path key from the entry.
+- Level zero holds `R(1001, u64(ordinal), version_id, u64(size), descriptor)`. Use the exact `R(41, kind, name, timestamp)` descriptor and all validation rules from the V5 manifest. Ordinals must be positive and within count. Derive the path key from the entry.
 - An internal record is `R(1008, inclusive_upper_key, link)`. The last key of each child must match its upper key. Its lower boundary is exclusive and comes from the previous child or inherited lower boundary. A reader may skip subtrees whose certified intervals cannot intersect the query.
 - A tree key consists of parent path bytes, one zero byte and basename bytes. The implicit root has an empty parent path. A stream key consists of one zero byte and the complete stream name. Require strictly increasing unsigned byte order. No normalization or case folding occurs. For a directory seek its parent-prefix bytes including the separator, stopping before the prefix followed by `ff`. Validate the final count on a full walk.
 
-The signed projection proves names at publication time. For a restore, independently compare the V4 catalog row and version handle, open the authorized manifest, compare the snapshot, name, type, timestamp and size, then verify every content block, total length and final digest. An inaccessible neighboring manifest cannot change the signed path proof. Without a usable proof, authenticate the catalog or return uncertainty.
+The signed projection proves names at publication time. For a restore, independently compare the V5 catalog row and version handle, open the authorized manifest, compare the snapshot, name, type, timestamp and size, then verify every content block, total length and final digest. An inaccessible neighboring manifest cannot change the signed path proof. Without a usable proof, authenticate the catalog or return uncertainty.
 
 ### Resume tokens
 
@@ -194,13 +194,13 @@ Write and read back packs and index pages before creating the signed sequence ob
 
 ## Optional anchored publication state
 
-The low-level anchored writer additionally stores `Seal(ANCHOR02, "steady-anchor-v3", R(32, location, snapshot, pending_signed_root))`. The ASCII AAD is literal. Local location identity hashes `R(36, canonical_path_bytes, device_or_volume_u64, file_id_u64)`. S3 identity hashes the bucket base URL, a vertical bar and the prefix. This identity belongs to the publisher host and is deliberately separate from portable object data.
+The low-level anchored writer additionally stores `Seal(ANCHOR02, "steady-anchor-v5", R(32, location, snapshot, pending_signed_root))`. The ASCII AAD is literal. Local location identity hashes `R(36, canonical_path_bytes, device_or_volume_u64, file_id_u64)`. S3 identity hashes the bucket base URL, a vertical bar and the prefix. This identity belongs to the publisher host and is deliberately separate from portable object data.
 
 For this optional workflow, publish and read back dependencies first. Persist the exact next signed root in the exclusive external anchor. Create the sequence object exclusively and read it back. Advance and read back the external anchor with an empty pending field. Recovery can only finish the exact reserved root. A conflicting successor, wrong location or missing trusted state prevents writable reopening. This protocol requires a trusted non-rollback anchor. It does not elect writers or reconcile separate offline histories.
 
 ## Optional recovery state
 
-`recover_resumable` uses its own exclusive external record. The ticket is `Seal(RECVRY02, "steady-recovery-v3", R(38, snapshot, location, mode_u8))` where the snapshot is the encoded trusted pin, the location identifies the destination, and mode is 0 for `Snapshot` or 1 for `FullHistory`. Use the literal ASCII AAD. Authenticate the requested head before preparing the destination. On first use, require an empty destination, persist the ticket separately and compare its readback before enabling writes.
+`recover_resumable` uses its own exclusive external record. The ticket is `Seal(RECVRY02, "steady-recovery-v5", R(38, snapshot, location, mode_u8))` where the snapshot is the encoded trusted pin, the location identifies the destination, and mode is 0 for `Snapshot` or 1 for `FullHistory`. Use the literal ASCII AAD. Authenticate the requested head before preparing the destination. On first use, require an empty destination, persist the ticket separately and compare its readback before enabling writes.
 
 Set `digest = H(ticket)`. Create one immutable marker containing the 32 digest bytes at the key `r` followed by lowercase hex of `H(digest)`. This marker is outside signed history and is never needed for ordinary reads or replication. It carries no writer authority. A nonempty destination requires the authenticated ticket and its matching marker. Check the destination identity again when preparing a retry. The default `WriteStore::prepare_resume` calls `prepare`. An adapter with a special probe for partial namespaces must first call `RecoveryPermit::check`. The S3 adapter also checks the genesis if present and repeats the conditional create probe.
 

@@ -90,7 +90,7 @@ impl<S: ReadStore> RestoredTree<'_, S> {
 }
 
 impl<S: ReadStore> Repository<S> {
-    /// Compare a stable private directory to exact V4 snapshot names, types
+    /// Compare a stable private directory to exact V5 snapshot names, types
     /// and file bytes. Use RestoredTree::verify for plan-selected aliases.
     /// Fast hashes every paired file against its manifest. Verify streams both
     /// sides through `diff::files`. Never follows links or repairs the destination.
@@ -402,7 +402,7 @@ impl Pass<'_> {
         }
     }
 
-    // Disk-only trees can exceed V4 depth. Never recurse on the call stack.
+    // Disk-only trees can exceed V5 depth. Never recurse on the call stack.
     fn extras(&mut self, group: Directory, report: Option<&Path>) -> Result<()> {
         let mut pending = vec![group];
         while let Some(dir) = pending.last_mut() {

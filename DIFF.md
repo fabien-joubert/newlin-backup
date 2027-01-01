@@ -59,7 +59,7 @@ To reconstruct the target, copy the unchanged bytes before each left range, skip
 
 Snapshot and history comparisons take `DiffMode::Fast` by default through `DiffMode::default()`. This checks the recorded names, types, lengths and content digests from authenticated manifests. A lost block can leave those records intact.
 
-Select `DiffMode::Verify` to read and authenticate every selected version, including one-sided files. Each side uses its own credentials and recovery options. Inspect `report.left` and `report.right` for incidents, reconstructions and unresolved issues. Successful reconstruction leaves the source unchanged. See [protection and inspection](PARITY.md) for whole-store checks.
+Select `DiffMode::Verify` to read and authenticate every selected version, including one-sided files. Each side uses its own key and recovery options. Inspect `report.left` and `report.right` for incidents, reconstructions and unresolved issues. Successful reconstruction leaves the source unchanged. See [protection and inspection](PARITY.md) for whole-store checks.
 
 ## Find changed paths
 

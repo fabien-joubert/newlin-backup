@@ -55,6 +55,8 @@ const LOST_MIDDLE: usize = 15;
 const FORBIDDEN_PACK: usize = 16;
 const UNAVAILABLE_PACK: usize = 17;
 const SHORT_RANGE: usize = 18;
+const GENESIS_LOST: usize = 19;
+const GENESIS_UNCONFIRMED: usize = 20;
 impl Server {
     fn new(exclusive: bool) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -184,6 +186,8 @@ impl Server {
                                     status = 507;
                                 }
                                 if path.ends_with("abcdef0123456789")
+                                    || (matches!(scenario, GENESIS_LOST | GENESIS_UNCONFIRMED)
+                                        && path.ends_with(OBJECT))
                                     || (matches!(scenario, LOST | UNCONFIRMED)
                                         && path.ends_with("c0000000000000002"))
                                 {
@@ -207,8 +211,9 @@ impl Server {
                                 || (scenario == LOST_MIDDLE && path.ends_with("c0000000000000002"))
                             {
                                 status = 404;
-                            } else if scenario == UNCONFIRMED
-                                && path.ends_with("c0000000000000002")
+                            } else if ((scenario == UNCONFIRMED
+                                && path.ends_with("c0000000000000002"))
+                                || (scenario == GENESIS_UNCONFIRMED && path.ends_with(OBJECT)))
                                 && objects.contains_key(path)
                             {
                                 status = 503;
@@ -303,7 +308,7 @@ impl Drop for Server {
 #[test]
 fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
     let server = Server::new(true)?;
-    let mut remote = Repository::init(server.store()?, crate::Credentials::Key(&[18; 32]))?;
+    let mut remote = Repository::init(server.store()?, &Owner::from_secret(&[18; 32])?)?;
     let old = remote.backup_streams(&mut [Stream::new("one", &mut &b"abcd"[..])])?;
     let id = remote.entries(old.id)?[0].version;
     let key = ReaderKey::generate(remote.snapshot().repository)?;
@@ -313,7 +318,7 @@ fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
     let reader = Reader::open(server.store()?, key)?;
     let path = std::env::temp_dir().join(format!("diff-{}", utils::bin2hex(&crypto::random_id())));
     std::fs::create_dir(&path)?;
-    let mut local = Repository::init(Disk::new(&path)?, crate::Credentials::Key(&[19; 32]))?;
+    let mut local = Repository::init(Disk::new(&path)?, &Owner::from_secret(&[19; 32])?)?;
     let new = local.backup_streams(&mut [Stream::new("one", &mut &b"axbcd"[..])])?;
     let before = server.2.load(Ordering::SeqCst);
     let a = DiffView::Repository(&remote);
@@ -345,7 +350,7 @@ fn diff_s3_with_local_and_grants_is_read_only() -> Result<()> {
 #[test]
 fn protected_s3_reads_do_not_write_or_rollback() -> Result<()> {
     let server = Server::new(true)?;
-    let key = crate::Credentials::Key(&[65; 32]);
+    let key = &Owner::from_secret(&[65; 32])?;
     let mut repo = Repository::init(server.store()?, key)?;
     repo.set_parity(Parity::Ten);
     repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
@@ -458,31 +463,10 @@ fn deny_insecure_or_incompatible() -> Result<()> {
 }
 
 #[test]
-fn v1_refused_before_conditional_probe() -> Result<()> {
-    let server = Server::new(true)?;
-    let mut store = server.store()?;
-    let old = include_bytes!("../tests/fixtures/v1-genesis.bin");
-    store.write(OBJECT, old)?;
-    assert!(store.prepare().is_err());
-    assert!(!store.writable);
-    assert!(
-        RepositoryWriter::create(
-            server.store()?,
-            Owner::generate()?,
-            crate::anchor::TestAnchor::default()
-        )
-        .is_err()
-    );
-    assert_eq!(store.get(OBJECT)?.unwrap(), old);
-    assert_eq!(server.2.load(Ordering::Relaxed), 1);
-    Ok(())
-}
-
-#[test]
 fn s3_reopen() -> Result<()> {
-    for password in [false, true] {
+    {
         let server = Server::new(true)?;
-        crate::qualification::exercise(password, |child| {
+        crate::qualification::exercise(|child| {
             child
                 .env("STEADY_FIXTURE_BACKEND", "s3")
                 .env("STEADY_FIXTURE_ENDPOINT", server.config().endpoint)
@@ -517,12 +501,12 @@ fn live_s3() -> Result<()> {
         prefix: prefix.to_owned(),
         style: UrlStyle::Path,
     };
-    for password in [false, true] {
+    {
         let prefix = format!(
-            "steady-v3-test-{}",
+            "steady-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         );
-        crate::qualification::exercise(password, |child| {
+        crate::qualification::exercise(|child| {
             child
                 .env("STEADY_FIXTURE_BACKEND", "s3")
                 .env("STEADY_FIXTURE_ENDPOINT", &endpoint)
@@ -587,12 +571,12 @@ fn live_s3() -> Result<()> {
     };
     let fresh = || -> Result<String> {
         Ok(format!(
-            "steady-v3-test-{}",
+            "steady-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         ))
     };
     let owner = Owner::generate()?;
-    let key = crate::Credentials::Key(owner.secret());
+    let key = &owner;
     let prefix = fresh()?;
     let mut repo = Repository::init(test_store(&prefix)?, key)?;
     repo.configure_parity(Parity::Ten)?;
@@ -645,7 +629,7 @@ fn live_s3() -> Result<()> {
         assert!(count > 0);
         let requests = Arc::new(AtomicUsize::new(0));
         let prefix = format!(
-            "steady-v3-test-{}",
+            "steady-v5-test-{}",
             utils::bin2hex(&OperationId::generate()?.0)
         );
         let store = || {
@@ -664,7 +648,7 @@ fn live_s3() -> Result<()> {
             })
         };
         let owner = Owner::generate()?;
-        let key = crate::Credentials::Key(owner.secret());
+        let key = &owner;
         let mut repo = Repository::init(store()?, key)?;
         let mut stale = Repository::open(store()?, key)?;
         let mut checkpoint = repo.snapshot();
@@ -704,17 +688,9 @@ fn live_s3() -> Result<()> {
 }
 
 #[test]
-fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
+fn occupied_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
     for (name, data) in [
-        (
-            OBJECT,
-            include_bytes!("../tests/fixtures/v1-genesis.bin").as_slice(),
-        ),
-        (
-            OBJECT,
-            include_bytes!("../tests/fixtures/v2-genesis.bin").as_slice(),
-        ),
-        (OBJECT, b"unknown"),
+        (OBJECT, b"unknown".as_slice()),
         ("c0000000000000002", b"incomplete"),
         ("p0000000000000000", b"data"),
     ] {
@@ -722,28 +698,35 @@ fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
         let store = server.store()?;
         store.write(name, data)?;
         assert!(!store.is_empty()?);
-        for credentials in [
-            crate::Credentials::Key(&[3; 32]),
-            crate::Credentials::Password(b"example"),
-        ] {
-            assert!(Repository::init(server.store()?, credentials).is_err());
-            assert!(Repository::open(server.store()?, credentials).is_err());
-            assert!(Repository::open_read_only(server.store()?, credentials).is_err());
-        }
+        let owner = Owner::generate()?;
+        assert!(Repository::init(server.store()?, &owner).is_err());
+        assert!(Repository::open(server.store()?, &owner).is_err());
+        assert!(Repository::open_read_only(server.store()?, &owner).is_err());
+        assert!(
+            RepositoryWriter::create(server.store()?, owner, crate::anchor::TestAnchor::default())
+                .is_err()
+        );
+        let mut candidate = server.store()?;
+        assert!(candidate.prepare().is_err());
+        assert!(!candidate.writable);
         assert_eq!(server.2.load(Ordering::SeqCst), 1);
         assert_eq!(store.get(name)?.unwrap(), data);
     }
     let server = Server::new(true)?;
     let mut store = server.store()?;
     store.prepare()?;
-    assert!(server.store()?.is_empty()?);
-    let key = crate::Credentials::Key(&[5; 32]);
+    assert!(!server.store()?.is_empty()?);
+    let writes = server.2.load(Ordering::SeqCst);
+    assert!(Repository::init(server.store()?, &Owner::generate()?).is_err());
+    assert_eq!(server.2.load(Ordering::SeqCst), writes);
+    let server = Server::new(true)?;
+    let key = &Owner::from_secret(&[5; 32])?;
     let mut repo = Repository::init(server.store()?, key)?;
     for _ in 0..2 {
         repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
     }
     let before = server.2.load(Ordering::SeqCst);
-    assert!(Repository::open(server.store()?, crate::Credentials::Key(&[6; 32])).is_err());
+    assert!(Repository::open(server.store()?, &Owner::from_secret(&[6; 32])?).is_err());
     Repository::open(server.store()?, key)?.verify()?;
     for scenario in [TRUNCATED, LOOP, DENIED, HIDE_SECOND] {
         server.3.store(scenario, Ordering::SeqCst);
@@ -759,7 +742,7 @@ fn legacy_partial_and_denied_are_never_probed_for_writes() -> Result<()> {
 #[test]
 fn salvage_s3_scans_beyond_a_missing_publication_without_writes() -> Result<()> {
     let server = Server::new(true)?;
-    let key = crate::Credentials::Key(&[43; 32]);
+    let key = &Owner::from_secret(&[43; 32])?;
     let mut repo = Repository::init(server.store()?, key)?;
     repo.backup_streams(&mut [Stream::new("one", &mut &b"first"[..])])?;
     let b = repo.backup_streams(&mut [Stream::new("two", &mut &b"second"[..])])?;
@@ -795,7 +778,7 @@ fn salvage_s3_scans_beyond_a_missing_publication_without_writes() -> Result<()> 
 fn interrupted_s3_copy_requires_matching_permit() -> Result<()> {
     let source = Server::new(true)?;
     let target = Server::new(true)?;
-    let key = crate::Credentials::Key(&[43; 32]);
+    let key = &Owner::from_secret(&[43; 32])?;
     let mut repo = Repository::init(source.store()?, key)?;
     let info = repo.backup_streams(&mut [Stream::new("one", &mut &b"bytes"[..])])?;
     let copy = |state: &mut dyn AnchorStore| {
@@ -841,7 +824,7 @@ fn quota_failure_preserves_the_error_and_retry_checks_written_bytes() -> Result<
     for scenario in [PARITY_FULL, STORED_WITH_ERROR] {
         let server = Server::new(true)?;
         let owner = Owner::generate()?;
-        let key = crate::Credentials::Key(owner.secret());
+        let key = &owner;
         let mut repo = Repository::init(server.store()?, key)?;
         repo.set_parity(Parity::Ten);
         server.3.store(scenario, Ordering::SeqCst);
@@ -877,7 +860,7 @@ fn s3_writers_and_retry() -> Result<()> {
 fn publication_response_loss_and_conflict() -> Result<()> {
     for scenario in [LOST, UNCONFIRMED] {
         let server = Server::new(true)?;
-        let key = crate::Credentials::Key(&[42; 32]);
+        let key = &Owner::from_secret(&[42; 32])?;
         let mut repo = Repository::init(server.store()?, key)?;
         let mut concurrent = Repository::open(server.store()?, key)?;
         let id = OperationId::generate()?;
@@ -918,7 +901,7 @@ fn parity_request_costs() -> Result<()> {
         count.fetch_add(1, Ordering::Relaxed);
         Ok(Credentials::new("synthetic-key", "synthetic-secret"))
     })?;
-    let key = crate::Credentials::Key(&[3; 32]);
+    let key = &Owner::from_secret(&[3; 32])?;
     let mut repo = Repository::init(store, key)?;
     let report = |action: &str| {
         println!(
@@ -951,7 +934,7 @@ fn parity_request_costs() -> Result<()> {
 #[test]
 fn navigation_request_bounds() -> Result<()> {
     let server = Server::new(true)?;
-    let creds = crate::Credentials::Key(&[47; 32]);
+    let creds = &Owner::from_secret(&[47; 32])?;
     let mut repo = Repository::init(server.store()?, creds)?;
     let dir = std::env::temp_dir().join(format!(
         "steady-http-{}",
@@ -1037,54 +1020,9 @@ fn navigation_request_bounds() -> Result<()> {
 }
 
 #[test]
-#[ignore = "scripts/check-v3.sh supplies the frozen release binary"]
-fn frozen_s3_interop() -> Result<()> {
-    let indexed = match std::env::var("STEADY_FROZEN_INDEXED").as_deref() {
-        Ok("0") => false,
-        Ok("1") => true,
-        _ => panic!("missing frozen release index expectation"),
-    };
-    let server = Server::new(true)?;
-    let creds = crate::Credentials::Key(&[48; 32]);
-    let mut repo = Repository::init(server.store()?, creds)?;
-    for _ in 0..2 {
-        let info = repo.backup_streams(&mut [Stream::new("indexed", &mut &b"current"[..])])?;
-        assert!(repo.browse(info.id, Default::default())?.indexed());
-        drop(repo);
-        let port = server.0.parse::<std::net::SocketAddr>().unwrap().port();
-        let status = std::process::Command::new(
-            std::env::var_os("STEADY_FROZEN_S3").expect("missing compatibility binary"),
-        )
-        .args(["--exact", "s3::tests::frozen_read_append"])
-        .env("STEADY_NAVIGATION_PORT", port.to_string())
-        .status()?;
-        assert!(status.success());
-        repo = Repository::open(server.store()?, creds)?;
-        let legacy = repo.latest()?.unwrap().id;
-        assert!(repo.browse(info.id, Default::default())?.indexed());
-        let view = repo.browse(legacy, Default::default())?;
-        assert_eq!(view.indexed(), indexed);
-        let mut bytes = Vec::new();
-        view.restore_named("legacy", &mut bytes)?;
-        assert_eq!(bytes, b"older");
-        let audit = repo.audit(
-            crate::AuditTarget::Repository,
-            crate::AuditOptions::default(),
-        )?;
-        assert_eq!(audit.status, crate::AuditStatus::Complete);
-        assert_eq!(audit.versions, repo.verify_all(16, |_| Ok(()))?.versions());
-        if !indexed {
-            repo.build_path_index(legacy, Default::default())?;
-        }
-        assert!(repo.browse(legacy, Default::default())?.indexed());
-    }
-    Ok(())
-}
-
-#[test]
 fn audit_request_costs() -> Result<()> {
     let server = Server::new(true)?;
-    let creds = crate::Credentials::Key(&[47; 32]);
+    let creds = &Owner::from_secret(&[47; 32])?;
     let mut repo = Repository::init(server.store()?, creds)?;
     let names: Vec<_> = (0..256).map(|i| format!("stream-{i:04}")).collect();
     let mut inputs: Vec<_> = names.iter().map(|_| &b"same data"[..]).collect();
@@ -1156,7 +1094,7 @@ fn scoped_audit_tracks_denials_corruption_and_recovery() -> Result<()> {
         AuditLevel, AuditOptions, AuditStatus, AuditTarget as T, OriginalState, RecoveryState,
     };
     let server = Server::new(true)?;
-    let mut repo = Repository::init(server.store()?, crate::Credentials::Key(&[48; 32]))?;
+    let mut repo = Repository::init(server.store()?, &Owner::from_secret(&[48; 32])?)?;
     let id = repo.add(&b"protected"[..], b"")?;
     repo.protect(Parity::Ten)?;
     server.traffic();
@@ -1222,7 +1160,7 @@ fn scoped_audit_tracks_denials_corruption_and_recovery() -> Result<()> {
 #[test]
 fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
     let server = Server::new(true)?;
-    let creds = crate::Credentials::Key(&[49; 32]);
+    let creds = &Owner::from_secret(&[49; 32])?;
     let mut repo = Repository::init(server.store()?, creds)?;
     let dir = std::env::temp_dir().join(format!(
         "steady-tree-http-{}",
@@ -1271,7 +1209,7 @@ fn tree_restore_name_retry_adds_no_remote_reads() -> Result<()> {
 #[test]
 fn preview_s3_budget_and_reads() -> Result<()> {
     let server = Server::new(true)?;
-    let key = crate::Credentials::Key(&[45; 32]);
+    let key = &Owner::from_secret(&[45; 32])?;
     let mut repo = Repository::init(server.store()?, key)?;
     let tmp = preview::PrivateDir::new(&std::env::temp_dir())?;
     let input = tmp.0.join("input");
@@ -1324,7 +1262,7 @@ fn preview_s3_budget_and_reads() -> Result<()> {
 #[test]
 fn diagnose_tree_is_local_even_on_s3() -> Result<()> {
     let server = Server::new(true)?;
-    let mut repo = Repository::init(server.store()?, crate::Credentials::Key(&[97; 32]))?;
+    let mut repo = Repository::init(server.store()?, &Owner::from_secret(&[97; 32])?)?;
     let dir = preview::PrivateDir::new(&std::env::temp_dir())?;
     std::fs::write(dir.0.join("file"), b"checked")?;
     server.traffic();
@@ -1339,5 +1277,29 @@ fn diagnose_tree_is_local_even_on_s3() -> Result<()> {
     assert!(t.ranges.is_empty() && t.full.is_empty());
     let saved = repo.backup_tree_checked(&dir.0, |_| unreachable!())?;
     assert_eq!(saved.snapshot.entries, 1);
+    Ok(())
+}
+
+#[test]
+fn init_resolves_a_lost_put_only_with_exact_readback() -> Result<()> {
+    for fault in [GENESIS_LOST, GENESIS_UNCONFIRMED] {
+        let server = Server::new(true)?;
+        server.3.store(fault, Ordering::SeqCst);
+        let owner = Owner::generate()?;
+        let result = Repository::init(server.store()?, &owner);
+        assert_eq!(result.is_ok(), fault == GENESIS_LOST);
+        drop(result);
+        server.3.store(0, Ordering::SeqCst);
+        let before = server.2.load(Ordering::SeqCst);
+        let bytes = server.store()?.get(OBJECT)?.unwrap();
+        assert!(Repository::init(server.store()?, &owner).is_err());
+        let mut writer = Repository::open(server.store()?, &owner)?;
+        assert_eq!(writer.snapshot().sequence, 1);
+        assert_eq!(writer.latest()?, None);
+        assert_eq!(server.2.load(Ordering::SeqCst), before);
+        writer.backup_streams(&mut [Stream::new("one", &mut &b"ok"[..])])?;
+        assert_eq!(writer.verify()?, 1);
+        assert_eq!(server.store()?.get(OBJECT)?.unwrap(), bytes);
+    }
     Ok(())
 }

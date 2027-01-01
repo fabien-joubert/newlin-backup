@@ -1,4 +1,4 @@
-//! Generate real V4 tree manifests without two million host directory entries.
+//! Generate real V5 tree manifests without two million host directory entries.
 //! Keep writer buffers, reader allocations and the streaming oracle independent.
 use super::*;
 use std::{env, fs, path::PathBuf, process::Command, time::Instant};
@@ -30,10 +30,7 @@ fn generate(path: &Path, n: u64, root: u64) -> Result<()> {
     let owner = Owner::generate()?;
     fs::write(path.join("key"), owner.secret())?;
     fs::create_dir(path.join("objects"))?;
-    let mut repo = Repository::init(
-        Disk::new(path.join("objects"))?,
-        Credentials::Key(owner.secret()),
-    )?;
+    let mut repo = Repository::init(Disk::new(path.join("objects"))?, &owner)?;
     repo.set_index_options(options())?;
     let now = Instant::now();
     let (info, capture) = repo.publish_snapshot(
@@ -77,8 +74,10 @@ fn generate(path: &Path, n: u64, root: u64) -> Result<()> {
 }
 fn read(path: &Path, n: u64, root: u64) -> Result<()> {
     let seed: Id = fs::read(path.join("key"))?.try_into().unwrap();
-    let repo =
-        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&seed))?;
+    let repo = Repository::open_read_only(
+        Disk::new(path.join("objects"))?,
+        &Owner::from_secret(&seed)?,
+    )?;
     let info = repo.latest()?.unwrap();
     assert_eq!(info.entries, n);
     let now = Instant::now();
@@ -195,8 +194,10 @@ fn read(path: &Path, n: u64, root: u64) -> Result<()> {
 }
 fn audit(path: &Path, n: u64) -> Result<()> {
     let seed: Id = fs::read(path.join("key"))?.try_into().unwrap();
-    let repo =
-        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&seed))?;
+    let repo = Repository::open_read_only(
+        Disk::new(path.join("objects"))?,
+        &Owner::from_secret(&seed)?,
+    )?;
     let now = Instant::now();
     let report = repo.audit(AuditTarget::Repository, AuditOptions::default())?;
     assert_eq!(report.status, AuditStatus::Complete);

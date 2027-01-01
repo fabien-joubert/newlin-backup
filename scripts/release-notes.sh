@@ -13,7 +13,7 @@ changes=$(tar -xOzf "$file" "$package/CHANGELOG.md")
 actual=$(printf '%s\n' "$manifest" | awk '/^\[package\]/{pkg=1; next} /^\[/{pkg=0} pkg && /^version = /{gsub(/"/, "", $3); print $3}')
 [ "$actual" = "$version" ] || { echo 'Package version mismatch' >&2; exit 1; }
 protocol=$(printf '%s\n' "$lib" | sed -nE 's/^pub const PROTOCOL: u16 = ([0-9]+);$/\1/p')
-[ "$protocol" = 4 ] || { echo 'Expected protocol V4' >&2; exit 1; }
+[ "$protocol" = 5 ] || { echo 'Expected protocol V5' >&2; exit 1; }
 section=$(printf '%s\n' "$changes" | awk -v heading="## $version" '
     /^## / {active=($0 == heading); if (active) count++; next}
     active && (NF || text) {print; text=1}

@@ -2,7 +2,7 @@
 
 This example saves a folder called `documents`. Create an empty, private folder called `objects` beside it. Keep the two folders separate and pause edits while the backup runs.
 
-The snapshot keeps valid V4 names exactly as read, including differences in case or accents. A [tree restore](../../../NAMING.md) adapts names only when the destination needs it.
+The snapshot keeps valid V5 names exactly as read, including differences in case or accents. A [tree restore](../../../NAMING.md) adapts names only when the destination needs it.
 
 ## Check a folder first
 
@@ -30,15 +30,15 @@ For **one pass including backup**, call `repo.backup_tree_checked("documents", o
 
 ## Save the first snapshot
 
-Pass your password as bytes from your application. Keep a separate copy of the password.
+Generate an owner key with `Owner::generate()?` and securely save its seed before calling this function. Reserve an empty destination. After an uncertain result, [check for a completed first publication](../../../GUARANTEES.md#initialization-and-recovery) before retrying.
 
 ```rust,no_run
-use steady_backup::{Credentials, Disk, Repository, SnapshotId};
+use steady_backup::{Owner, Disk, Repository, SnapshotId};
 use std::path::Path;
 
-fn backup(password: &[u8]) -> Result<SnapshotId, Box<dyn std::error::Error>> {
+fn backup(owner: &Owner) -> Result<SnapshotId, Box<dyn std::error::Error>> {
     let store = Disk::new("objects")?;
-    let mut repo = Repository::init(store, Credentials::Password(password))?;
+    let mut repo = Repository::init(store, owner)?;
     let saved = repo.backup(Path::new("documents"))?;
     Ok(saved.snapshot.id)
 }

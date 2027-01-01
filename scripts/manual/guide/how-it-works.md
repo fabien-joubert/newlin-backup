@@ -18,8 +18,7 @@ Steady Backup compresses new blocks with **Zstandard** and keeps the compressed 
 
 Steady Backup uses **XChaCha20-Poly1305** to encrypt file contents and paths and detect changes to encrypted data. The storage provider can still see how much you store and when you write.
 
-- **With a password**, Steady Backup uses **Argon2id** to unlock the owner key. It takes time and memory to try each guess, making large numbers of guesses more expensive.
-- **With a generated key**, you keep the owner key yourself. Save it somewhere safe before the first backup.
+Save your owner key outside the repository before the first backup.
 
 You can [share Monday’s version](../../../GUARANTEES.md#authority-and-access) without giving anyone your secret. Revoking access stops future sharing. It cannot take back a version someone already received.
 
@@ -27,7 +26,7 @@ You can [share Monday’s version](../../../GUARANTEES.md#authority-and-access) 
 
 The **repository** holds the encrypted blocks and the instructions for putting them back together. Steady Backup reads back what it just stored, then adds a signed entry to the history. An **Ed25519** signature lets readers check that the entry came from someone with the owner key. Tuesday’s backup leaves Monday’s entry in place.
 
-The same layout works on [local disk and S3-compatible storage](backends.md). With access to the repository and your password or key, you can restore on a new computer without bringing over a local database.
+The same layout works on [local disk and S3-compatible storage](backends.md). With access to the repository and your key, you can restore on a new computer without bringing over a local database.
 
 ## Finding what changed
 

@@ -24,14 +24,13 @@ defaults:
 
 jobs:
   manual:
-    name: Verify the V4 manual and compatibility with 0.6.0
+    name: Verify the V5 manual
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # check-v3.sh extracts the pinned 0.6.0 commit
       - name: Build and check the offline manual
         run: |
           python3 -m venv "$RUNNER_TEMP/manual-env"
@@ -39,13 +38,9 @@ jobs:
           "$RUNNER_TEMP/manual-env/bin/python" scripts/manual/build.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: steady-backup-v4
-          path: dist/steady-backup-v4/
+          name: steady-backup-v5
+          path: dist/steady-backup-v5/
           if-no-files-found: error
-      - name: Check both reader and writer directions
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-          sh scripts/check-v3.sh
       - name: Compile the offline restore examples
         run: |
           cargo build --release --locked --lib
@@ -55,7 +50,7 @@ jobs:
             --extern steady_backup=target/release/libsteady_backup.rlib
 
   proofs:
-    name: Verify the V4 proofs and mutation tests
+    name: Verify the V5 proofs and mutation tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -119,7 +114,7 @@ jobs:
       - name: Check parity, request counts and catalog flush boundaries
         if: runner.os == 'Linux'
         run: |
-          cargo test --release --locked --lib parity::codec::erasure_tests::every_v3_erasure_pattern -- --ignored --exact --nocapture
+          cargo test --release --locked --lib parity::codec::erasure_tests:: -- --ignored --nocapture
           cargo test --release --locked --test parity -- --ignored --nocapture --test-threads=1
           cargo test --release --locked --features s3 --lib parity_request_costs -- --ignored --nocapture
           cargo test --release --locked --test scale large_stream_snapshot -- --ignored --exact
@@ -133,7 +128,7 @@ jobs:
         run: sh scripts/consumer.sh
       - name: Write a synthetic repository
         env:
-          STEADY_FIXTURE_V3: fixture
+          STEADY_FIXTURE_V5: fixture
         run: cargo test --release --locked --test portability -- --ignored --exact exchange::write
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -152,10 +147,10 @@ jobs:
           cd dist
           tar -tzf "steady-backup-$version.crate" > "$RUNNER_TEMP/crate-files"
           for file in LICENSE Cargo.lock README.md FORMAT.md GUARANTEES.md PARITY.md CHANGELOG.md \
-              RESTORE.md NAMING.md DIFF.md ARCHITECTURE.md READER.md COMPATIBILITY.md ALGORITHMS.md VECTORS.md \
-              scripts/check-v3.sh scripts/manual/{build.py,requirements.txt,style.css} \
-              QUALIFICATION-v3.md QUALIFICATION-0.6.md scripts/release-notes.sh scripts/check-minio.sh \
-              tests/fixtures/{v1-genesis.bin,v2-genesis.bin,v3-windows-0.2.0.bin,v3-0.6.0.txt,rs8-v1.bin,README.md}; do
+              RESTORE.md NAMING.md DIFF.md ARCHITECTURE.md READER.md ALGORITHMS.md VECTORS.md \
+              scripts/manual/{build.py,requirements.txt,style.css} \
+              scripts/release-notes.sh scripts/check-minio.sh \
+              tests/fixtures/{v5.txt,rs8-v1.bin,README.md}; do
             grep -Fx "steady-backup-$version/$file" "$RUNNER_TEMP/crate-files"
           done
           sha256sum "steady-backup-$version.crate" > SHA256SUMS
@@ -193,7 +188,7 @@ jobs:
           fi
           for origin in Linux macOS Windows; do
             if [[ "$origin" == "$RUNNER_OS" ]]; then continue; fi
-            export STEADY_FIXTURE_V3="foreign/synthetic-$origin"
+            export STEADY_FIXTURE_V5="foreign/synthetic-$origin"
             cargo test --release --locked --test portability -- --ignored --exact exchange::read
             cargo test --release --locked --test portability -- --ignored --exact compare
           done

@@ -9,7 +9,8 @@ use std::{
 };
 use steady_backup::{backup::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[53; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[53; 32]).unwrap());
 struct Lab(PathBuf);
 impl Lab {
     fn new() -> Result<Self> {
@@ -36,7 +37,7 @@ fn clean_inspection_never_publishes_and_checked_backup_roundtrips() -> Result<()
     fs::write(src.join("folder/data"), &bytes)?;
     fs::write(src.join("zero"), [])?;
     let store = Memory::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let before = store.0.lock().unwrap().clone();
     let report = repo.diagnose_tree(&src, |issue| panic!("{issue:?}"))?;
     assert!(report.is_clean());
@@ -60,7 +61,7 @@ fn root_problems_are_reported_without_entering_the_repository() -> Result<()> {
     let lab = Lab::new()?;
     let store = lab.0.join("objects");
     fs::create_dir(&store)?;
-    let mut repo = Repository::init(Disk::new(&store)?, KEY)?;
+    let mut repo = Repository::init(Disk::new(&store)?, &KEY)?;
     let before = repo.snapshot();
     let file = lab.0.join("file");
     fs::write(&file, b"example")?;
@@ -114,7 +115,7 @@ fn all_issues_in_one_walk_preserve_native_paths_and_history() -> Result<()> {
     fs::create_dir(&src)?;
     fs::write(src.join("a"), b"good")?;
     let store = Memory::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let prior = repo.backup_tree(&src)?;
     let head = repo.snapshot();
     let bad_dir = src.join("AUX.txt");
@@ -169,7 +170,7 @@ fn all_issues_in_one_walk_preserve_native_paths_and_history() -> Result<()> {
     assert_eq!(repo.snapshots()?, [prior]);
     assert!(repo.last_index_attempt().is_none());
     drop(repo);
-    let reopened = Repository::open_read_only(store, KEY)?;
+    let reopened = Repository::open_read_only(store, &KEY)?;
     assert_eq!(reopened.snapshots()?, [prior]);
     assert_eq!(reopened.verify()?, 1);
     Ok(())
@@ -187,7 +188,7 @@ fn symlink_root_with_trailing_separator_and_observer_failure() -> Result<()> {
         Ok(())
     })?;
     assert_eq!((summary.issues, summary.directories), (1, 0));
-    let mut repo = Repository::init(Memory::default(), KEY)?;
+    let mut repo = Repository::init(Memory::default(), &KEY)?;
     let cancel = |_| Err(io::Error::other("cancelled by observer"));
     assert_eq!(
         diagnose_tree(&lab.0, cancel).unwrap_err().to_string(),
@@ -212,7 +213,7 @@ fn vanished_sibling_is_reported_and_later_problems_are_still_found() -> Result<(
     for name in ["a-good", "b?", "c-vanish", "d?"] {
         fs::write(root.join(name), b"entry")?;
     }
-    let mut repo = Repository::init(Memory::default(), KEY)?;
+    let mut repo = Repository::init(Memory::default(), &KEY)?;
     let mut issues = Vec::new();
     let failed = repo.backup_tree_checked(root, |i| {
         if i.path.ends_with("b?") {
@@ -246,7 +247,7 @@ fn non_utf8_paths_are_distinct_and_never_lossily_encoded() -> Result<()> {
     for p in &paths {
         fs::write(p, b"raw")?;
     }
-    let mut repo = Repository::init(Memory::default(), KEY)?;
+    let mut repo = Repository::init(Memory::default(), &KEY)?;
     let mut seen = Vec::new();
     let result = repo.backup_tree_checked(&dir.0, |event| {
         assert_eq!(

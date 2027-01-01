@@ -16,7 +16,6 @@ ROOT = HERE.parents[1]
 
 
 def generate():
-    # The manual job runs before the workflow's compatibility toolchain step.
     if os.environ.get("GITHUB_ACTIONS") and "RUSTUP_TOOLCHAIN" in os.environ:
         subprocess.run(["rustup", "toolchain", "install", os.environ["RUSTUP_TOOLCHAIN"],
                         "--profile", "minimal", "--no-self-update"], check=True)
@@ -176,7 +175,7 @@ CREDENTIALS = {
     "token": "Borrow the optional session token in O(1). Its expiry is not checked.",
 }
 SUMMARIES = {
-    "s3::Credentials": "S3 request credentials re-exported from rusty-s3. The repository has separate unlock credentials.",
+    "s3::Credentials": "S3 request credentials re-exported from rusty-s3. The repository uses a separate owner key.",
     "s3::UrlStyle": "Path puts the bucket in the request path. VirtualHost puts it in the host name.",
     "parity::Parity": "The requested percentage of Reed–Solomon checks per group. New repositories start with parity off.",
 }

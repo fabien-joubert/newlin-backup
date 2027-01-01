@@ -1,8 +1,8 @@
 # Repairing damaged backups with optional parity
 
-Steady Backup can reconstruct missing, truncated or corrupt objects in a V4 repository. Enable `Parity::RECOMMENDED` (10%) especially when the filesystem does not checksum file contents end to end. Metadata-only checksums do not cover the bytes in a pack.
+Steady Backup can reconstruct missing, truncated or corrupt objects in a V5 repository. Enable `Parity::RECOMMENDED` (10%) especially when the filesystem does not checksum file contents end to end. Metadata-only checksums do not cover the bytes in a pack.
 
-**Keep another independent copy and your credentials.** The repository holds the parity objects, redundant bootstrap copies and protection catalog. A resumable transfer also uses a separate private recovery record and a marker at the destination. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
+**Keep another independent copy and your key.** The repository holds the parity objects, redundant bootstrap copies and protection catalog. A resumable transfer also uses a separate private recovery record and a marker at the destination. Losing the whole device, bucket or prefix, losing the owner secret, or losing too many members of one group can still make data unrecoverable.
 
 ## Turn it on
 
@@ -60,7 +60,7 @@ For a nonempty group of `n` units and a percentage `p`, the writer creates `ceil
 
 ![Of 20 data units and two checks, one unit and one check are missing. The remaining check can recover that unit with zero margin left.](scripts/manual/figures/parity.svg "A 10% group after two losses.")
 
-See [how reconstruction works](PARITY-PROOF.md) for a three-byte example, the Verus proof and exhaustive tests of loss positions at every V4 rate.
+See [how reconstruction works](PARITY-PROOF.md) for a three-byte example, the Verus proof and exhaustive tests of loss positions at every V5 rate.
 
 | Equal-size units at 10% | Parity now | Raw extra bytes as a percentage of data |
 | ---: | ---: | ---: |
@@ -206,5 +206,3 @@ The damaged source remains unchanged. If opening required reconstructing the jou
 ## Deployment references
 
 Check the actual deployment. A [ZFS scrub](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-scrub.8.html) can repair damaged blocks with healthy redundancy. [Btrfs scrub](https://btrfs.readthedocs.io/en/latest/Scrub.html) also needs a valid replica to repair a damaged block. In particular, Btrfs files with `NOCOW` can lack data checksums. A single device may detect errors it cannot repair.
-
-See [measured examples](QUALIFICATION-v3.md#parity-measurements) including a tiny repository where the catalog dominates.

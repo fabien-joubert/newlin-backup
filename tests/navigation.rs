@@ -12,7 +12,8 @@ use std::{
 };
 use steady_backup::{access::*, backup::*, browse::*, diff::*, parity::*, restore::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[45; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[45; 32]).unwrap());
 #[derive(Clone, Default)]
 struct Store {
     data: Memory,
@@ -147,7 +148,7 @@ fn tiny(temporary: bool) -> BrowseOptions {
 fn cold_navigation_costs_tree_paths_and_exclusive_output() -> Result<()> {
     for n in [0, 950] {
         let s = Store::default();
-        let mut writer = Repository::init(s.clone(), KEY)?;
+        let mut writer = Repository::init(s.clone(), &KEY)?;
         let snap = tree(&mut writer, n)?;
         let view_key = writer.view_key()?;
         drop(writer);
@@ -199,7 +200,7 @@ fn cold_navigation_costs_tree_paths_and_exclusive_output() -> Result<()> {
 #[test]
 fn resume_after_any_entry_and_reject_wrong_scopes() -> Result<()> {
     let s = Store::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let snap = tree(&mut w, 0)?;
     let mut first = Vec::new();
     let mut token = None;
@@ -229,7 +230,7 @@ fn resume_after_any_entry_and_reject_wrong_scopes() -> Result<()> {
     assert_eq!(w.build_path_index(snap.id, tiny(true))?.scans, 1);
     let other = tree(&mut w, 0)?;
     drop(w);
-    let repo = Repository::open_read_only(s, KEY)?;
+    let repo = Repository::open_read_only(s, &KEY)?;
     let resumed = repo.browse(snap.id, Default::default())?;
     let r = resumed.stream(Some(&cursor), |entry, _| {
         first.push(entry.name.clone());
@@ -269,7 +270,7 @@ fn resume_after_any_entry_and_reject_wrong_scopes() -> Result<()> {
 #[test]
 fn scratch_and_repeated_scans_agree_across_variable_length_names() -> Result<()> {
     let s = Store::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     w.set_index_options(tiny(false))?;
     let snap = streams(&mut w, 330)?;
     let initial = w.last_index_attempt().unwrap().result.unwrap();
@@ -313,7 +314,7 @@ fn scratch_and_repeated_scans_agree_across_variable_length_names() -> Result<()>
 #[test]
 fn irrelevant_manifest_failure_and_uncertain_candidate_are_distinct() -> Result<()> {
     let s = Store::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let snap = w.backup_streams(&mut [
         Stream::new("one", &mut &b"survivor"[..]),
         Stream::new("other", &mut &b"broken"[..]),
@@ -360,7 +361,7 @@ fn irrelevant_manifest_failure_and_uncertain_candidate_are_distinct() -> Result<
 #[test]
 fn damaged_pages_are_local_and_foreign_roots_cannot_attest_absence() -> Result<()> {
     let s = Store::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let a = streams(&mut w, 1800)?;
     let first_root = s.keys('i').pop().unwrap();
     let object = s.keys('j').pop().unwrap();
@@ -414,7 +415,7 @@ fn damaged_pages_are_local_and_foreign_roots_cannot_attest_absence() -> Result<(
 #[test]
 fn child_only_grant_restores_without_parent_or_sibling_access() -> Result<()> {
     let s = Store::default();
-    let mut writer = Repository::init(s.clone(), KEY)?;
+    let mut writer = Repository::init(s.clone(), &KEY)?;
     let snap = tree(&mut writer, 0)?;
     let entries = writer.entries(snap.id)?;
     let find = |name: &str| entries.iter().find(|e| e.name == name).unwrap();
@@ -451,7 +452,7 @@ fn child_only_grant_restores_without_parent_or_sibling_access() -> Result<()> {
 #[test]
 fn grants_never_open_the_global_index_and_cursors_do_not_delegate() -> Result<()> {
     let s = Store::default();
-    let mut w = Repository::init(s.clone(), KEY)?;
+    let mut w = Repository::init(s.clone(), &KEY)?;
     let snap = tree(&mut w, 1)?;
     let entries = w.entries(snap.id)?;
     let version = |name: &str| entries.iter().find(|e| e.name == name).unwrap().version;
@@ -494,7 +495,7 @@ fn grants_never_open_the_global_index_and_cursors_do_not_delegate() -> Result<()
 fn failed_index_is_repairable_without_an_extra_commit_or_protection_change() -> Result<()> {
     for fault in [b'i', b'j', 1] {
         let s = Store::default();
-        let mut w = Repository::init(s.clone(), KEY)?;
+        let mut w = Repository::init(s.clone(), &KEY)?;
         w.set_parity(Parity::Ten);
         s.fail.store(fault, Ordering::SeqCst);
         let snap = streams(&mut w, 2)?;
@@ -505,7 +506,7 @@ fn failed_index_is_repairable_without_an_extra_commit_or_protection_change() -> 
         let pin = w.snapshot();
         assert_eq!(w.entries(snap.id)?.len(), 2);
         s.fail.store(0, Ordering::SeqCst);
-        let mut fresh = Repository::open(s.clone(), KEY)?;
+        let mut fresh = Repository::open(s.clone(), &KEY)?;
         fresh.build_path_index(snap.id, tiny(true))?;
         let saved = s.data.0.lock().unwrap().clone();
         fresh.build_path_index(snap.id, tiny(true))?;
@@ -523,7 +524,7 @@ fn failed_index_is_repairable_without_an_extra_commit_or_protection_change() -> 
 fn empty_snapshot_long_names_failed_destination_and_last_pause() -> Result<()> {
     let root = Scratch::new()?;
     let source = Scratch::new()?;
-    let mut repo = Repository::init(Disk::new(&root.0)?, KEY)?;
+    let mut repo = Repository::init(Disk::new(&root.0)?, &KEY)?;
     let first = repo.backup_tree(&source.0)?;
     let empty = repo.browse(first.id, Default::default())?;
     assert!(empty.indexed());
@@ -552,7 +553,7 @@ fn empty_snapshot_long_names_failed_destination_and_last_pause() -> Result<()> {
 #[test]
 fn late_index_damage_returns_an_error_without_replaying_the_visitor() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let snap = streams(&mut repo, 1500)?;
     let object = store.keys('j').pop().unwrap();
     let v = repo.browse(snap.id, Default::default())?;
@@ -580,7 +581,7 @@ fn late_index_damage_returns_an_error_without_replaying_the_visitor() -> Result<
 fn failed_content_is_never_installed_and_parity_can_restore_it() -> Result<()> {
     for level in [Parity::Off, Parity::Ten] {
         let store = Store::default();
-        let mut repo = Repository::init(store.clone(), KEY)?;
+        let mut repo = Repository::init(store.clone(), &KEY)?;
         repo.set_parity(level);
         let snap = tree(&mut repo, 0)?;
         let pack = store.keys('p').pop().unwrap();
@@ -605,7 +606,7 @@ fn failed_content_is_never_installed_and_parity_can_restore_it() -> Result<()> {
 #[test]
 fn preview_discards_partial_index_before_notifying_entries() -> Result<()> {
     let s = Store::default();
-    let mut repo = Repository::init(s.clone(), KEY)?;
+    let mut repo = Repository::init(s.clone(), &KEY)?;
     let snap = tree(&mut repo, 950)?;
     let dir = Scratch::new()?;
     let mut run = repo.dry_run_tree(snap.id, &dir.0, Default::default())?;
@@ -639,7 +640,7 @@ fn preview_discards_partial_index_before_notifying_entries() -> Result<()> {
 fn preview_fast_does_not_certify_lost_content() -> Result<()> {
     for level in [Parity::Off, Parity::Ten] {
         let s = Store::default();
-        let mut repo = Repository::init(s.clone(), KEY)?;
+        let mut repo = Repository::init(s.clone(), &KEY)?;
         repo.set_parity(level);
         let snap = tree(&mut repo, 0)?;
         let dest = Scratch::new()?;
@@ -680,7 +681,7 @@ fn preview_fast_does_not_certify_lost_content() -> Result<()> {
 #[test]
 fn resume_after_stop_rechecks_local_bytes_and_skips_payloads() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
     let dest = out.0.join("restore");
@@ -704,7 +705,7 @@ fn resume_after_stop_rechecks_local_bytes_and_skips_payloads() -> Result<()> {
     assert!(interrupted.is_err());
     assert_eq!(written, 9);
     drop(repo);
-    let read = Repository::open_read_only(store.clone(), KEY)?;
+    let read = Repository::open_read_only(store.clone(), &KEY)?;
     assert!(read.restore(snap.id, &dest).is_err());
     let changed = dest.join("photos/photo-02");
     let original_time = fs::metadata(&changed)?.modified()?;
@@ -760,7 +761,7 @@ fn resume_after_stop_rechecks_local_bytes_and_skips_payloads() -> Result<()> {
 #[test]
 fn resume_reads_one_manifest_per_original_and_handles_encrypted_spill() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let snap = tree(&mut repo, 150)?;
     let out = Scratch::new()?;
     repo.restore(snap.id, &out.0)?;
@@ -785,7 +786,7 @@ fn resume_reads_one_manifest_per_original_and_handles_encrypted_spill() -> Resul
 #[test]
 fn resume_obeys_selected_snapshot_and_checks_catalog_first() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let input = Scratch::new()?;
     let out = Scratch::new()?;
     fs::write(input.0.join("v"), b"AAAA")?;
@@ -815,7 +816,7 @@ fn resume_obeys_selected_snapshot_and_checks_catalog_first() -> Result<()> {
 #[test]
 fn resume_refuses_symlinks_and_hardlinks() -> Result<()> {
     use std::os::unix::fs::symlink;
-    let mut repo = Repository::init(Store::default(), KEY)?;
+    let mut repo = Repository::init(Store::default(), &KEY)?;
     let snap = tree(&mut repo, 0)?;
     let dir = Scratch::new()?;
     let other = Scratch::new()?;
@@ -834,7 +835,7 @@ fn resume_refuses_symlinks_and_hardlinks() -> Result<()> {
 #[test]
 fn resume_rechecks_large_local_files_and_uses_parity_for_missing_ones() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let src = Scratch::new()?;
     let out = Scratch::new()?;
@@ -860,7 +861,7 @@ fn resume_rechecks_large_local_files_and_uses_parity_for_missing_ones() -> Resul
 fn verify_restored_tree_reads_local_bytes_and_exact_names() -> Result<()> {
     use RestoreStatus::*;
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let snap = tree(&mut repo, 1)?;
     let out = Scratch::new()?;
     repo.restore(snap.id, &out.0)?;
@@ -921,7 +922,7 @@ fn verify_restored_tree_reads_local_bytes_and_exact_names() -> Result<()> {
 #[test]
 fn verify_restored_tree_aborts_on_catalog_failure_or_cancellation() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
     let err = repo
@@ -947,7 +948,7 @@ fn verify_restored_tree_aborts_on_catalog_failure_or_cancellation() -> Result<()
 #[test]
 fn verify_restored_tree_never_descends_into_links_or_loses_native_names() -> Result<()> {
     use std::os::unix::{ffi::OsStringExt, fs::symlink};
-    let mut repo = Repository::init(Store::default(), KEY)?;
+    let mut repo = Repository::init(Store::default(), &KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
     repo.restore(snap.id, &out.0)?;
@@ -985,7 +986,7 @@ fn verify_restored_tree_never_descends_into_links_or_loses_native_names() -> Res
 #[test]
 fn verify_restored_tree_payload_failure_is_a_gap_and_other_files_continue() -> Result<()> {
     let store = Store::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     repo.set_parity(Parity::Off);
     let src = Scratch::new()?;
     let out = Scratch::new()?;
@@ -1017,7 +1018,7 @@ fn verify_restored_tree_payload_failure_is_a_gap_and_other_files_continue() -> R
 
 #[test]
 fn verify_restored_tree_empty_root_and_mutation_do_not_hide_extras() -> Result<()> {
-    let mut repo = Repository::init(Store::default(), KEY)?;
+    let mut repo = Repository::init(Store::default(), &KEY)?;
     let dir = Scratch::new()?;
     let root = dir.0.join("root");
     let moved = dir.0.join("moved");
@@ -1041,7 +1042,7 @@ fn verify_restored_tree_empty_root_and_mutation_do_not_hide_extras() -> Result<(
 #[test]
 fn verify_restored_tree_access_gaps_are_not_missing() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let mut repo = Repository::init(Store::default(), KEY)?;
+    let mut repo = Repository::init(Store::default(), &KEY)?;
     let snap = tree(&mut repo, 0)?;
     let out = Scratch::new()?;
     repo.restore(snap.id, &out.0)?;

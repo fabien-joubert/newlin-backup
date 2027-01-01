@@ -1,4 +1,4 @@
-//! Synthetic fixtures exchanged between builds by CI and scripts/check-v3.sh.
+//! Synthetic fixtures exchanged between builds by CI.
 mod alternate;
 mod exchange;
 mod navigation;
@@ -6,15 +6,13 @@ mod navigation;
 use std::{fs, io::Result};
 use steady_backup::{access::*, backup::*, diff::*, parity::*, store::*, *};
 
-// Run on a fixture after both releases have used it. Compare in place without
-// asking the older reader to understand the new Rust entry points.
 #[test]
 #[ignore = "requires a fixture after exchange::read"]
 fn compare() -> Result<()> {
     let path = exchange::fixture();
     let key = fs::read(path.join("synthetic-secret"))?.try_into().unwrap();
     let repo =
-        Repository::open_read_only(Disk::new(path.join("objects"))?, Credentials::Key(&key))?;
+        Repository::open_read_only(Disk::new(path.join("objects"))?, &Owner::from_secret(&key)?)?;
     let view = DiffView::Repository(&repo);
     let snapshots = repo.snapshots()?;
     let first = snapshots[0].id;

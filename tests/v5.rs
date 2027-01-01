@@ -7,18 +7,17 @@ use libsodium_rs::utils::{bin2hex, hex2bin};
 use std::io::{self, Result};
 use steady_backup::{access::*, backup::*, parity::*, store::*, *};
 
-const PASSWORD: Credentials<'_> = Credentials::Password(b"v3-example-only");
 const SAMPLE: &[u8] = b"Steady\0\xff\n";
 
 fn fixture() -> Result<Memory> {
     let store = Memory::default();
-    for line in include_str!("fixtures/v3-0.6.0.txt").lines() {
+    for line in include_str!("fixtures/v5.txt").lines() {
         if !line.starts_with('#') {
             let (name, hex) = line.split_once(' ').unwrap();
             store.create(name, &hex2bin(hex).unwrap())?;
         }
     }
-    assert_eq!(store.0.lock().unwrap().len(), 41);
+    assert_eq!(store.0.lock().unwrap().len(), 43);
     Ok(store)
 }
 
@@ -64,7 +63,7 @@ fn open_documented_segments_with_their_literal_aad() -> Result<()> {
         assert_eq!(&cap[72..80], &(segment.len() as u64).to_be_bytes());
         let key = aead::Key::from_bytes(&cap[80..]).unwrap();
         let nonce = aead::Nonce::from_bytes(segment[..24].try_into().unwrap());
-        let mut aad = vec![0x83, 3, kind, 0x58, 0x20];
+        let mut aad = vec![0x83, 5, kind, 0x58, 0x20];
         aad.extend(example("repository"));
         aead::decrypt(&segment[24..], Some(&aad), &nonce, &key).unwrap()
     };
@@ -98,9 +97,9 @@ fn uneven_reed_solomon_units() {
 #[test]
 fn read_reference_and_check_scope() -> Result<()> {
     let store = fixture()?;
-    let repo = Repository::open_read_only(store.clone(), PASSWORD)?;
-    assert_eq!(repo.snapshot().to_bytes(), example("position"));
     let owner = Owner::from_secret(example("owner").as_slice().try_into().unwrap())?;
+    let repo = Repository::open_read_only(store.clone(), &owner)?;
+    assert_eq!(repo.snapshot().to_bytes(), example("position"));
     assert_eq!(owner.identity()?, repo.snapshot().repository);
     assert_eq!(owner.view_key()?.secret().as_slice(), example("view"));
     assert_eq!(repo.saved_parity()?, Parity::Ten);
@@ -112,6 +111,16 @@ fn read_reference_and_check_scope() -> Result<()> {
     let id = repo.latest()?.unwrap().id;
     assert_eq!(id.0.as_slice(), example("snapshot"));
     let entries = repo.entries(id)?;
+    let mut indexed = repo.dry_run_named(id, "log", Default::default())?;
+    let report = indexed.advance(|_| Ok(()))?;
+    assert!(report.is_ready() && report.indexed);
+    // Reopen without optional navigation to exercise the manifest fallback.
+    store
+        .0
+        .lock()
+        .unwrap()
+        .retain(|name, _| !name.starts_with(['i', 'j']));
+    let repo = Repository::open_read_only(store.clone(), &owner)?;
     let streams = [
         ("log", SAMPLE),
         ("copy", SAMPLE),
@@ -166,7 +175,10 @@ fn recover_exact_ciphertext_then_exceed_the_group_budget() -> Result<()> {
     let store = fixture()?;
     let pack = format!("p{}", bin2hex(&example("pack")));
     let original = store.0.lock().unwrap().remove(&pack).unwrap();
-    let repo = Repository::open_read_only(store.clone(), PASSWORD)?;
+    let repo = Repository::open_read_only(
+        store.clone(),
+        &Owner::from_secret(example("owner").as_slice().try_into().unwrap())?,
+    )?;
     let id = repo.latest()?.unwrap().id;
     assert!(repo.verify_all(1, |_| Ok(())).is_err());
     let mut output = Vec::new();
@@ -181,5 +193,34 @@ fn recover_exact_ciphertext_then_exceed_the_group_budget() -> Result<()> {
     let parity = format!("y{}", bin2hex(&example("pack_parity")));
     store.0.lock().unwrap().remove(&parity).unwrap();
     assert!(repo.restore((id, "log"), io::sink()).is_err());
+    Ok(())
+}
+
+#[test]
+fn signed_grant_survives_revocation_and_late_delivery() -> Result<()> {
+    let store = fixture()?;
+    let owner = Owner::from_secret(example("owner").as_slice().try_into().unwrap())?;
+    let reader = ReaderKey::from_secret(owner.identity()?, &[0x42; 32])?;
+    let recipient = Recipient::from_bytes(&reader.recipient()?.to_bytes())?;
+    // The signed decision is durable. Simulate an interrupted mailbox write.
+    let mailbox = format!("g{}", bin2hex(&example("mailbox")));
+    let original = store.0.lock().unwrap().remove(&mailbox).unwrap();
+    let mut repo = Repository::open(store.clone(), &owner)?;
+    let versions = repo.entries(repo.latest()?.unwrap().id)?;
+    let revoked = repo.revoke(&recipient)?;
+    drop(repo);
+
+    let mut reopened = Repository::open(store.clone(), &owner)?;
+    assert!(reopened.grant(&recipient, &[versions[1].version]).is_err());
+    reopened.deliver_pending()?;
+    assert_eq!(reopened.snapshot(), revoked);
+    assert_eq!(store.get(&mailbox)?, Some(original));
+    drop(reopened);
+    let guest = Reader::open(store, reader)?;
+    let mut out = vec![];
+    guest.restore(1, versions[0].version, &mut out)?;
+    assert_eq!(out, SAMPLE);
+    assert!(guest.restore(1, versions[1].version, io::sink()).is_err());
+    assert_eq!(guest.versions(2)?, None);
     Ok(())
 }

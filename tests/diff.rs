@@ -3,8 +3,10 @@ use common::Memory;
 use std::io::{self, Result};
 use steady_backup::{access::*, backup::*, diff::*, parity::*, recovery::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[21; 32]);
-const FRESH: Credentials<'static> = Credentials::Key(&[22; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[21; 32]).unwrap());
+static FRESH: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[22; 32]).unwrap());
 
 fn save(repo: &mut RepositoryWriter<Memory>, name: &str, mut bytes: &[u8]) -> Result<SnapshotId> {
     Ok(repo
@@ -105,7 +107,7 @@ fn versions_names_and_replay() -> Result<()> {
 
 #[test]
 fn renames_require_unique_contents_and_metadata_is_separate() -> Result<()> {
-    let mut repo = Repository::init(Memory::default(), KEY)?;
+    let mut repo = Repository::init(Memory::default(), &KEY)?;
     let mut empty = io::empty();
     let mut first = Stream::new("tag", &mut empty);
     first.metadata = b"before";
@@ -148,14 +150,15 @@ fn renames_require_unique_contents_and_metadata_is_separate() -> Result<()> {
 
 #[test]
 fn rekey_and_history_multiplicity() -> Result<()> {
-    let mut repo = Repository::init(Memory::default(), KEY)?;
+    let mut repo = Repository::init(Memory::default(), &KEY)?;
     let a = save(&mut repo, "file", b"first")?;
     let b = save(&mut repo, "file", b"first")?;
     let c = save(&mut repo, "file", b"second")?;
     repo.add(&b"unlisted"[..], &[])?;
-    let (all, _) = repo.compact_snapshots(Memory::default(), FRESH, Retention::All, Parity::Off)?;
+    let (all, _) =
+        repo.compact_snapshots(Memory::default(), &FRESH, Retention::All, Parity::Off)?;
     let (latest, _) =
-        repo.compact_snapshots(Memory::default(), FRESH, Retention::Latest(2), Parity::Off)?;
+        repo.compact_snapshots(Memory::default(), &FRESH, Retention::Latest(2), Parity::Off)?;
     let left = DiffView::Repository(&repo);
     for mode in [DiffMode::Fast, DiffMode::Verify] {
         let mut groups = Vec::new();
@@ -181,7 +184,7 @@ fn rekey_and_history_multiplicity() -> Result<()> {
         })?;
         assert_eq!(reduced.changes, 1);
     }
-    let mut swapped = Repository::init(Memory::default(), FRESH)?;
+    let mut swapped = Repository::init(Memory::default(), &FRESH)?;
     for item in [b"second".as_slice(), b"first", b"first"] {
         save(&mut swapped, "file", item)?;
     }
@@ -202,7 +205,7 @@ fn rekey_and_history_multiplicity() -> Result<()> {
 #[test]
 fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let a = repo
         .backup_streams(&mut [
             Stream::new("shared", &mut &b"left"[..]),
@@ -295,7 +298,7 @@ fn disjoint_grants_do_not_reveal_hidden_entries_or_assert_deletion() -> Result<(
 #[test]
 fn damage_is_scoped_and_fast_is_not_verification() -> Result<()> {
     let store = Memory::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let a = repo
         .backup_streams(&mut [
             Stream::new("lost", &mut &b"damaged"[..]),
@@ -355,7 +358,7 @@ fn damage_is_scoped_and_fast_is_not_verification() -> Result<()> {
 fn corrupt_final_block_invalidates_an_already_started_file_diff() -> Result<()> {
     use std::io::Read;
     let store = Memory::default();
-    let mut repo = Repository::init(store.clone(), KEY)?;
+    let mut repo = Repository::init(store.clone(), &KEY)?;
     let empty = repo.add(io::empty(), &[])?;
     // Pre-store the repeated full blocks. Only the short tail and the new
     // manifest need a new pack. The first decoder stripe can still be read.
@@ -396,7 +399,7 @@ fn corrupt_final_block_invalidates_an_already_started_file_diff() -> Result<()> 
 #[test]
 fn parity_used_independently_on_each_side() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     repo.set_parity(Parity::Ten);
     let a = save(&mut repo, "item", b"data")?;
     let version = repo.entries(a)?[0].version;

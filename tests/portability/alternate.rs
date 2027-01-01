@@ -1,4 +1,4 @@
-//! Run one step of the disposable cross-release fixture in scripts/check-v3.sh.
+//! Exercise a new process for each publication.
 //! The library under test is always unmodified. All secrets are synthetic.
 use super::*;
 use std::{env, fs, io::Result};
@@ -24,16 +24,8 @@ impl ReadStore for Missing {
     }
 }
 
-pub(super) fn credentials() -> Credentials<'static> {
-    match env::var("STEADY_FIXTURE_SECRET").as_deref() {
-        Ok("key") => Credentials::Key(&[47; 32]),
-        Ok("password") => Credentials::Password(b"synthetic-only"),
-        _ => panic!("missing fixture credential mode"),
-    }
-}
-
 #[test]
-#[ignore = "one step of the alternating release check"]
+#[ignore = "requires a disposable repository and step number"]
 fn append_and_check() -> Result<()> {
     let path = super::exchange::fixture();
     let step: usize = env::var("STEADY_FIXTURE_STEP").unwrap().parse().unwrap();
@@ -44,7 +36,7 @@ fn append_and_check() -> Result<()> {
         Parity::Ten,
         Parity::Fifteen,
     ];
-    let creds = credentials();
+    let creds = &Owner::from_secret(&[47; 32])?;
     let objects = path.join("objects");
     if step == 0 {
         fs::create_dir_all(&objects)?;

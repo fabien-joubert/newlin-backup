@@ -120,33 +120,31 @@ impl<S: ReadStore> Repository<S> {
         }
         Ok(())
     }
-    /// Re-encrypt a selection with fresh credentials in an empty repository.
+    /// Re-encrypt a selection with a fresh owner key in an empty repository.
     /// Permissions and low-level versions are deliberately excluded.
     /// Stream selected snapshots in order and verify the result. O(bytes visited) plus selection,
     /// indexing and parity work. Keep snapshot mappings, per-tree names and verifier state.
     pub fn compact_snapshots<T: WriteStore>(
         &self,
         target: T,
-        credentials: Credentials<'_>,
+        authority: &Owner,
         retention: Retention,
         level: Parity,
     ) -> Result<(Repository<T>, CompactionReport)> {
-        self.compact_snapshots_with_progress(target, credentials, retention, level, None)
+        self.compact_snapshots_with_progress(target, authority, retention, level, None)
     }
     /// Re-encrypt selected backups in a fresh store and verify before returning. O(bytes visited)
     /// plus selection, index and parity work. Keep mappings, active names and reports.
     pub fn compact_snapshots_with_progress<T: WriteStore>(
         &self,
         target: T,
-        credentials: Credentials<'_>,
+        authority: &Owner,
         retention: Retention,
         level: Parity,
         mut callback: IntegrityCallback<'_>,
     ) -> Result<(Repository<T>, CompactionReport)> {
         self.distinct_target(&target)?;
-        if let Credentials::Key(k) = credentials
-            && Owner::from_secret(k)?.identity()? == self.head.repository
-        {
+        if authority.identity()? == self.head.repository {
             return Err(invalid("snapshot retention requires a fresh key"));
         }
         let mut selected = self.snapshots()?;
@@ -173,7 +171,7 @@ impl<S: ReadStore> Repository<S> {
             return Err(invalid("empty retention selection"));
         }
         let omitted = count - selected.len();
-        let mut writer = Repository::init(target, credentials)?;
+        let mut writer = Repository::init(target, authority)?;
         writer.set_parity(level);
         let mut mapping = Vec::with_capacity(selected.len());
         let (_, read) = self
@@ -235,8 +233,7 @@ impl<S: WriteStore> RepositoryWriter<S> {
         let ids = snapshots.into_iter().map(|s| (s.id, s.id)).collect();
         parity::progress(&mut callback, Phase::Compaction, 0)?;
         let (view, copy) = self.copy_before_regroup(target, &mut callback)?;
-        let mut writer =
-            RepositoryWriter::from_copy(view, Owner::from_secret(self.authority.secret())?)?;
+        let mut writer = RepositoryWriter::from_view(view, &self.authority, true)?;
         // Never sign a different protection directory at the original position.
         let state = writer.state.to_vec();
         writer.commit(state)?;

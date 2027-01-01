@@ -3,7 +3,7 @@
 ## Back up your data
 
 - [Back up a folder](backup.md) or save a stream of data, such as a database export.
-- Encrypt file contents and paths with a password or key. Store the backup on [local disk or S3](backends.md).
+- Encrypt file contents and paths with a key. Store the backup on [local disk or S3](backends.md).
 - Keep earlier versions without storing unchanged data twice. Steady Backup also compresses new data when it saves space.
 - Give someone [read access](../../../GUARANTEES.md#authority-and-access) to selected versions.
 
@@ -12,7 +12,7 @@
 - [Browse a snapshot](../../../NAVIGATION.md) to find and restore a single file.
 - [Compare two snapshots](../../../DIFF.md) to see which files changed.
 - [Preview a restore](../../../PREVIEW.md) to see where files will go and how much space they need.
-- [Restore a whole folder](restore.md) on another computer using the repository and your password or key.
+- [Restore a whole folder](restore.md) on another computer using the repository and your key.
 - [Resume an interrupted restore](../../../RESTORE.md#resume-an-interrupted-tree) without overwriting local edits.
 
 ## Check and recover data

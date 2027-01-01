@@ -272,7 +272,7 @@ fn changed_during_second_pass() -> Result<()> {
 #[test]
 fn interrupted_copy_requires_recognized_target_then_reopens_independently() -> Result<()> {
     let source = Memory::default();
-    let key = Credentials::Key(&[45; 32]);
+    let key = &Owner::from_secret(&[45; 32])?;
     let mut repo = Repository::init(source.clone(), key)?;
     let info = repo.backup_streams(&mut [Stream::new("one", &mut &b"test"[..])])?;
     let reader = ReaderKey::generate(repo.snapshot().repository)?;
@@ -328,7 +328,7 @@ fn interrupted_copy_requires_recognized_target_then_reopens_independently() -> R
 #[test]
 fn obsolete_checkpoint_is_reported_but_data_loss_fails_both_modes() -> Result<()> {
     let source = Memory::default();
-    let mut repo = Repository::init(source.clone(), Credentials::Key(&[13; 32]))?;
+    let mut repo = Repository::init(source.clone(), &Owner::from_secret(&[13; 32])?)?;
     for n in 0..8 {
         repo.add(&[n][..], b"")?;
     }
@@ -374,7 +374,7 @@ fn recovery_errors_identify_sources_without_transport_details() -> Result<()> {
         }
     }
     let mem = Memory::default();
-    let repo = Repository::init(mem.clone(), Credentials::Key(&[11; 32]))?;
+    let repo = Repository::init(mem.clone(), &Owner::from_secret(&[11; 32])?)?;
     let absent = Memory::default();
     let bad = Memory::default();
     bad.create("c0000000000000001", b"invalid")?;

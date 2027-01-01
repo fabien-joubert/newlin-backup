@@ -6,7 +6,8 @@ use std::{
 };
 use steady_backup::{audit::*, backup::*, recovery::*, store::*, *};
 
-const KEY: Credentials<'static> = Credentials::Key(&[81; 32]);
+static KEY: std::sync::LazyLock<Owner> =
+    std::sync::LazyLock::new(|| Owner::from_secret(&[81; 32]).unwrap());
 fn snapshot(
     repo: &mut RepositoryWriter<impl WriteStore>,
     name: &str,
@@ -18,18 +19,16 @@ fn snapshot(
 #[test]
 fn secrets_discovery_and_incomplete_history() -> Result<()> {
     let mem = Memory::default();
-    let password = Credentials::Password(b"synthetic password");
-    assert!(Repository::init(mem.clone(), Credentials::Password(b"")).is_err());
+    let owner = &Owner::generate()?;
     assert!(mem.is_empty()?);
-    let mut repo = Repository::init(mem.clone(), password)?;
+    let mut repo = Repository::init(mem.clone(), owner)?;
     let first = snapshot(&mut repo, "database", b"old")?;
     let last = snapshot(&mut repo, "database", b"new")?;
     let original = mem.0.lock().unwrap().clone();
-    assert!(Repository::init(mem.clone(), KEY).is_err());
-    assert!(Repository::open(mem.clone(), KEY).is_err());
-    assert!(Repository::open(mem.clone(), Credentials::Password(b"wrong")).is_err());
+    assert!(Repository::init(mem.clone(), &KEY).is_err());
+    assert!(Repository::open(mem.clone(), &KEY).is_err());
     assert_eq!(*mem.0.lock().unwrap(), original);
-    let second = Repository::open(mem.clone(), password)?;
+    let second = Repository::open(mem.clone(), owner)?;
     assert_eq!(second.snapshots()?, [first, last]);
     let mut bytes = Vec::new();
     second.restore((first.id, "database"), &mut bytes)?;
@@ -44,18 +43,18 @@ fn secrets_discovery_and_incomplete_history() -> Result<()> {
         if key.ends_with('3') {
             // A complete, internally consistent old copy has no freshness oracle.
             assert_eq!(
-                Repository::open_read_only(mem.clone(), password)?.latest()?,
+                Repository::open_read_only(mem.clone(), owner)?.latest()?,
                 Some(first)
             );
         } else {
-            assert!(Repository::open(mem.clone(), password).is_err());
-            assert!(Repository::init(mem.clone(), password).is_err());
+            assert!(Repository::open(mem.clone(), owner).is_err());
+            assert!(Repository::init(mem.clone(), owner).is_err());
         }
         let mut bad = data;
         *bad.last_mut().unwrap() ^= 1;
         mem.0.lock().unwrap().insert(key.to_owned(), bad);
         let before = mem.0.lock().unwrap().clone();
-        assert!(Repository::open(mem.clone(), password).is_err());
+        assert!(Repository::open(mem.clone(), owner).is_err());
         assert_eq!(*mem.0.lock().unwrap(), before);
     }
     Ok(())
@@ -70,7 +69,7 @@ fn failure_of_last_stream_does_not_publish() -> Result<()> {
         }
     }
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let first = snapshot(&mut repo, "prior", b"intact")?;
     assert!(
         repo.backup_streams(&mut [
@@ -96,7 +95,7 @@ fn failure_of_last_stream_does_not_publish() -> Result<()> {
         .is_err()
     );
     drop(repo);
-    let repo = Repository::open_read_only(mem, KEY)?;
+    let repo = Repository::open_read_only(mem, &KEY)?;
     assert_eq!(repo.snapshots()?, [first]);
     assert_eq!(repo.verify()?, 1);
     Ok(())
@@ -105,7 +104,7 @@ fn failure_of_last_stream_does_not_publish() -> Result<()> {
 #[test]
 fn replay_binds_order_names_metadata_bytes_and_compression() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let operation = OperationId::generate()?;
     let mut publish = |name: &str, mut input: &[u8], meta: &[u8], mode| {
         let mut stream = Stream::new(name, &mut input);
@@ -152,7 +151,7 @@ fn replay_binds_order_names_metadata_bytes_and_compression() -> Result<()> {
 #[test]
 fn invalid_level_cannot_reserve_or_replay_raw() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let before = mem.0.lock().unwrap().clone();
     let id = OperationId::generate()?;
     let mut input = Cursor::new(b"bytes");
@@ -201,7 +200,9 @@ fn simultaneous_initialization_and_publication_have_one_winner() -> Result<()> {
     let race = Race(Memory::default(), Arc::new(Barrier::new(2)));
     let run = |n| {
         let store = race.clone();
-        std::thread::spawn(move || Repository::init(store, Credentials::Key(&[n; 32])).map(|_| n))
+        std::thread::spawn(move || {
+            Repository::init(store, &Owner::from_secret(&[n; 32])?).map(|_| n)
+        })
     };
     let handles = [run(1), run(2)];
     let seeds: Vec<_> = handles
@@ -213,7 +214,7 @@ fn simultaneous_initialization_and_publication_have_one_winner() -> Result<()> {
     let write = |name: &'static str| {
         let store = race.clone();
         std::thread::spawn(move || {
-            let mut repo = Repository::open(store, Credentials::Key(&secret))?;
+            let mut repo = Repository::open(store, &Owner::from_secret(&secret)?)?;
             snapshot(&mut repo, name, name.as_bytes())
         })
     };
@@ -227,7 +228,7 @@ fn simultaneous_initialization_and_publication_have_one_winner() -> Result<()> {
             .kind(),
         io::ErrorKind::AlreadyExists
     );
-    let mut repo = Repository::open(race.0, Credentials::Key(&secret))?;
+    let mut repo = Repository::open(race.0, &Owner::from_secret(&secret)?)?;
     assert_eq!(repo.snapshots()?.len(), 1);
     snapshot(&mut repo, "next", b"after race")?;
     assert_eq!(repo.verify()?, 2);
@@ -237,7 +238,7 @@ fn simultaneous_initialization_and_publication_have_one_winner() -> Result<()> {
 #[test]
 fn catalog_corruption_or_cancellation_prevents_receipt() -> Result<()> {
     let mem = Memory::default();
-    let mut repo = Repository::init(mem.clone(), KEY)?;
+    let mut repo = Repository::init(mem.clone(), &KEY)?;
     let first = snapshot(&mut repo, "private name", b"a confidential payload")?;
     let original = mem.0.lock().unwrap().clone();
     for data in original.values() {
@@ -272,9 +273,9 @@ fn catalog_corruption_or_cancellation_prevents_receipt() -> Result<()> {
 }
 
 #[test]
-fn restored_password_repository_needs_no_transfer_record() -> Result<()> {
+fn restored_key_repository_needs_no_transfer_record() -> Result<()> {
     let source = Memory::default();
-    let key = Credentials::Password(b"synthetic password");
+    let key = &Owner::generate()?;
     let mut repo = Repository::init(source.clone(), key)?;
     let first = snapshot(&mut repo, "backup", b"stored")?;
     let target = Memory::default();

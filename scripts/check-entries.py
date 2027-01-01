@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check V3 reference pages, restore assembly, parity coefficients and byte operations, audit decisions, sampling, publication and tree naming.
+"""Check reference pages, restore assembly, parity coefficients and byte operations, audit decisions, sampling, publication and tree naming.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -32,7 +32,7 @@ REQUIRED = {
     "gates": {"allows", "release", "ready"},
     "naming": {"retry", "permitted", "publish", "retained", "distinct", "complete"},
     "publication": {"next", "exact", "classify", "publish", "install", "one_successor",
-                    "crash_cut", "retained_prefix", "after_restart", "indexed", "replay_outcome", "at_most_once"},
+                    "crash_cut", "genesis_cut", "retained_prefix", "after_restart", "indexed", "replay_outcome", "at_most_once"},
     "decision": {"cursor", "resume_suffix", "split_pass", "full_file", "finish_scan",
                  "fits", "advance", "end", "verdict"},
     "sampling": {"reduce", "replace", "uniform", "sum_predecessors", "unique_slot", "unbiased", "band"},

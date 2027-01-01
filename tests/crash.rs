@@ -147,7 +147,7 @@ fn publish_three(repo: &mut RepositoryWriter<impl WriteStore>) -> Result<Snapsho
 
 #[test]
 fn crash_snapshot_child() -> Result<()> {
-    let Some(path) = std::env::var_os("STEADY_CUT_V3") else {
+    let Some(path) = std::env::var_os("STEADY_CUT_SNAPSHOT") else {
         return Ok(());
     };
     let store = CrashStore {
@@ -159,7 +159,7 @@ fn crash_snapshot_child() -> Result<()> {
         store.cut.as_bytes()[0],
         b'y' | b'k' | b'b' | b'q' | b'j' | b'i'
     );
-    let mut repo = Repository::open(store, Credentials::Key(&OP))?;
+    let mut repo = Repository::open(store, &Owner::from_secret(&OP)?)?;
     if parity {
         repo.set_parity(Parity::Ten);
     }
@@ -180,13 +180,13 @@ fn observe_before_retry() -> Result<()> {
             libsodium_rs::utils::bin2hex(&OperationId::generate()?.0)
         ));
         fs::create_dir(&root)?;
-        let key = Credentials::Key(&OP);
+        let key = &Owner::from_secret(&OP)?;
         let mut repo = Repository::init(Disk::new(&root)?, key)?;
         let first = repo.backup_streams(&mut [Stream::new("original", &mut &INPUT[..])])?;
         drop(repo);
         let outcome = Command::new(std::env::current_exe()?)
             .args(["--exact", "crash_snapshot_child"])
-            .env("STEADY_CUT_V3", &root)
+            .env("STEADY_CUT_SNAPSHOT", &root)
             .env("STEADY_CUT", cut)
             .output()?;
         assert_eq!(
