@@ -1,6 +1,6 @@
 //! One row of the V3 erasure code. Verus checks this module directly.
-//! Only the coefficient setup uses these scalar operations. Payloads still
-//! use the codec's bulk multiply-XOR on one object at a time.
+//! The same field multiplication supplies the interpolation coefficients
+//! and the lookup table for processing payloads one object at a time.
 //!
 //! Start at row for the executable contract. The proof builds from byte
 //! arithmetic to polynomial interpolation (vandermonde), the incremental
@@ -180,7 +180,7 @@ proof fn cancel(d: u8, y: u8)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == mul(a, b)))]
-fn multiply(a: u8, b: u8) -> u8 {
+const fn multiply(a: u8, b: u8) -> u8 {
     let mut x = a;
     let mut y = b;
     let mut acc = 0u8;
@@ -208,6 +208,86 @@ fn multiply(a: u8, b: u8) -> u8 {
     #[cfg(verus_keep_ghost)]
     proof! { zero(acc); }
     acc
+}
+
+// Build the complete GF(256) table at compile time. Each coefficient selects
+// one contiguous 256-byte row for the entire input slice.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures forall|b: int| 0 <= b < 256 ==> #[trigger] r@[b] == mul(c, b as u8)
+))]
+const fn products(c: u8) -> [u8; 256] {
+    let mut out = [0u8; 256];
+    let mut b = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant b <= 256, forall|j: int| 0 <= j < b ==> #[trigger] out@[j] == mul(c, j as u8),
+        decreases 256 - b
+    ))]
+    while b < 256 {
+        out[b] = multiply(c, b as u8);
+        b += 1;
+    }
+    out
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct Products([[u8; 256]; 256]);
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl Products {
+    #[verifier::type_invariant]
+    spec fn correct(&self) -> bool {
+        forall|c: int, b: int| 0 <= c < 256 && 0 <= b < 256 ==>
+            #[trigger] self.0@[c]@[b] == mul(c as u8, b as u8)
+    }
+}
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const fn products_table() -> Products {
+    let mut table = [[0u8; 256]; 256];
+    let mut c = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant c <= 256, forall|i: int, b: int| 0 <= i < c && 0 <= b < 256 ==>
+            #[trigger] table@[i]@[b] == mul(i as u8, b as u8),
+        decreases 256 - c
+    ))]
+    while c < 256 {
+        table[c] = products(c as u8);
+        c += 1;
+    }
+    Products(table)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r.is_some() == (old(dst)@.len() == src@.len()),
+        final(dst)@.len() == old(dst)@.len(),
+        r.is_none() ==> final(dst)@ == old(dst)@,
+        r.is_some() ==> forall|j: int| 0 <= j < src@.len() ==> #[trigger] final(dst)@[j]
+            == old(dst)@[j] ^ mul(c, src@[j])
+))]
+pub(crate) fn mul_slice_xor(table: &Products, dst: &mut [u8], src: &[u8], c: u8) -> Option<()> {
+    if dst.len() != src.len() {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { use_type_invariant(table); }
+    let row = &table.0[c as usize];
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= src@.len(), dst@.len() == src@.len(), old(dst)@.len() == src@.len(),
+            forall|b: int| 0 <= b < 256 ==> #[trigger] row@[b] == mul(c, b as u8),
+            forall|j: int| 0 <= j < i ==> #[trigger] dst@[j] == old(dst)@[j] ^ mul(c, src@[j]),
+            forall|j: int| i <= j < src@.len() ==> #[trigger] dst@[j] == old(dst)@[j],
+        decreases src@.len() - i
+    ))]
+    while i < src.len() {
+        dst[i] ^= row[src[i] as usize];
+        i += 1;
+    }
+    Some(())
 }
 
 #[cfg(verus_keep_ghost)]

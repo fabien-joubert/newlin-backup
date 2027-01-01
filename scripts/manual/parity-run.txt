@@ -1,4 +1,4 @@
-Steady Backup V3 | Parity reconstruction
+Steady Backup V4 | Parity reconstruction (rs8-v1)
 
 Local macOS ARM64, Rust 1.95.0 and Verus 0.2026.06.07.cd03505.
 Run the commands in PARITY-PROOF.md to reproduce these checks.
@@ -217,13 +217,14 @@ data checks lost patterns recovered_data_units
 20 4 5 42504 0
 
 $ "$VERUS" --crate-type=lib src/parity/weights.rs
-63 verified, 0 errors
+69 verified, 0 errors
 
-Verus counts internal obligations as well as functions. Wall time in
-seconds over five invocations during local builds and tests was 3.744,
-3.132, 3.122, 3.632 and 3.198. Median 3.198 s. A separate /usr/bin/time -l
-run reported maximum resident set size 264224768 bytes. This measures
-development tools only.
+Elapsed seconds over five invocations   3.308 4.046 3.215 3.074 3.162
+Median seconds                          3.215
+Maximum resident set size in bytes      270204928
+
+Measured during local builds with Python perf_counter and getrusage
+(RUSAGE_CHILDREN). The figures describe the verification tools only.
 
 $ python3 scripts/check-entries.py --module weights --mutations
 
@@ -234,18 +235,23 @@ edit must pass both. These deliberately selected faults give no library-wide
 coverage or failure probability.
 
 weights                 Unit + build   Verus
-unchanged               pass  0.55s   pass  4.85s
-wrong reduction         FAIL  0.57s   FAIL  7.61s
-wrong low bit           FAIL  0.46s   FAIL  5.29s
-bad inverse lookup      FAIL  0.47s   FAIL  4.02s
-refuse full group       FAIL  0.53s   FAIL  3.88s
-extra check             FAIL  0.52s   FAIL  3.66s
-accept duplicate        FAIL  0.54s   FAIL  3.42s
-accept target           FAIL  0.37s   FAIL  2.00s
-out of range            FAIL  0.38s   FAIL  3.20s
-omit last position      FAIL  0.44s   FAIL  2.32s
-wrong numerator         FAIL  0.34s   FAIL  1.97s
-wrong divisor           FAIL  0.36s   FAIL  2.79s
-lose coefficient sum    FAIL  0.44s   FAIL  2.74s
-equivalent maximum      pass  0.42s   pass  1.85s
-Expected results for 12 core faults, 0 outside the proof and one equivalent edit.
+unchanged               pass  0.37s   pass  2.35s
+wrong reduction         FAIL  0.33s   FAIL  2.80s
+wrong low bit           FAIL  0.34s   FAIL  2.74s
+wrong product byte      FAIL  0.36s   FAIL  2.82s
+repeat product row      FAIL  0.38s   FAIL  8.60s
+overwrite accumulator   FAIL  0.65s   FAIL  7.73s
+repeat input byte       FAIL  0.46s   FAIL  5.93s
+reject empty slice      FAIL  0.46s   FAIL  3.53s
+bad inverse lookup      FAIL  0.36s   FAIL  2.75s
+refuse full group       FAIL  0.41s   FAIL  3.69s
+extra check             FAIL  0.47s   FAIL  3.43s
+accept duplicate        FAIL  0.47s   FAIL  3.20s
+accept target           FAIL  0.38s   FAIL  3.93s
+out of range            FAIL  0.46s   FAIL  3.15s
+omit last position      FAIL  0.47s   FAIL  4.55s
+wrong numerator         FAIL  0.47s   FAIL  4.23s
+wrong divisor           FAIL  0.45s   FAIL  4.61s
+lose coefficient sum    FAIL  0.49s   FAIL  3.50s
+equivalent maximum      pass  0.58s   pass  3.45s
+Expected results for 17 core faults, 0 outside the proof and one equivalent edit.

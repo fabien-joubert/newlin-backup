@@ -1,7 +1,6 @@
 //! Byte-level cross-checks at the boundary between the proof and the codec.
 use super::*;
 use std::collections::HashMap;
-use tape_reed_solomon::ReedSolomon;
 use weights::tests::{Reference, product};
 
 #[test]
@@ -11,7 +10,7 @@ fn bulk_xor_matches_every_scalar_product() {
     let input: Vec<u8> = (0..259).map(|i| i as u8).collect();
     for x in 0..=255 {
         let mut dest = [0x5a; 259];
-        mul_slice_xor(&mut dest[1..258], &input[1..258], x);
+        weights::mul_slice_xor(&PRODUCTS, &mut dest[1..258], &input[1..258], x).unwrap();
         assert_eq!((dest[0], dest[258]), (0x5a, 0x5a));
         for i in 1..258 {
             assert_eq!(dest[i], 0x5a ^ product(x, input[i]), "x={x} i={i}");
@@ -23,7 +22,6 @@ struct Fixture {
     group: Group,
     objects: HashMap<String, (usize, Vec<u8>)>,
     padded: Vec<Vec<u8>>,
-    legacy: ReedSolomon,
 }
 
 impl Fixture {
@@ -55,12 +53,17 @@ impl Fixture {
         for unit in &mut padded {
             unit.resize(width, 0);
         }
-        let legacy = ReedSolomon::new(n, m).unwrap();
-        let mut old = vec![vec![0; width]; m];
-        legacy.encode_sep(&padded, &mut old).unwrap();
+        let oracle = Reference::new();
+        let data: Vec<_> = (0..n as u8).collect();
         let checks = group.generate(m, |o| Ok(objects[&o.name].1.clone()))?;
-        assert_eq!(checks, old, "encode n={n} m={m}");
+        assert_eq!(checks.len(), m);
         for (i, bytes) in checks.into_iter().enumerate() {
+            let coefficients = oracle.weights(&data, (n + i) as u8);
+            assert_eq!(
+                bytes,
+                oracle.combine(&padded, &data, &coefficients),
+                "encode n={n} m={m} row={i}"
+            );
             let digest = hash(&bytes, None)?;
             group.parity.push(digest);
             objects.insert(parity_name(&digest), (n + i, bytes.clone()));
@@ -70,7 +73,6 @@ impl Fixture {
             group,
             objects,
             padded,
-            legacy,
         })
     }
 
@@ -83,11 +85,8 @@ impl Fixture {
         let n = self.group.units.len();
         let m = self.group.parity.len();
         let context = || format!("n={n} m={m} loss mask={mask:#08x}");
-        let mut survivors: Vec<_> = (0..n + m)
-            .map(|i| (mask & (1 << i) == 0).then(|| self.padded[i].clone()))
-            .collect();
         let positions: Vec<_> = (0..n + m)
-            .filter(|&i| survivors[i].is_some())
+            .filter(|&i| mask & (1 << i) == 0)
             .take(n)
             .map(|i| i as u8)
             .collect();
@@ -105,34 +104,33 @@ impl Fixture {
             );
             return 0;
         }
-        self.legacy
-            .reconstruct_data(&mut survivors)
-            .unwrap_or_else(|e| panic!("{} {e}", context()));
         let mut restored = 0;
-        for (target, unit) in survivors.iter().enumerate() {
+        for target in 0..n + m {
             if mask & (1 << target) == 0 {
                 continue;
             }
             let coefficients =
                 weights::row(n, m, target, &positions).unwrap_or_else(|| panic!("{}", context()));
+            let expected = oracle.weights(&positions, target as u8);
             assert_eq!(
                 &coefficients[..n],
-                oracle.weights(&positions, target as u8),
+                expected,
                 "{} target={target}",
                 context()
             );
             let mut result = vec![0; self.group.width()];
             for (&pos, c) in positions.iter().zip(coefficients) {
-                mul_slice_xor(&mut result, &self.padded[pos as usize], c);
+                weights::mul_slice_xor(&PRODUCTS, &mut result, &self.padded[pos as usize], c)
+                    .unwrap();
             }
             assert_eq!(result, self.padded[target], "{} target={target}", context());
+            assert_eq!(
+                result,
+                oracle.combine(&self.padded, &positions, &expected),
+                "{} reference target={target}",
+                context()
+            );
             if target < n {
-                assert_eq!(
-                    unit.as_ref(),
-                    Some(&result),
-                    "{} legacy target={target}",
-                    context()
-                );
                 for wanted in &self.group.units[target] {
                     let bytes = self
                         .group

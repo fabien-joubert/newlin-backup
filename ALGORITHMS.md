@@ -166,7 +166,7 @@ Consider a new group of k data units of lengths `s[i]`, with `1 <= k <= 20`. Let
 | Recover one data unit | Validate survivors, then O(k × L) byte operations for one decoded row |
 | Recoverable identified erasures | At most r missing or unusable positions among data **and** checks |
 
-The earlier implementation used the codec to reconstruct basis vectors. Dense inversion costs O(k³) field operations and O(k²) space. The [verified interpolation algorithm](PARITY-PROOF.md) now constructs one row in Θ(k²) field operations and O(k) coefficient space. Setting up r encoding rows takes Θ(r × k²) work and O(r × k) coefficient space. The format bounds k at 20 and r at four.
+The earlier implementation used the codec to reconstruct basis vectors. Dense inversion costs O(k³) field operations and O(k²) space. The [verified interpolation algorithm](PARITY-PROOF.md) now constructs one row in Θ(k²) field operations and O(k) coefficient space. Setting up r encoding rows takes Θ(r × k²) work and O(r × k) coefficient space. The format bounds k at 20 and r at four. Generation and recovery share a single read-only 64 KiB multiplication table computed at compile time. Each input byte costs one table lookup and one XOR.
 
 The reader first validates candidate objects, then rereads the selected contributors. For U objects in other units, this costs at most 2U object loads in one group, excluding retries, replicas and catalog discovery. A load can involve more than one storage request. One output unit, input buffers, the extracted object and the row suffice for that step. Multiple damaged objects can cause repeated passes.
 

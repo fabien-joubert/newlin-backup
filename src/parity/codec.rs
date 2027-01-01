@@ -1,5 +1,5 @@
 use super::*;
-use tape_reed_solomon::gf::mul_slice_xor;
+static PRODUCTS: weights::Products = weights::products_table();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Object {
@@ -75,7 +75,8 @@ impl Group {
                 }
                 let end = start + object.size;
                 for (buf, row) in output.iter_mut().zip(&coefficients) {
-                    mul_slice_xor(&mut buf[start..end], &input, row[i]);
+                    weights::mul_slice_xor(&PRODUCTS, &mut buf[start..end], &input, row[i])
+                        .ok_or_else(codec_error)?;
                 }
                 start = end;
             }
@@ -125,7 +126,8 @@ impl Group {
                 if input.len() != object.size {
                     return Err(invalid("unexpected recovery input length"));
                 }
-                mul_slice_xor(&mut bytes[start..end], &input, coefficient);
+                weights::mul_slice_xor(&PRODUCTS, &mut bytes[start..end], &input, coefficient)
+                    .ok_or_else(codec_error)?;
                 start = end;
             }
         }

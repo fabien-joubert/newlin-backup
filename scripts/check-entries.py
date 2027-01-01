@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check V3 reference pages, restore assembly, parity coefficients, audit decisions, sampling, publication and tree naming.
+"""Check V3 reference pages, restore assembly, parity coefficients and byte operations, audit decisions, sampling, publication and tree naming.
 
 With --mutations, change one expression at a time in a temporary directory.
 A tool failure, a timeout or a missing verification task fails the campaign.
@@ -38,7 +38,7 @@ REQUIRED = {
     "sampling": {"reduce", "replace", "uniform", "sum_predecessors", "unique_slot", "unbiased", "band"},
     "layout": {"check", "end", "tree_partition", "subtree_prefix"},
     "assembly": {"consume", "matches_file", "finish", "stripe_prefix", "stream_prefix", "exact_restore"},
-    "weights": {"multiply", "cancel", "vandermonde", "reconstruct", "systematic",
+    "weights": {"multiply", "products", "products_table", "mul_slice_xor", "cancel", "vandermonde", "reconstruct", "systematic",
                 "exact_recovery", "exact_object", "one_short", "valid_positions", "row"},
     "positions": {"descend", "charge"},
 }
@@ -76,6 +76,11 @@ ASSEMBLY = [
 WEIGHTS = [
     ("wrong reduction", "if y >= 128 { 0x1d }", "if y >= 128 { 0x1b }"),
     ("wrong low bit", "if x & 1 != 0 {", "if x & 1 == 0 {"),
+    ("wrong product byte", "out[b] = multiply(c, b as u8);", "out[b] = multiply(c, 0);"),
+    ("repeat product row", "table[c] = products(c as u8);", "table[c] = products(0);"),
+    ("overwrite accumulator", "dst[i] ^= row", "dst[i] = row"),
+    ("repeat input byte", "row[src[i] as usize]", "row[src[0] as usize]"),
+    ("reject empty slice", "if dst.len() != src.len()", "if src.is_empty() || dst.len() != src.len()"),
     ("bad inverse lookup", "INVERSE[d]);", "INVERSE[1]);"),
     ("refuse full group", "n > 20", "n >= 20"),
     ("extra check", "5 * m > n + 4", "5 * m > n + 5"),

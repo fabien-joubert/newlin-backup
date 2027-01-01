@@ -88,7 +88,7 @@ cargo test --locked --release --lib pack::
 python3 scripts/check-entries.py --mutations
 ```
 
-The campaign checks all seven modules, including [parity coefficients](PARITY-PROOF.md), [audit decisions and sampling](AUDIT-PROOF.md) and [atomic publication](PUBLICATION-PROOF.md). It requires the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. A dedicated Linux CI job runs Verus and the mutations separately from the cross-platform Rust tests.
+The campaign checks all registered modules, including [parity coefficients and byte operations](PARITY-PROOF.md), [audit decisions and sampling](AUDIT-PROOF.md) and [atomic publication](PUBLICATION-PROOF.md). It requires the named proof tasks and fails on unexpected results or tool errors. A `FAIL` in a mutation row means that check rejected the edit. A dedicated Linux CI job runs Verus and the mutations separately from the cross-platform Rust tests.
 
 ## Cost
 

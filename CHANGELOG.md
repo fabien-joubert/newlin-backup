@@ -2,6 +2,10 @@
 
 Headings name package versions. The release workflow takes the matching section directly from the tested source package.
 
+## Unreleased
+
+- Generate and recover parity with the built-in [verified Reed–Solomon codec](PARITY-PROOF.md). The stored `rs8-v1` bytes and recovery thresholds are unchanged.
+
 ## 0.7.1
 
 **Breaking Rust API change for callers upgrading from 0.7.0.** `grant`, `grant_delegable` and `accept` now return `Result<GrantReceipt>`, like their `_once` variants. Replace `let ordinal = repo.grant(to, versions)?` with `let receipt = repo.grant(to, versions)?`. A grant can be committed even when mailbox delivery fails. Keep `receipt.ordinal` and `receipt.snapshot`, check `receipt.delivery` and [retry pending deliveries](https://github.com/fabien-joubert/steady-backup/blob/v0.7.1/GUARANTEES.md#authority-and-access) with `deliver_pending()`.

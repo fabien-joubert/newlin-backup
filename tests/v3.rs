@@ -81,13 +81,18 @@ fn uneven_reed_solomon_units() {
     let a = example("unit_a");
     let mut b = example("unit_b");
     b.resize(a.len(), 0);
-    let rs = tape_reed_solomon::ReedSolomon::new(2, 1).unwrap();
-    let mut checks = vec![vec![0; a.len()]];
-    rs.encode_sep(&[&a, &b], &mut checks).unwrap();
-    assert_eq!(checks[0], example("check"));
-    let mut damaged = vec![None, Some(b), checks.pop()];
-    rs.reconstruct_data(&mut damaged).unwrap();
-    assert_eq!(damaged[0], Some(a));
+    // Evaluate the documented 03*A XOR 02*B directly. For recovery,
+    // find the unique input byte compatible with each surviving column.
+    let twice = |x: u8| (x << 1) ^ if x >= 128 { 0x1d } else { 0 };
+    let parity = |x: u8, y: u8| x ^ twice(x ^ y);
+    let check = example("check");
+    assert_eq!(check.len(), a.len());
+    for ((&x, &y), &p) in a.iter().zip(&b).zip(&check) {
+        assert_eq!(parity(x, y), p);
+        let mut candidates = (0..=u8::MAX).filter(|&v| parity(v, y) == p);
+        assert_eq!(candidates.next(), Some(x));
+        assert_eq!(candidates.next(), None);
+    }
 }
 
 #[test]

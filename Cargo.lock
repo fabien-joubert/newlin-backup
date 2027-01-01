@@ -958,7 +958,6 @@ dependencies = [
  "minicbor",
  "rustix",
  "rusty-s3",
- "tape-reed-solomon",
  "ureq",
  "windows-sys 0.61.2",
  "zeroize",
@@ -998,12 +997,6 @@ dependencies = [
  "quote",
  "syn 3.0.12",
 ]
-
-[[package]]
-name = "tape-reed-solomon"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00345f09c4aaac65268873f11706ff1e7f7cfe974bdbdef0341253f4182ecb93"
 
 [[package]]
 name = "tar"
